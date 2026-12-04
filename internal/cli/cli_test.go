@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/platform"
 )
 
@@ -27,7 +27,7 @@ func env(vars map[string]string) Env {
 	return Env{
 		LookupEnv: func(k string) (string, bool) { v, found := vars[k]; return v, found },
 		System:    platform.System{GOOS: "linux", GOARCH: "amd64", Openat2: ok, RenameNoReplace: ok, FileModes: ok},
-		Load:      config.Load,
+		Open:      authz.Open,
 		Clock:     authz.SystemClock(),
 	}
 }
@@ -109,7 +109,7 @@ func TestEnvironmentRefusedBeforeAnyCommand(t *testing.T) { // N30
 	for _, k := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		for _, cmd := range [][]string{{"version"}, {"help"}, {"doctor"}, {"validate", "--config", "x"}} {
 			e := env(map[string]string{k: "x"})
-			e.Load = func(string) (*config.Config, error) { t.Fatal("config was read"); return nil, nil }
+			e.Open = unread(t)
 			if code, _, _ := run(e, cmd...); code != 6 {
 				t.Errorf("%s %s: exit %d, want 6", k, cmd, code)
 			}
@@ -136,7 +136,7 @@ func TestDoctorFailsClosed(t *testing.T) { // AT-24
 
 func TestPanicBecomesExit1WithoutItsValue(t *testing.T) {
 	e := env(nil)
-	e.Load = func(string) (*config.Config, error) { panic("SEEDSECRET") }
+	e.Open = func(context.Context, string, authz.Clock) (*authz.Run, error) { panic("SEEDSECRET") }
 	code, out, errs := run(e, "validate", "--config", "x")
 	if code != 1 || strings.Contains(out+errs, "SEEDSECRET") {
 		t.Errorf("exit %d: %s%s", code, out, errs)
@@ -157,7 +157,7 @@ func TestValidateRefusesUnsupportedPlatforms(t *testing.T) { // H03
 	for _, p := range [][2]string{{"linux", "386"}, {"linux", "riscv64"}, {"darwin", "arm64"}, {"windows", "amd64"}} {
 		e := env(nil)
 		e.System.GOOS, e.System.GOARCH = p[0], p[1]
-		e.Load = func(string) (*config.Config, error) { t.Fatal("config was read"); return nil, nil }
+		e.Open = unread(t)
 		code, out, _ := run(e, "validate", "--config", "x")
 		if code != 6 || out != "" {
 			t.Errorf("%v: exit %d, out %q", p, code, out)
@@ -311,5 +311,32 @@ func TestPlanPrintsEffectiveConfiguration(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func unread(t *testing.T) func(context.Context, string, authz.Clock) (*authz.Run, error) {
+	return func(context.Context, string, authz.Clock) (*authz.Run, error) {
+		t.Fatal("config was read")
+		return nil, nil
+	}
+}
+
+// M1B-M02: a limited selection is never presented as full coverage.
+func TestCoverageStatement(t *testing.T) {
+	one := file(t, strings.Replace(valid, "[dns, tls]", "[email]", 1))
+	all := file(t, strings.Replace(valid, "[dns, tls]", "[dns, email, tls, http]", 1))
+	for _, command := range []string{"validate", "plan"} {
+		_, out, _ := run(env(nil), command, "--config", one)
+		if !strings.Contains(out, "LIMITED selection") || !strings.Contains(out, "NOT assessed: dns,tls,http") {
+			t.Errorf("%s, one module:\n%s", command, out)
+		}
+		_, out, _ = run(env(nil), command, "--config", all)
+		if strings.Contains(out, "LIMITED") || !strings.Contains(out, "not comprehensive infrastructure coverage") {
+			t.Errorf("%s, all modules:\n%s", command, out)
+		}
+	}
+	_, out, _ := run(env(nil), "validate", "--config", one)
+	if !strings.Contains(out, "point in time") {
+		t.Errorf("validate does not state it is point in time:\n%s", out)
 	}
 }

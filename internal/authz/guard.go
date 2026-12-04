@@ -3,9 +3,12 @@ package authz
 import (
 	"context"
 	"errors"
-	"sync"
+	"maps"
+	"net/netip"
+	"slices"
 	"time"
 
+	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/safefile"
 )
 
@@ -16,7 +19,7 @@ var (
 	ErrClock     = errors.New("clock anomaly")
 	ErrCancelled = errors.New("run cancelled")
 	ErrInternal  = errors.New("authorization watcher failed")
-	errNoRun     = errors.New("no authorization snapshot")
+	errNoRun     = errors.New("no authorized run")
 )
 
 const (
@@ -42,75 +45,117 @@ func (systemClock) Wall() time.Time                        { return time.Now().R
 func (c systemClock) Mono() time.Duration                  { return time.Since(c.origin) }
 func (systemClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
-// Guard binds operations to a snapshot. Once cancelled it never recovers.
-type Guard struct {
-	mu       sync.Mutex
-	snapshot *Snapshot
-	clock    Clock
-	ctx      context.Context
-	cancel   context.CancelCauseFunc
-	stop     context.CancelFunc
+// Run is the one lifecycle of an authorization: what was read, the clock it was
+// judged by, and the context every operation must derive from. Once ended it
+// permits nothing and cannot be restarted; open a new one. The zero value is
+// an ended run.
+type Run struct {
+	s      *snapshot
+	clock  Clock
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	stop   context.CancelFunc
+	lock   chan struct{} // a lock whose waiters can give up on cancellation
 }
 
-// NewGuard checks the snapshot is still true and returns its guard. Every
-// operation of the run must derive its context from Context.
-func NewGuard(parent context.Context, s *Snapshot, clock Clock) (*Guard, error) {
-	if !s.valid() {
-		return nil, errNoRun
-	}
-	ctx, cancel := context.WithCancelCause(parent)
-	g := &Guard{snapshot: s, clock: clock, ctx: ctx, cancel: cancel, stop: func() {}}
-	if left, ok := g.remaining(); ok {
-		// A timer of its own interrupts work even if no check is running.
-		g.ctx, g.stop = context.WithDeadlineCause(ctx, time.Now().Add(left), ErrExpired)
-	}
-	if err := g.Check(); err != nil {
-		g.stop()
+// Open loads the configuration at path, establishes what it permits and checks
+// that this is still true when it returns. Success describes that moment only.
+// The returned run must be cancelled when no longer needed.
+func Open(parent context.Context, path string, clock Clock) (*Run, error) {
+	wall0, mono0 := clock.Wall(), clock.Mono()
+	c, err := config.Load(path)
+	if err != nil {
 		return nil, err
 	}
-	return g, nil
+	afterRead("config")
+	s, err := authorize(c, wall0)
+	if err != nil {
+		return nil, err
+	}
+	s.mono0 = mono0
+
+	ctx, cancel := context.WithCancelCause(parent)
+	r := &Run{s: s, clock: clock, ctx: ctx, cancel: cancel, stop: func() {}, lock: make(chan struct{}, 1)}
+	if left, ok := r.remaining(); ok {
+		// A timer of its own interrupts work even if no check is running.
+		r.ctx, r.stop = context.WithDeadlineCause(ctx, time.Now().Add(left), ErrExpired)
+	}
+	// Reading takes time: nothing may have expired or changed meanwhile.
+	if err := r.Check(); err != nil {
+		r.end(err)
+		return nil, refuse("authorization", "not valid at the end of checking: "+err.Error())
+	}
+	return r, nil
 }
 
+func (r *Run) opened() bool { return r != nil && r.s.valid() }
+
+// live is true while the run has not been cancelled or expired. It does not
+// re-read files: call Check before an operation.
+func (r *Run) live() bool { return r.opened() && r.ctx.Err() == nil }
+
 // remaining is the time left on the monotonic clock.
-func (g *Guard) remaining() (time.Duration, bool) {
-	s := g.snapshot
+func (r *Run) remaining() (time.Duration, bool) {
+	s := r.s
 	if s.notAfter.IsZero() {
 		return 0, false
 	}
-	return s.notAfter.Sub(s.wall0) - (g.clock.Mono() - s.mono0), true
+	return s.notAfter.Sub(s.wall0) - (r.clock.Mono() - s.mono0), true
 }
 
-// Context is cancelled, with a cause, when authorization ends.
-func (g *Guard) Context() context.Context { return g.ctx }
+// Context is cancelled, with a cause, when the run ends.
+func (r *Run) Context() context.Context {
+	if !r.opened() {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(errNoRun)
+		return ctx
+	}
+	return r.ctx
+}
 
-// Cancel ends the run.
-func (g *Guard) Cancel() { g.end(ErrCancelled) }
+// Cancel ends the run. It never waits for a check in progress.
+func (r *Run) Cancel() {
+	if r.opened() {
+		r.end(ErrCancelled)
+	}
+}
 
-func (g *Guard) end(cause error) {
-	g.cancel(cause)
-	g.stop()
+func (r *Run) end(cause error) {
+	r.cancel(cause)
+	r.stop()
 }
 
 // Check must succeed before each operation, and again before its result is
 // used: results arriving after a failure are discarded by the caller.
-func (g *Guard) Check() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.ctx.Err() == nil {
-		if err := g.evaluate(); err != nil {
-			g.end(err)
+func (r *Run) Check() error {
+	if !r.opened() {
+		return errNoRun
+	}
+	if r.ctx.Err() != nil {
+		return context.Cause(r.ctx)
+	}
+	select {
+	case r.lock <- struct{}{}:
+	case <-r.ctx.Done():
+		return context.Cause(r.ctx)
+	}
+	defer func() { <-r.lock }()
+	if r.ctx.Err() == nil {
+		if err := r.evaluate(); err != nil {
+			r.end(err) // the first cause is kept
 		}
 	}
-	if g.ctx.Err() != nil {
-		return context.Cause(g.ctx)
+	if r.ctx.Err() != nil {
+		return context.Cause(r.ctx)
 	}
 	return nil
 }
 
-func (g *Guard) evaluate() error {
-	s := g.snapshot
-	wall, mono := g.clock.Wall(), g.clock.Mono()
-	if left, ok := g.remaining(); ok && left <= 0 {
+// judge tests expiry and the clock.
+func (r *Run) judge() error {
+	s := r.s
+	wall, mono := r.clock.Wall(), r.clock.Mono()
+	if left, ok := r.remaining(); ok && left <= 0 {
 		return ErrExpired
 	}
 	drift := wall.Sub(s.wall0) - (mono - s.mono0)
@@ -125,33 +170,127 @@ func (g *Guard) evaluate() error {
 			return ErrClock
 		}
 	}
-	for _, f := range s.files {
+	return nil
+}
+
+func (r *Run) evaluate() error {
+	if err := r.judge(); err != nil {
+		return err
+	}
+	afterRead("recheck")
+	for _, f := range r.s.files {
+		if r.ctx.Err() != nil {
+			return nil // Check reports the cause already set
+		}
 		data, err := safefile.Read(f.path, f.max)
 		if err != nil || digest(data) != f.digest {
 			return ErrChanged
 		}
 	}
-	return nil
+	// Reading takes time, so expiry and the clock are judged again.
+	return r.judge()
 }
 
-// Watch checks every second, and at the expiry instant, until cancelled. It is
-// meant to run in its own goroutine.
-func (g *Guard) Watch() {
+// Watch checks every second, and at the expiry instant, until the run ends. It
+// is meant to run in its own goroutine. The interval is how often a check
+// starts, not a bound on how soon a change is noticed.
+func (r *Run) Watch() {
+	if !r.opened() {
+		return
+	}
 	defer func() {
 		if recover() != nil {
-			g.end(ErrInternal)
+			r.end(ErrInternal)
 		}
 	}()
-	for g.ctx.Err() == nil {
+	for r.ctx.Err() == nil {
 		wait := interval
-		if left, ok := g.remaining(); ok && left < wait {
+		if left, ok := r.remaining(); ok && left < wait {
 			wait = max(left, 0)
 		}
 		select {
-		case <-g.ctx.Done():
+		case <-r.ctx.Done():
 			return
-		case <-g.clock.After(wait):
-			_ = g.Check()
+		case <-r.clock.After(wait):
+			_ = r.Check()
 		}
 	}
+}
+
+// get returns the content for read-only accessors; empty for the zero value.
+func (r *Run) get() *snapshot {
+	if !r.opened() {
+		return &snapshot{}
+	}
+	return r.s
+}
+
+// Records of what was authorized. They remain readable after the run ends and
+// grant nothing.
+
+// RunID identifies this run.
+func (r *Run) RunID() string { return r.get().runID }
+
+// Activity is the authorized activity.
+func (r *Run) Activity() string { return r.get().activity }
+
+// Network is the authorized network.
+func (r *Run) Network() string { return r.get().network }
+
+// GrantID is empty when no grant is needed.
+func (r *Run) GrantID() string { return r.get().grantID }
+
+// Activities lists the grant activities this run uses.
+func (r *Run) Activities() []string { return slices.Clone(r.get().activities) }
+
+// Modules lists the selected modules.
+func (r *Run) Modules() []string { return slices.Clone(r.get().modules) }
+
+// ExcludedDomains lists excluded names.
+func (r *Run) ExcludedDomains() []string { return slices.Clone(r.get().excludedDomains) }
+
+// ExcludedCIDRs lists excluded ranges.
+func (r *Run) ExcludedCIDRs() []netip.Prefix { return slices.Clone(r.get().excluded) }
+
+// Digests are the SHA-256 values of the files read: config, grants, document.
+func (r *Run) Digests() map[string]string { return maps.Clone(r.get().digests) }
+
+// NotAfter is the grant expiry, if there is a grant.
+func (r *Run) NotAfter() (time.Time, bool) {
+	return r.get().notAfter, !r.get().notAfter.IsZero()
+}
+
+// Settings is a copy of the validated configuration this run was built from.
+// Changing it changes nothing. Take targets from Domains and CIDRs, not from it.
+func (r *Run) Settings() config.Config { return r.get().settings.Clone() }
+
+// Permissions. All are empty or false once the run has ended.
+
+// Domains lists the names in scope after exclusions.
+func (r *Run) Domains() []string {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.domains)
+}
+
+// CIDRs lists declared address ranges; exclusions still apply inside them.
+func (r *Run) CIDRs() []netip.Prefix {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.cidrs)
+}
+
+// AllowsName reports an exact canonical match with a name in scope.
+func (r *Run) AllowsName(name string) bool { return r.live() && r.s.allowsName(name) }
+
+// AllowsAddressTarget reports whether a is itself a declared target.
+func (r *Run) AllowsAddressTarget(a netip.Addr) bool { return r.live() && r.s.allowsAddressTarget(a) }
+
+// ScopePermitsDestination applies exclusions, blocked endpoints and the grant
+// to an address a name in scope might resolve to. It is NOT the full
+// destination policy, which netguard adds at M1-C.
+func (r *Run) ScopePermitsDestination(a netip.Addr) bool {
+	return r.live() && r.s.permitsDestination(a)
 }

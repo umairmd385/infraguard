@@ -132,21 +132,16 @@ func (f *fixture) change(target *string, old, new string) {
 	f.flush()
 }
 
-func (f *fixture) authorize(c Clock) (*Snapshot, error) {
-	cfg, err := config.Load(f.config)
-	if err != nil {
-		return nil, err
-	}
-	return Authorize(cfg, c)
-}
+func (f *fixture) open(c Clock) (*Run, error) { return Open(f.t.Context(), f.config, c) }
 
-func (f *fixture) mustAuthorize(c Clock) *Snapshot {
+func (f *fixture) mustOpen(c Clock) *Run {
 	f.t.Helper()
-	s, err := f.authorize(c)
+	r, err := f.open(c)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return s
+	f.t.Cleanup(r.Cancel)
+	return r
 }
 
 func kind(t *testing.T, err error) config.Kind {
@@ -163,7 +158,7 @@ func kind(t *testing.T, err error) config.Kind {
 
 func TestAuthorizePrivateBaseline(t *testing.T) {
 	f := newFixture(t)
-	s := f.mustAuthorize(newClock())
+	s := f.mustOpen(newClock())
 	if s.GrantID() != "GR-1" || s.Network() != "private" || s.Activity() != "baseline" ||
 		!slices.Equal(s.Domains(), []string{"app.corp.example"}) || len(s.RunID()) != 32 {
 		t.Fatalf("snapshot %+v", s)
@@ -182,7 +177,7 @@ func TestPublicBaselineNeedsNoGrantAndHasNoExpiry(t *testing.T) {
 	f := newFixture(t)
 	f.change(&f.configBody, "network: private", "network: public")
 	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
-	s := f.mustAuthorize(newClock())
+	s := f.mustOpen(newClock())
 	if _, ok := s.NotAfter(); ok || s.GrantID() != "" || len(s.Digests()) != 1 {
 		t.Fatalf("snapshot %+v", s)
 	}
@@ -242,7 +237,7 @@ func TestAuthorizationRefusals(t *testing.T) { // AT-01, AT-02
 		c.mutate(f)
 		clock := newClock()
 		clock.advance(c.clock)
-		s, err := f.authorize(clock)
+		s, err := f.open(clock)
 		if got := kind(t, err); got != c.want || s != nil {
 			t.Errorf("%s: kind %v (%v), want %v", name, got, err, c.want)
 		}
@@ -251,9 +246,9 @@ func TestAuthorizationRefusals(t *testing.T) { // AT-01, AT-02
 
 func TestBoundaryStartIsValid(t *testing.T) {
 	c := newClock()
-	newFixture(t).mustAuthorize(c) // exactly not_before
+	newFixture(t).mustOpen(c) // exactly not_before
 	c.advance(time.Hour - time.Second)
-	newFixture(t).mustAuthorize(c)
+	newFixture(t).mustOpen(c)
 }
 
 func TestOnlyBaselineCanBeAuthorized(t *testing.T) {
@@ -263,17 +258,17 @@ func TestOnlyBaselineCanBeAuthorized(t *testing.T) {
 	for _, activity := range []string{"active", "passive", "repository", "cloud", ""} {
 		c := *cfg
 		c.Assessment.Activity = activity
-		if _, err := Authorize(&c, newClock()); kind(t, err) != config.Unauthorized {
+		if _, err := authorize(&c, start); kind(t, err) != config.Unauthorized {
 			t.Errorf("%q: %v", activity, err)
 		}
 	}
-	if _, err := Authorize(&config.Config{}, newClock()); err == nil {
+	if _, err := authorize(&config.Config{}, start); err == nil {
 		t.Error("a config that was not loaded from a file was authorized")
 	}
 }
 
 func TestScopeIsExactAndExclusionsWin(t *testing.T) { // AT-04
-	s := newFixture(t).mustAuthorize(newClock())
+	s := newFixture(t).mustOpen(newClock())
 	for name, want := range map[string]bool{
 		"app.corp.example": true, "APP.Corp.Example.": true,
 		"www.app.corp.example": false, "corp.example": false, "old.corp.example": false,
@@ -308,7 +303,7 @@ func TestPublicDestinationsRefusePrivateAndExcluded(t *testing.T) {
 	f.change(&f.configBody, "network: private", "network: public")
 	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
 	f.change(&f.configBody, "[10.1.0.8/29]", "[93.184.216.0/28]")
-	s := f.mustAuthorize(newClock())
+	s := f.mustOpen(newClock())
 	for addr, want := range map[string]bool{
 		"93.184.216.34": true, "93.184.216.1": false, "10.1.0.1": false, "127.0.0.1": false,
 		"169.254.169.254": false, "168.63.129.16": false, "fe80::1": false, "fd00::1": false,
@@ -319,29 +314,41 @@ func TestPublicDestinationsRefusePrivateAndExcluded(t *testing.T) {
 	}
 }
 
-func TestZeroAndNilSnapshotsDenyEverything(t *testing.T) {
-	for _, s := range []*Snapshot{nil, {}} {
-		if s.AllowsName("app.corp.example") || s.AllowsAddressTarget(netip.MustParseAddr("10.1.0.1")) ||
-			s.ScopePermitsDestination(netip.MustParseAddr("93.184.216.34")) || len(s.Domains()) != 0 {
-			t.Errorf("%v allows something", s)
+func TestZeroAndNilRunsDenyEverything(t *testing.T) {
+	for _, r := range []*Run{nil, {}} {
+		if r.AllowsName("app.corp.example") || r.AllowsAddressTarget(netip.MustParseAddr("10.1.0.1")) ||
+			r.ScopePermitsDestination(netip.MustParseAddr("93.184.216.34")) || len(r.Domains()) != 0 ||
+			r.Check() == nil || r.Context().Err() == nil || r.RunID() != "" {
+			t.Errorf("%v allows something", r)
 		}
-		if _, err := NewGuard(t.Context(), s, newClock()); err == nil {
-			t.Error("guard created for an empty snapshot")
-		}
+		r.Cancel()
+		r.Watch()
+		_ = r.Settings()
 	}
 }
 
 func TestSnapshotCannotBeMutated(t *testing.T) {
 	f := newFixture(t)
-	cfg, err := config.Load(f.config)
-	must(t, err)
-	s, err := Authorize(cfg, newClock())
-	must(t, err)
-	// Neither the source config nor returned values reach into the snapshot.
+	s := f.mustOpen(newClock())
+	// Nothing returned by a run reaches back into it (M1B-B01).
+	cfg := s.Settings()
 	cfg.Scope.Domains[0] = "evil.test"
 	cfg.Scope.CIDRs[0] = netip.MustParsePrefix("0.0.0.0/0")
 	cfg.Scope.ExcludeCIDRs[0] = netip.MustParsePrefix("192.0.2.0/24")
+	cfg.Scope.ExcludeDomains[0] = "app.corp.example"
 	cfg.Assessment.Modules[0] = "http"
+	cfg.Assessment.Activity, cfg.Assessment.Network = "active", "public"
+	cfg.Assessment.MaxTargets, cfg.Assessment.RunTimeout = 1000, 100*time.Hour
+	cfg.Authorization.GrantID = "GR-9"
+	cfg.Resolver = netip.MustParseAddrPort("192.0.2.1:53")
+	cfg.Source = config.Source{Path: "/tmp/other", Digest: "forged"}
+	again := s.Settings()
+	if again.Scope.Domains[0] != "app.corp.example" || again.Assessment.Network != "private" ||
+		again.Assessment.Activity != "baseline" || again.Authorization.GrantID != "GR-1" ||
+		again.Assessment.MaxTargets != 100 || again.Resolver.IsValid() ||
+		again.Source.Digest != sum(f.configBody) || s.Network() != "private" || s.GrantID() != "GR-1" {
+		t.Fatalf("settings were mutated: %+v", again)
+	}
 	s.Domains()[0] = "evil.test"
 	s.CIDRs()[0] = netip.MustParsePrefix("0.0.0.0/0")
 	s.Activities()[0] = "everything"
@@ -353,6 +360,7 @@ func TestSnapshotCannotBeMutated(t *testing.T) {
 		s.Activities()[0] != "private-baseline" || s.Modules()[0] != "dns" || s.Digests()["config"] == "x" {
 		t.Fatal("snapshot was mutated")
 	}
+	must(t, s.Check())
 }
 
 func TestInventoryHasNoEffect(t *testing.T) { // N36
@@ -360,12 +368,10 @@ func TestInventoryHasNoEffect(t *testing.T) { // N36
 	f.write(filepath.Join(f.dir, "inventory.yaml"),
 		"assets:\n  - {name: new.corp.example, state: authorized}\n  - {name: app.corp.example, state: revoked}\n")
 	c := newClock()
-	s := f.mustAuthorize(c)
-	if s.AllowsName("new.corp.example") || !s.AllowsName("app.corp.example") {
+	g := f.mustOpen(c)
+	if g.AllowsName("new.corp.example") || !g.AllowsName("app.corp.example") {
 		t.Fatal("inventory changed authorization")
 	}
-	g, err := NewGuard(t.Context(), s, c)
-	must(t, err)
 	f.write(filepath.Join(f.dir, "inventory.yaml"), "assets: []\n")
 	if err := g.Check(); err != nil {
 		t.Fatalf("inventory edit cancelled the run: %v", err)
@@ -389,7 +395,7 @@ func TestTransitionFormsAreNeverDestinations(t *testing.T) {
 	f := newFixture(t)
 	f.change(&f.configBody, "network: private", "network: public")
 	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
-	s := f.mustAuthorize(newClock())
+	s := f.mustOpen(newClock())
 	for _, addr := range []string{
 		"64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1",
 		"2001:0:4136:e378::1", "::ffff:0:169.254.169.254", "2606:4700::5efe:a9fe:a9fe",
@@ -407,9 +413,9 @@ func FuzzAllowsName(f *testing.F) {
 	for _, s := range []string{"app.corp.example", "APP.CORP.EXAMPLE.", "ａpp.corp.example", "a.app.corp.example"} {
 		f.Add(s)
 	}
-	s := &Snapshot{runID: "x", domains: []string{"app.corp.example"}}
+	s := &snapshot{runID: "x", domains: []string{"app.corp.example"}}
 	f.Fuzz(func(t *testing.T, name string) {
-		if s.AllowsName(name) {
+		if s.allowsName(name) {
 			if got, err := hostname.Canonical(name); err != nil || got != "app.corp.example" {
 				t.Fatalf("%q allowed but canonicalises to %q", name, got)
 			}
@@ -424,13 +430,13 @@ func TestAuthorizeAppliesExclusionsItself(t *testing.T) {
 	cfg, err := config.Load(f.config)
 	must(t, err)
 	cfg.Scope.ExcludeDomains = []string{"app.corp.example"}
-	s, err := Authorize(cfg, newClock())
+	s, err := authorize(cfg, start)
 	must(t, err)
-	if len(s.Domains()) != 0 || s.AllowsName("app.corp.example") {
-		t.Fatalf("excluded name kept: %v", s.Domains())
+	if len(s.domains) != 0 || s.allowsName("app.corp.example") {
+		t.Fatalf("excluded name kept: %v", s.domains)
 	}
 	cfg.Scope.CIDRs = nil
-	if _, err := Authorize(cfg, newClock()); kind(t, err) != config.Unauthorized {
+	if _, err := authorize(cfg, start); kind(t, err) != config.Unauthorized {
 		t.Fatalf("empty scope: %v", err)
 	}
 }

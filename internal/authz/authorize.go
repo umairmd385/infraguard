@@ -36,10 +36,13 @@ func digest(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Authorize builds the snapshot for a configuration returned by config.Load, or
-// refuses. Each grants file and document is read once; the bytes parsed are the
-// bytes hashed.
-func Authorize(c *config.Config, clock Clock) (*Snapshot, error) {
+// afterRead is called after each file is read, and once before the final
+// re-check, so that tests can change things at exactly those moments.
+var afterRead = func(string) {}
+
+// authorize applies the rules to a configuration this package loaded itself.
+// It must stay unexported: its input is trusted to match the file.
+func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 	if c == nil || c.Source.Path == "" || c.Source.Digest == "" {
 		return nil, refuse("authorization", "configuration was not loaded from a file")
 	}
@@ -52,15 +55,15 @@ func Authorize(c *config.Config, clock Clock) (*Snapshot, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, refuse("authorization", "cannot create a run identifier")
 	}
-	s := &Snapshot{
+	s := &snapshot{
 		runID: hex.EncodeToString(id[:]), activity: a.Activity, network: a.Network,
 		modules:         slices.Clone(a.Modules),
 		excludedDomains: slices.Clone(c.Scope.ExcludeDomains),
 		excluded:        slices.Clone(c.Scope.ExcludeCIDRs),
 		digests:         map[string]string{"config": c.Source.Digest},
 		files:           []watched{{c.Source.Path, config.MaxBytes, c.Source.Digest}},
-		wall0:           clock.Wall(),
-		mono0:           clock.Mono(),
+		wall0:           now,
+		settings:        c.Clone(),
 	}
 	// Exclusions win: an excluded name, or a range wholly excluded, is no target.
 	for _, name := range c.Scope.Domains {
@@ -88,7 +91,7 @@ func Authorize(c *config.Config, clock Clock) (*Snapshot, error) {
 	return s, nil
 }
 
-func (s *Snapshot) applyGrant(c *config.Config) error {
+func (s *snapshot) applyGrant(c *config.Config) error {
 	// Both paths are relative to the configuration file's directory. Absolute
 	// refuses "..", and nothing is cleaned away first.
 	base := c.Source.Path[:strings.LastIndex(c.Source.Path, "/")+1]
@@ -103,6 +106,7 @@ func (s *Snapshot) applyGrant(c *config.Config) error {
 		}
 		s.digests[name] = digest(data)
 		s.files = append(s.files, watched{path, max, s.digests[name]})
+		afterRead(name)
 		return data, nil
 	}
 

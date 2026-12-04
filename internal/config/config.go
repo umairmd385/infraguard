@@ -32,6 +32,27 @@ type Config struct {
 	Source        Source // set by Load only
 }
 
+// Clone returns a copy that shares no memory with c.
+func (c *Config) Clone() Config {
+	if c == nil {
+		return Config{}
+	}
+	out := *c
+	out.Scope.Domains = slices.Clone(c.Scope.Domains)
+	out.Scope.ExcludeDomains = slices.Clone(c.Scope.ExcludeDomains)
+	out.Scope.CIDRs = slices.Clone(c.Scope.CIDRs)
+	out.Scope.ExcludeCIDRs = slices.Clone(c.Scope.ExcludeCIDRs)
+	if c.Scope.DKIMSelectors != nil {
+		out.Scope.DKIMSelectors = make(map[string][]string, len(c.Scope.DKIMSelectors))
+		for name, selectors := range c.Scope.DKIMSelectors {
+			out.Scope.DKIMSelectors[name] = slices.Clone(selectors)
+		}
+	}
+	out.Assessment.Modules = slices.Clone(c.Assessment.Modules)
+	out.Reporting.Formats = slices.Clone(c.Reporting.Formats)
+	return out
+}
+
 // Source identifies the file a Config was read from.
 type Source struct{ Path, Digest string }
 

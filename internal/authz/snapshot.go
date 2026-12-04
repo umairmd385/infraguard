@@ -1,14 +1,14 @@
-// Package authz turns a loaded configuration into an immutable authorization
-// Snapshot and watches that it remains true (AUTHORIZATION-MODEL, ADR-0006).
-// It performs no network activity and verifies nothing live.
+// Package authz turns a configuration file into one authorized Run and ends it
+// when that stops being true (AUTHORIZATION-MODEL, ADR-0006, ADR-0013). It
+// performs no network activity and verifies nothing live.
 package authz
 
 import (
-	"maps"
 	"net/netip"
 	"slices"
 	"time"
 
+	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/hostname"
 	"example.invalid/infraguard/internal/netaddr"
 )
@@ -20,15 +20,16 @@ type watched struct {
 	digest string
 }
 
-// Snapshot is what one run is permitted to do. All fields are private and every
-// accessor returns a copy. The zero value permits nothing.
-type Snapshot struct {
+// snapshot is the immutable content of a run: what was read and what it allows.
+// It never leaves this package.
+type snapshot struct {
 	runID, activity, network, grantID string
 	activities, modules               []string
 	domains, excludedDomains          []string
 	cidrs, excluded, grantCIDRs       []netip.Prefix
 	digests                           map[string]string
 	files                             []watched
+	settings                          config.Config
 
 	notBefore, notAfter time.Time // zero without a grant
 
@@ -36,72 +37,22 @@ type Snapshot struct {
 	mono0 time.Duration
 }
 
-func (s *Snapshot) valid() bool { return s != nil && s.runID != "" }
-
-// RunID identifies this run.
-func (s *Snapshot) RunID() string { return s.get().runID }
-
-// Activity is the authorized activity.
-func (s *Snapshot) Activity() string { return s.get().activity }
-
-// Network is the authorized network.
-func (s *Snapshot) Network() string { return s.get().network }
-
-// GrantID is empty when no grant is needed.
-func (s *Snapshot) GrantID() string { return s.get().grantID }
-
-// Activities lists the grant activities this run uses.
-func (s *Snapshot) Activities() []string { return slices.Clone(s.get().activities) }
-
-// Modules lists the selected modules.
-func (s *Snapshot) Modules() []string { return slices.Clone(s.get().modules) }
-
-// Domains lists the names in scope after exclusions.
-func (s *Snapshot) Domains() []string { return slices.Clone(s.get().domains) }
-
-// CIDRs lists declared address ranges; exclusions still apply inside them.
-func (s *Snapshot) CIDRs() []netip.Prefix { return slices.Clone(s.get().cidrs) }
-
-// ExcludedDomains lists excluded names.
-func (s *Snapshot) ExcludedDomains() []string { return slices.Clone(s.get().excludedDomains) }
-
-// ExcludedCIDRs lists excluded ranges.
-func (s *Snapshot) ExcludedCIDRs() []netip.Prefix { return slices.Clone(s.get().excluded) }
-
-// Digests are the SHA-256 values of the files read: config, grants, document.
-func (s *Snapshot) Digests() map[string]string { return maps.Clone(s.get().digests) }
-
-// NotAfter is the grant expiry, if there is a grant.
-func (s *Snapshot) NotAfter() (time.Time, bool) {
-	return s.get().notAfter, !s.get().notAfter.IsZero()
-}
-
-func (s *Snapshot) get() *Snapshot {
-	if !s.valid() {
-		return &Snapshot{}
-	}
-	return s
-}
+func (s *snapshot) valid() bool { return s != nil && s.runID != "" }
 
 func within(list []netip.Prefix, a netip.Addr) bool {
 	return slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
-// AllowsName reports an exact canonical match with a name in scope.
-func (s *Snapshot) AllowsName(name string) bool {
+func (s *snapshot) allowsName(name string) bool {
 	c, err := hostname.Canonical(name)
-	return err == nil && slices.Contains(s.get().domains, c) && !slices.Contains(s.get().excludedDomains, c)
+	return s.valid() && err == nil && slices.Contains(s.domains, c) && !slices.Contains(s.excludedDomains, c)
 }
 
-// AllowsAddressTarget reports whether a is itself a declared target.
-func (s *Snapshot) AllowsAddressTarget(a netip.Addr) bool {
-	return within(s.get().cidrs, a.Unmap()) && s.ScopePermitsDestination(a)
+func (s *snapshot) allowsAddressTarget(a netip.Addr) bool {
+	return s.valid() && within(s.cidrs, a.Unmap()) && s.permitsDestination(a)
 }
 
-// ScopePermitsDestination applies exclusions, blocked endpoints and the grant
-// to an address a name in scope might resolve to. It is NOT the full
-// destination policy, which netguard adds at M1-C.
-func (s *Snapshot) ScopePermitsDestination(a netip.Addr) bool {
+func (s *snapshot) permitsDestination(a netip.Addr) bool {
 	a = a.Unmap()
 	switch {
 	case !s.valid() || !a.IsValid() || a.Zone() != "":

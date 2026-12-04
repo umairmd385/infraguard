@@ -9,13 +9,10 @@ import (
 	"time"
 )
 
-func guarded(t *testing.T) (*fixture, *fakeClock, *Guard) {
+func guarded(t *testing.T) (*fixture, *fakeClock, *Run) {
 	t.Helper()
 	f, c := newFixture(t), newClock()
-	g, err := NewGuard(t.Context(), f.mustAuthorize(c), c)
-	must(t, err)
-	t.Cleanup(func() { g.Cancel() })
-	return f, c, g
+	return f, c, f.mustOpen(c)
 }
 
 // operation stands for in-flight work: it ends only when its context does.
@@ -56,9 +53,7 @@ func TestExpiryBoundary(t *testing.T) { // AT-02, AT-03
 func TestExpiryInterruptsWithoutACheck(t *testing.T) {
 	f, c := newFixture(t), newClock()
 	c.advance(time.Hour - 50*time.Millisecond)
-	g, err := NewGuard(t.Context(), f.mustAuthorize(c), c)
-	must(t, err)
-	stopped(t, operation(g.Context()), ErrExpired)
+	stopped(t, operation(f.mustOpen(c).Context()), ErrExpired)
 }
 
 // Expiry is measured on the monotonic clock, so setting the wall clock back
@@ -75,27 +70,11 @@ func TestClockRollbackCancels(t *testing.T) { // N22
 	stopped(t, op, ErrClock)
 }
 
-func TestForwardJumpAndBeforeStartCancel(t *testing.T) {
+func TestForwardJumpCancels(t *testing.T) {
 	_, c, g := guarded(t)
 	c.skew(time.Minute)
 	if err := g.Check(); !errors.Is(err, ErrClock) {
 		t.Fatalf("jump: %v", err)
-	}
-	// A clock that moved between Authorize and NewGuard is caught too.
-	f, c2 := newFixture(t), newClock()
-	s := f.mustAuthorize(c2)
-	c2.skew(-time.Hour)
-	if _, err := NewGuard(t.Context(), s, c2); !errors.Is(err, ErrClock) {
-		t.Fatalf("before guard: %v", err)
-	}
-}
-
-func TestSnapshotExpiredBeforeGuard(t *testing.T) {
-	f, c := newFixture(t), newClock()
-	s := f.mustAuthorize(c)
-	c.advance(2 * time.Hour)
-	if _, err := NewGuard(t.Context(), s, c); !errors.Is(err, ErrExpired) {
-		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -155,7 +134,7 @@ func TestCancelInterfaces(t *testing.T) {
 
 	f, c := newFixture(t), newClock()
 	parent, stop := context.WithCancel(t.Context())
-	g2, err := NewGuard(parent, f.mustAuthorize(c), c)
+	g2, err := Open(parent, f.config, c)
 	must(t, err)
 	stop()
 	if g2.Check() == nil || g2.Context().Err() == nil {
@@ -212,8 +191,7 @@ func (panicking) After(time.Duration) <-chan time.Time { panic("boom") }
 
 func TestWatchPanicCancels(t *testing.T) {
 	f, c := newFixture(t), newClock()
-	g, err := NewGuard(t.Context(), f.mustAuthorize(c), panicking{c})
-	must(t, err)
+	g := f.mustOpen(panicking{c})
 	g.Watch()
 	if !errors.Is(context.Cause(g.Context()), ErrInternal) {
 		t.Fatalf("cause %v", context.Cause(g.Context()))
@@ -223,7 +201,7 @@ func TestWatchPanicCancels(t *testing.T) {
 func TestConcurrentRunsDoNotShareAuthorization(t *testing.T) {
 	fa, _, a := guarded(t)
 	_, _, b := guarded(t)
-	if a.snapshot.RunID() == b.snapshot.RunID() {
+	if a.RunID() == b.RunID() {
 		t.Fatal("run ids collide")
 	}
 	var wg sync.WaitGroup

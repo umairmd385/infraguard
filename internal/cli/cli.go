@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"runtime"
@@ -32,7 +33,7 @@ var Version = "dev"
 type Env struct {
 	LookupEnv func(string) (string, bool)
 	System    platform.System
-	Load      func(path string) (*config.Config, error)
+	Open      func(context.Context, string, authz.Clock) (*authz.Run, error)
 	Clock     authz.Clock
 }
 
@@ -91,14 +92,15 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("refusing to %s: %s", c.name, err)
 			return ExitUnmet
 		}
-		cfg, snapshot, err := authorize(c.config, env)
+		authorized, err := env.Open(context.Background(), c.config, env.Clock)
 		if err != nil {
 			return refusal(diag, err)
 		}
+		defer authorized.Cancel()
 		if c.name == "plan" {
-			plan(out, cfg, snapshot)
+			plan(out, authorized)
 		} else {
-			validate(out, cfg, snapshot)
+			validate(out, authorized)
 		}
 		return ExitOK
 	case "version":
@@ -125,19 +127,6 @@ func configFlag(args []string) (string, bool) {
 	return path, path != ""
 }
 
-// authorize loads the configuration and establishes what it permits, offline.
-func authorize(path string, env Env) (*config.Config, *authz.Snapshot, error) {
-	c, err := env.Load(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	s, err := authz.Authorize(c, env.Clock)
-	if err != nil {
-		return nil, nil, err
-	}
-	return c, s, nil
-}
-
 func refusal(diag *output.Sink, err error) int {
 	diag.Line("%s", err)
 	var e *config.Error
@@ -155,32 +144,46 @@ func refusal(diag *output.Sink, err error) int {
 }
 
 // status states exactly what was and was not established.
-func status(out *output.Sink, s *authz.Snapshot) {
-	if end, ok := s.NotAfter(); ok {
+func status(out *output.Sink, run *authz.Run) {
+	if end, ok := run.NotAfter(); ok {
 		out.Line("authorization: offline grant checks passed for %s, valid until %s",
-			s.GrantID(), end.Format(time.RFC3339))
+			run.GrantID(), end.Format(time.RFC3339))
 		out.Line("Checked offline: grant schema, window, revocation, coverage and document digest.")
 		out.Line("The tool cannot tell whether the approval or the approver is genuine.")
 	} else {
 		out.Line("authorization: no grant required; permission rests on your declared scope")
 	}
+	out.Line("This describes one point in time and does not authorize a later run.")
 	out.Line("Not verified: domain control, destination addresses, resolver, reachability.")
 }
 
-func validate(out *output.Sink, c *config.Config, s *authz.Snapshot) {
+// coverage keeps a limited selection from reading as a full assessment.
+func coverage(out *output.Sink, run *authz.Run) {
+	if missing := planner.Unselected(run); len(missing) > 0 {
+		out.Line("coverage: LIMITED selection: %s; NOT assessed: %s",
+			strings.Join(run.Modules(), ","), strings.Join(missing, ","))
+		return
+	}
+	out.Line("coverage: all four baseline modules; this is not comprehensive infrastructure coverage")
+}
+
+func validate(out *output.Sink, run *authz.Run) {
 	out.Line("configuration valid: activity=%s network=%s domains=%d cidrs=%d modules=%s",
-		s.Activity(), s.Network(), len(s.Domains()), len(s.CIDRs()), strings.Join(s.Modules(), ","))
-	status(out, s)
+		run.Activity(), run.Network(), len(run.Domains()), len(run.CIDRs()), strings.Join(run.Modules(), ","))
+	status(out, run)
+	coverage(out, run)
 	out.Line("No assessment was performed; this build cannot perform one.")
 }
 
-func plan(out *output.Sink, c *config.Config, s *authz.Snapshot) {
-	p := planner.Build(c, s)
+func plan(out *output.Sink, s *authz.Run) {
+	p := planner.Build(s)
+	c := s.Settings()
 	a := c.Assessment
 	out.Line("PLAN ONLY: nothing was contacted and no name was resolved")
 	out.Line("project %s environment %s", c.Project.Name, c.Project.Environment)
 	out.Line("run activity=%s network=%s modules=%s", s.Activity(), s.Network(), strings.Join(s.Modules(), ","))
 	status(out, s)
+	coverage(out, s)
 	digests := s.Digests()
 	for _, name := range []string{"config", "grants", "document"} {
 		if d, ok := digests[name]; ok {

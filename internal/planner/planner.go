@@ -1,12 +1,11 @@
 // Package planner lists, offline, what a run would check. It resolves nothing
-// and takes targets only from the authorization snapshot.
+// and takes targets and settings from one authorized run only.
 package planner
 
 import (
 	"slices"
 
 	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/netaddr"
 )
 
@@ -31,12 +30,27 @@ var catalogue = []Check{
 	{ID: "http.response", Module: "http", Mandatory: true},
 }
 
-// Build plans the snapshot's scope. The configuration supplies only settings
-// that cannot add a target or a module.
-func Build(c *config.Config, s *authz.Snapshot) Plan {
+// Modules every selection is compared with when stating coverage.
+var allModules = []string{"dns", "email", "tls", "http"}
+
+// Unselected lists the baseline modules a run will not assess.
+func Unselected(run *authz.Run) []string {
+	selected := run.Modules()
+	var out []string
+	for _, m := range allModules {
+		if !slices.Contains(selected, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Build plans the run's scope. An absent or ended run plans nothing.
+func Build(run *authz.Run) Plan {
 	p := Plan{Blockers: []string{"this build cannot execute checks (they arrive at M2)"}}
-	modules := s.Modules()
-	for _, domain := range s.Domains() {
+	modules := run.Modules()
+	domains := run.Domains()
+	for _, domain := range domains {
 		for _, check := range catalogue {
 			if slices.Contains(modules, check.Module) {
 				check.Target = domain
@@ -44,13 +58,16 @@ func Build(c *config.Config, s *authz.Snapshot) Plan {
 			}
 		}
 	}
-	for _, r := range s.CIDRs() {
+	ranges := run.CIDRs()
+	for _, r := range ranges {
 		p.Blockers = append(p.Blockers, "no checks are defined for address ranges yet: "+r.String())
-		if s.Network() == "public" && netaddr.SpecialUse(r) {
+		if run.Network() == "public" && netaddr.SpecialUse(r) {
 			p.Blockers = append(p.Blockers, "private or special-use range on a public run would be blocked: "+r.String())
 		}
 	}
-	if s.RunID() != "" && !c.Resolver.IsValid() {
+	if len(domains)+len(ranges) == 0 {
+		p.Blockers = append(p.Blockers, "no authorized run: nothing is planned")
+	} else if !run.Settings().Resolver.IsValid() {
 		p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
 	}
 	return p

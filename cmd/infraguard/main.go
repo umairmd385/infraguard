@@ -9,7 +9,6 @@ import (
 
 	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/cli"
-	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/platform"
 )
 
@@ -19,7 +18,7 @@ func main() {
 	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr, cli.Env{
 		LookupEnv: os.LookupEnv,
 		System:    platform.Host(),
-		Load:      config.Load,
+		Open:      authz.Open,
 		Clock:     authz.SystemClock(),
 	}))
 }

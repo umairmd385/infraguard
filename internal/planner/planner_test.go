@@ -8,10 +8,9 @@ import (
 	"testing"
 
 	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/config"
 )
 
-func load(t *testing.T, body string) (*config.Config, *authz.Snapshot) {
+func load(t *testing.T, body string) *authz.Run {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -24,15 +23,12 @@ func load(t *testing.T, body string) (*config.Config, *authz.Snapshot) {
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := config.Load(p)
+	r, err := authz.Open(t.Context(), p, authz.SystemClock())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := authz.Authorize(c, authz.SystemClock())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c, s
+	t.Cleanup(r.Cancel)
+	return r
 }
 
 const body = `version: 1
@@ -46,11 +42,12 @@ assessment: {activity: baseline, network: public, modules: [tls, dns, email, htt
 `
 
 func TestPlanCoversScopeAndNothingElse(t *testing.T) {
-	c, s := load(t, body)
-	// Changing the configuration afterwards cannot widen the plan.
+	s := load(t, body)
+	// Changing a copy of the settings cannot widen the plan.
+	c := s.Settings()
 	c.Scope.Domains = append(c.Scope.Domains, "evil.example.net")
 	c.Assessment.Modules = append(c.Assessment.Modules, "nmap")
-	p := Build(c, s)
+	p := Build(s)
 
 	var targets []string
 	for _, check := range p.Checks {
@@ -84,8 +81,8 @@ func TestPlanCoversScopeAndNothingElse(t *testing.T) {
 }
 
 func TestPlanBlockers(t *testing.T) {
-	c, s := load(t, body)
-	all := strings.Join(Build(c, s).Blockers, "\n")
+	s := load(t, body)
+	all := strings.Join(Build(s).Blockers, "\n")
 	for _, want := range []string{
 		"cannot execute", "10.0.0.0/30", "no checks are defined for address ranges", "resolver",
 	} {
@@ -96,17 +93,20 @@ func TestPlanBlockers(t *testing.T) {
 }
 
 func TestPlanHonoursModules(t *testing.T) {
-	c, s := load(t, strings.Replace(body, "[tls, dns, email, http]", "[dns]", 1))
-	for _, check := range Build(c, s).Checks {
+	s := load(t, strings.Replace(body, "[tls, dns, email, http]", "[dns]", 1))
+	for _, check := range Build(s).Checks {
 		if check.Module != "dns" {
 			t.Errorf("unselected module planned: %+v", check)
 		}
 	}
 }
 
-func TestPlanForNoSnapshotIsEmpty(t *testing.T) {
-	c, _ := load(t, body)
-	if p := Build(c, nil); len(p.Checks) != 0 || len(p.Blockers) == 0 {
-		t.Fatalf("%+v", p)
+func TestPlanForNoRunOrAnEndedRunIsEmpty(t *testing.T) {
+	ended := load(t, body)
+	ended.Cancel()
+	for _, r := range []*authz.Run{nil, ended} {
+		if p := Build(r); len(p.Checks) != 0 || len(p.Blockers) == 0 {
+			t.Fatalf("%+v", p)
+		}
 	}
 }
