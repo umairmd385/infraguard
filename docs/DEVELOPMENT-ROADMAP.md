@@ -11,7 +11,7 @@ without an audit sink (S15).
 | M1-B | Canonicalisation, scope, grants, Snapshot, watcher, `plan` | A | AT-01-04; N21, N22, N36 |
 | M1-E | Store, publication, audit, evidence, report schema, fingerprints | A, B | AT-13-18; N29, N35; crash-consistency and unsupported-filesystem behaviour |
 | M1-C | netguard: DNS, policy, pinning, Handles, budgets | B, E | AT-05-10, 12; N26, N37, N40-N43; DNS parser and destination-policy adversarial tests; DNS library chosen |
-| M1-D | Supervisor, deadlines, states, coverage, exit codes | C, E | AT-03, 22, 23; N37, N39; all exit codes |
+| M1-D | Supervisor, deadlines, states, coverage, exit codes; watcher overhead and cancellation latency measured and integrated; limited module selection never reported as comprehensive | C, E | AT-03, 22, 23; N37, N39; all exit codes |
 | M1-Q | Integration, packet-capture qualification, no new features | A-D | All M1 tests together; N38; independent review |
 
 Each gate needs its own independent review before the next starts.

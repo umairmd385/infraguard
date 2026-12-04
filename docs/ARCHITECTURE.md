@@ -36,6 +36,9 @@ Status: Accepted at M0 (2026-12-04); not yet verified by implementation.
 | `internal/adapters/*`, `internal/sandbox` | M3+ | Child only |
 | `internal/evidence`, `findings`, `report`, `store`, `audit`, `output` | Data handling; `output` is the only writer of user-visible text | No |
 
+**M1-B-R1:** the "immutable Snapshot" and watcher above are one `authz.Run` (ADR-0013),
+which netguard must require for every handle.
+
 ## Capability contract (ADR-0011)
 A check declares ID, version, activity, module, operation set, asset kinds and whether it
 is mandatory by default. For each execution netguard issues a Handle bound to run, check,

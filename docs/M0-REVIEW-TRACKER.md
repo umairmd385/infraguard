@@ -107,3 +107,9 @@ M1-B is authorised. M1-E, M1-C, M1-D, M1-Q and later are not.
 no history change). **No CI result could be obtained:** `gh` and unauthenticated requests
 return "not found", and no signed-in browser was available. A local replay of the workflow
 steps passed on amd64; it is not CI evidence and says nothing about arm64.
+
+## M1-B review (2026-12-04)
+Independent source-level review of `37a84d6` / `df93b21`: **M1-B NO-GO**, remediation
+M1-B-R1 authorised. H1-H12 accepted subject to the qualifications. The reviewer verified
+the archive and 130 manifest entries but could not run the Go suite. CI is unverified (a
+local replay is not CI evidence). Repository stays private.

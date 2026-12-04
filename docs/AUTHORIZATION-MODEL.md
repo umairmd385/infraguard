@@ -72,20 +72,21 @@ permission, change the grant. Both are watched during a run (ADR-0006).
 Only `baseline` can be authorized; active, passive, repository, cloud and Kubernetes
 authorization are not implemented. Control verification (TXT) is **not performed**.
 
-**Lifecycle.**
+**Lifecycle** (ADR-0013; replaces the earlier Snapshot and Guard pair).
 ```
-config.Load (read once, digest)
-  -> authz.Authorize: public: scope only | private: grants file, one grant, document
-       -> Snapshot (immutable, private fields, run ID, digests, wall and monotonic origin)
-  -> authz.NewGuard: re-check -> context
+authz.Open(ctx, path, clock)
+  read config once -> public: scope only | private: grants file, one grant, document
+  final re-check: clock, expiry, every digest, clock        (refusal: exit 3)
+  -> Run  (private content, one clock, one context, new run ID)
        Check() before each operation and before using its result
-       Watch(): every second and at expiry
-       cancel causes: expired | changed | clock | cancelled | internal | parent
-       a cancelled guard never recovers; a new run is needed
+       Watch(): starts a check every second and at expiry
+       ends: expired | changed | clock | cancelled | internal | parent
+       ended: permits nothing, never restarts; Open again
 ```
-**Snapshot methods** answer scope questions only. They do not consult time: a caller must
-also hold a live Guard. `ScopePermitsDestination` is not the full destination policy
-(netguard, M1-C). In-process code is not a security boundary (ADR-0011).
+Permission methods consult whether the run has ended but do not re-read files: call
+`Check`. `ScopePermitsDestination` is not the full destination policy (netguard, M1-C).
+Offline `validate` and `plan` describe one point in time. In-process code is not a
+security boundary (ADR-0011).
 
 **Failures.** Invalid grants file content: exit 2. Authorization not established (file
 missing or unsafe, unknown id, not yet valid, expired, revoked, not covering scope,

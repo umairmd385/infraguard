@@ -115,3 +115,15 @@ are unit, integration, sandbox and CLI tests to be written at the named gate.
 | Cancellation interface | `Guard.Cancel`, parent context | `TestCancelInterfaces`, `TestCancelledGuardStaysCancelled` |
 | F01 `plan`, `validate` | `planner`, `cli` | `TestPlan*`, `TestValidateAndPlanReportAuthorizationAccurately` |
 | ADR-0012 on grants and documents | `safefile` reuse | `TestAuthorizationRefusals` (unsafe, symlink, untrusted directory) |
+
+## M1-B-R1 findings
+The M1-B table above names `Snapshot` and `Guard`; both are now `authz.Run`, and the
+`TestZeroAndNilSnapshots...` test is `TestZeroAndNilRunsDenyEverything`.
+| Finding | Tests |
+|---|---|
+| M1B-B01 | `TestNoExportedFunctionAcceptsAConfiguration`, `TestSnapshotCannotBeMutated`, `TestSettingsShareNoMemory` |
+| M1B-B02 | `TestEndedRunPermitsNothingAndNeedsAFreshOne`, `TestExpiredRunDeniesWithoutACheck`, `TestZeroAndNilRunsDenyEverything`, `TestConcurrentRunsDoNotShareAuthorization` |
+| M1B-H01 | `TestChangesDuringAuthorizationAreRefused` |
+| M1B-H02 | `TestCancellationDoesNotWaitForABlockedCheck`; latency qualification: M1-D |
+| M1B-M01 | `TestPlanCoversScopeAndNothingElse`, `TestPlanPrintsEffectiveConfiguration` |
+| M1B-M02 | `TestCoverageStatement`; reporting enforcement: M1-D, M2 |

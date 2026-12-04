@@ -33,3 +33,7 @@ deferred (ADR-0004).
 **Residual risk.** Packets already sent cannot be recalled. Revocation takes up to a few
 seconds. A clock already wrong at start is not detected. Editing a file for an unrelated
 reason stops the run.
+
+**Amendment (M1-B-R1).** The snapshot is internal to one `Run` object: ADR-0013. "On
+cancel ... within 1 s" is a target for native sockets at M1-C; change detection latency
+has no claimed bound (ADR-0013).

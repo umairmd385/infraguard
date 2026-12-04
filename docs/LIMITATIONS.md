@@ -32,6 +32,11 @@ Status: design stage; nothing is verified by execution.
 
 ## M1-B
 - Only baseline authorization exists. No live domain-control verification.
+- Offline `validate` and `plan` results are point in time and authorize nothing later.
+- Change detection latency has no upper bound (ADR-0013); expiry does not depend on it.
+- A check blocked in a filesystem read does not return until the read does.
+- Coverage covers only selected modules, and mandatory checks of deselected modules do not
+  apply. Reports must say so (M1-D, M2).
 - Authorization is checked when `Check` or the watcher runs; a file changed and restored
   between two checks is not detected.
 - Each check re-reads the files (document up to 10 MiB); cost under load is unmeasured.
@@ -39,6 +44,14 @@ Status: design stage; nothing is verified by execution.
 - The public destination refusals are coarse until M1-C.
 - A suspended host is treated as a clock anomaly.
 - A clock already wrong when the run starts is not detected.
+
+## Before any public release
+Repository files **and history, including pushed commits,** contain machine-specific
+security information about a development host, and commit author addresses. Known current
+files: `docs/ADR/0012-trusted-input-directories.md`, `docs/M1-A-R1-REPORT.md` (introduced
+in pushed history). Keep the repository private until a sanitization plan, covering files
+and history, is approved and carried out. Editing the latest version alone is not enough.
+No history has been rewritten.
 
 ## Not yet decided or proven
 - Sandbox mechanism and whether it can be made reliable unprivileged. **Largest risk**:
