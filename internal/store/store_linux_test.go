@@ -693,3 +693,24 @@ func TestDirectorySyncFailureAfterRenameDoesNotCount(t *testing.T) {
 	}
 	incomplete(t, root, id('a'), "directory sync after rename")
 }
+
+// A symlink is stopped by O_NOFOLLOW; an existing regular file needs O_EXCL.
+func TestPlantedRegularFilesAreNeverOverwritten(t *testing.T) { // AT-14
+	for _, planted := range []string{"report.json.partial", "evidence-000001.json"} {
+		root := rootDir(t)
+		r := create(t, root, id('a'))
+		path := filepath.Join(root, id('a'), planted)
+		must(t, os.WriteFile(path, []byte("keep"), 0o600))
+		var err error
+		if strings.HasPrefix(planted, "evidence") {
+			err = r.AddEvidence(evidence(t, "x"))
+		} else {
+			_, err = r.Publish(report(id('a')))
+		}
+		must(t, r.Close())
+		if body, _ := os.ReadFile(path); err == nil || string(body) != "keep" {
+			t.Errorf("%s: err=%v content=%q", planted, err, body)
+		}
+		incomplete(t, root, id('a'), planted)
+	}
+}
