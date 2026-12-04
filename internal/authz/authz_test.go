@@ -440,3 +440,19 @@ func TestAuthorizeAppliesExclusionsItself(t *testing.T) {
 		t.Fatalf("empty scope: %v", err)
 	}
 }
+
+// The window rule itself, without the final re-check that also enforces it.
+func TestAuthorizeWindowBoundaries(t *testing.T) {
+	cfg, err := config.Load(newFixture(t).config)
+	must(t, err)
+	for at, want := range map[time.Time]config.Kind{
+		start.Add(-time.Second):                config.Unauthorized,
+		start:                                  config.OK,
+		start.Add(time.Hour - time.Nanosecond): config.OK,
+		start.Add(time.Hour):                   config.Unauthorized,
+	} {
+		if _, err := authorize(cfg, at); kind(t, err) != want {
+			t.Errorf("at %s: %v", at, err)
+		}
+	}
+}
