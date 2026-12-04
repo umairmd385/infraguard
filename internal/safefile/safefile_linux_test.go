@@ -1,0 +1,122 @@
+//go:build linux
+
+package safefile
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func write(t *testing.T, path, body string, mode os.FileMode) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func tempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestReadRegularFile(t *testing.T) {
+	p := write(t, filepath.Join(tempDir(t), "c.yaml"), "abc", 0o644)
+	got, err := Read(p, 3)
+	if err != nil || string(got) != "abc" {
+		t.Fatalf("Read = %q, %v", got, err)
+	}
+}
+
+func TestReadRejectsUnsafeInputs(t *testing.T) { // AT-14
+	d := tempDir(t)
+	good := write(t, filepath.Join(d, "good"), "abc", 0o600)
+
+	link := filepath.Join(d, "link")
+	must(t, os.Symlink(good, link))
+	realDir := filepath.Join(d, "real")
+	must(t, os.Mkdir(realDir, 0o700))
+	write(t, filepath.Join(realDir, "f"), "abc", 0o600)
+	dirLink := filepath.Join(d, "dirlink")
+	must(t, os.Symlink(realDir, dirLink))
+	fifo := filepath.Join(d, "fifo")
+	must(t, unix.Mkfifo(fifo, 0o600))
+	hardSrc := write(t, filepath.Join(d, "hs"), "abc", 0o600)
+	hard := filepath.Join(d, "hard")
+	must(t, os.Link(hardSrc, hard))
+
+	cases := map[string]struct {
+		path string
+		want error
+	}{
+		"final symlink":  {link, ErrSymlink},
+		"parent symlink": {filepath.Join(dirLink, "f"), ErrSymlink},
+		"fifo":           {fifo, ErrNotRegular},
+		"directory":      {realDir, ErrNotRegular},
+		"device":         {"/dev/null", ErrNotRegular},
+		"hard link":      {hard, ErrHardLink},
+		"group writable": {write(t, filepath.Join(d, "g"), "x", 0o620), ErrWritable},
+		"world writable": {write(t, filepath.Join(d, "w"), "x", 0o602), ErrWritable},
+		"too large":      {write(t, filepath.Join(d, "big"), "abcd", 0o600), ErrTooLarge},
+		"missing":        {filepath.Join(d, "none"), ErrNotFound},
+	}
+	for name, c := range cases {
+		if _, err := Read(c.path, 3); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+func TestOwnerMustBeUserOrRoot(t *testing.T) {
+	st := unix.Stat_t{Mode: unix.S_IFREG | 0o600, Nlink: 1, Uid: 1234}
+	if err := check(&st, 1000); !errors.Is(err, ErrOwner) {
+		t.Fatalf("err = %v, want ErrOwner", err)
+	}
+	for _, uid := range []uint32{0, 1000} {
+		st.Uid = uid
+		if err := check(&st, 1000); err != nil {
+			t.Fatalf("uid %d: %v", uid, err)
+		}
+	}
+}
+
+func TestUnsupportedKernelRefuses(t *testing.T) { // AT-24, no weaker fallback
+	p := write(t, filepath.Join(tempDir(t), "c"), "abc", 0o600)
+	old := openat2
+	t.Cleanup(func() { openat2 = old })
+	openat2 = func(int, string, *unix.OpenHow) (int, error) { return -1, unix.ENOSYS }
+	if _, err := Read(p, 10); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestCheckNoSymlinks(t *testing.T) {
+	d := tempDir(t)
+	must(t, os.Symlink(d, filepath.Join(d, "l")))
+	if err := CheckNoSymlinks(filepath.Join(d, "not", "yet", "there")); err != nil {
+		t.Fatalf("missing tail: %v", err)
+	}
+	for _, p := range []string{filepath.Join(d, "l"), filepath.Join(d, "l", "x")} {
+		if err := CheckNoSymlinks(p); !errors.Is(err, ErrSymlink) {
+			t.Errorf("%s: err = %v, want ErrSymlink", p, err)
+		}
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

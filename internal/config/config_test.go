@@ -1,0 +1,344 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const minimal = `version: 1
+project: {name: example-audit, environment: production}
+scope:
+  domains: [example.com]
+assessment:
+  activity: baseline
+  network: public
+  modules: [dns, email, tls, http]
+`
+
+// with replaces old in the minimal config, or appends when old is empty.
+func with(old, new string) string {
+	if old == "" {
+		return minimal + new + "\n"
+	}
+	if !strings.Contains(minimal, old) {
+		panic("test setup: " + old)
+	}
+	return strings.Replace(minimal, old, new, 1)
+}
+
+func assess(line string) string {
+	return with("  network: public\n", "  network: public\n  "+line+"\n")
+}
+
+func kindOf(t *testing.T, doc string) (Kind, error) {
+	t.Helper()
+	_, err := Parse([]byte(doc))
+	var e *Error
+	if err == nil {
+		return OK, nil
+	}
+	if !errors.As(err, &e) {
+		t.Fatalf("untyped error %v", err)
+	}
+	return e.Kind, err
+}
+
+func expect(t *testing.T, want Kind, cases map[string]string) {
+	t.Helper()
+	for name, doc := range cases {
+		if got, err := kindOf(t, doc); got != want {
+			t.Errorf("%s: kind = %v (%v), want %v", name, got, err, want)
+		}
+	}
+}
+
+func TestMinimalConfigAndDefaults(t *testing.T) {
+	c, err := Parse([]byte(minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Assessment
+	want := Assessment{
+		Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"},
+		Concurrency: 2, TCPPerSecond: 2, PerTargetTCPPerSecond: 1, HTTPPerSecond: 2,
+		PerTargetHTTPPerSecond: 1, DNSPerSecond: 5, OperationTimeout: 10 * time.Second,
+		RunTimeout: 15 * time.Minute, CheckTimeout: 30 * time.Second, DNSTimeout: 3 * time.Second,
+		Retries: 0, DNSRetries: 1, MaxTargets: 100,
+	}
+	if fmt.Sprintf("%+v", a) != fmt.Sprintf("%+v", want) {
+		t.Errorf("assessment defaults:\n got %+v\nwant %+v", a, want)
+	}
+	if c.Policy.FailOn != "high" || c.Policy.FailOnMinConfidence != "medium" || c.Policy.MinConclusiveRatio != 0.8 {
+		t.Errorf("policy defaults: %+v", c.Policy)
+	}
+	if c.Reporting.OutputDirectory != "./reports" || len(c.Reporting.Formats) != 1 || c.Resolver.IsValid() {
+		t.Errorf("other defaults: %+v %v", c.Reporting, c.Resolver)
+	}
+}
+
+func TestSpecificationFixtures(t *testing.T) {
+	expect(t, OK, map[string]string{
+		"minimal":          minimal,
+		"loopback 5353":    with("", `dns: {resolver: "127.0.0.1:5353"}`),
+		"empty auth block": with("", `authorization: {grants_file: "", grant_id: ""}`),
+		"ratio integer":    with("", "policy: {min_conclusive_ratio: 1}"),
+		"cidr only":        with("domains: [example.com]", "cidrs: [192.0.2.0/28]\n  exclude_cidrs: []"),
+		"private cidr":     with("domains: [example.com]", "domains: [example.com]\n  cidrs: [10.0.0.0/26]"),
+		"dkim":             with("domains: [example.com]", "domains: [example.com]\n  dkim_selectors: {Example.com: [s1, google]}"),
+	})
+	over := map[string]string{
+		"typo key":              with("network: public", "networks: public"),
+		"zero concurrency":      assess("concurrency: 0"),
+		"null concurrency":      assess("concurrency: null"),
+		"duplicate key":         with("", "scope: {domains: [example.org]}"),
+		"anchor":                with("domains: [example.com]", "domains: &d [example.com]"),
+		"alias":                 with("domains: [example.com]", "domains: [&a example.com, *a]"),
+		"two documents":         minimal + "---\n" + minimal,
+		"duplicate canonical":   with("[example.com]", "[Example.com, example.com.]"),
+		"numeric host":          with("[example.com]", `["2130706433"]`),
+		"baseline offline":      with("network: public", "network: offline"),
+		"destructive_tests":     with("", "destructive_tests: false"),
+		"credential_testing":    assess("credential_testing: false"),
+		"automatic_remediation": with("", "automatic_remediation: false"),
+		"resolver aws":          with("", `dns: {resolver: "169.254.169.254"}`),
+		"resolver azure":        with("", `dns: {resolver: "168.63.129.16:53"}`),
+		"resolver 853":          with("", `dns: {resolver: "192.0.2.1:853"}`),
+		"resolver hostname":     with("", `dns: {resolver: "dns.example.com"}`),
+	}
+	expect(t, Invalid, over)
+	expect(t, Unauthorized, map[string]string{
+		"private without grant": with("network: public", "network: private"),
+		"private with grant":    with("network: public", "network: private") + "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n",
+	})
+}
+
+func TestYAMLStrictness(t *testing.T) { // ADR-0005, AT-19
+	deep := "x: " + strings.Repeat("[", 12) + strings.Repeat("]", 12)
+	many := "x: [" + strings.Repeat("a,", 1001) + "a]"
+	total := ""
+	for i := 0; i < 11; i++ {
+		total += fmt.Sprintf("k%d: [%sa]\n", i, strings.Repeat("a,", 999))
+	}
+	expect(t, Invalid, map[string]string{
+		"empty":            "",
+		"comment only":     "# nothing\n",
+		"not a mapping":    "- a\n",
+		"syntax":           "version: [1\n",
+		"too deep":         deep,
+		"too many items":   many,
+		"too many total":   total,
+		"long scalar":      with("example-audit", strings.Repeat("a", 4097)),
+		"too large":        minimal + "#" + strings.Repeat("a", MaxBytes),
+		"custom tag":       with("production", "!secret production"),
+		"explicit tag":     with("production", "!!str production"),
+		"binary tag":       with("production", "!!binary cHJvZA=="),
+		"merge key":        with("", "policy: {<<: {fail_on: low}}"),
+		"non-string key":   with("", "1: x"),
+		"trailing doc":     minimal + "---\n",
+		"nested duplicate": with("", "policy: {fail_on: low, fail_on: high}"),
+	})
+}
+
+func TestTypesAreNotCoerced(t *testing.T) {
+	expect(t, Invalid, map[string]string{
+		"string version": with("version: 1", `version: "1"`),
+		"int name":       with("name: example-audit", "name: 123"),
+		"quoted int":     assess(`concurrency: "2"`),
+		"float int":      assess("concurrency: 2.5"),
+		"yes boolean":    assess("follow_redirects: yes"),
+		"scalar list":    with("[example.com]", "example.com"),
+		"date value":     with("environment: production", "environment: 2026-01-01"),
+		"list as object": with("", "policy: [a]"),
+		"NaN ratio":      with("", "policy: {min_conclusive_ratio: .nan}"),
+		"bare duration":  assess("run_timeout: 15"),
+		"null section":   with("", "policy:"),
+		"null list item": with("[example.com]", "[example.com, ~]"),
+		"huge integer":   assess("max_targets: 99999999999999999999"),
+	})
+}
+
+func TestRequiredFields(t *testing.T) {
+	cases := map[string]string{}
+	for _, line := range []string{
+		"version: 1\n", "project: {name: example-audit, environment: production}\n",
+		"scope:\n  domains: [example.com]\n", "  activity: baseline\n", "  network: public\n",
+		"  modules: [dns, email, tls, http]\n",
+	} {
+		cases["missing "+line] = with(line, "")
+	}
+	cases["missing name"] = with("name: example-audit, ", "")
+	cases["missing environment"] = with(", environment: production", "")
+	cases["empty modules"] = with("[dns, email, tls, http]", "[]")
+	cases["empty scope"] = with("domains: [example.com]", "domains: []")
+	cases["bad name"] = with("example-audit", "Example_Audit")
+	cases["version 2"] = with("version: 1", "version: 2")
+	expect(t, Invalid, cases)
+}
+
+func TestModulesActivitiesAndUnavailableFeatures(t *testing.T) { // AT-20
+	provider := with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: passive\n  network: provider\n  modules: [dns]")
+	expect(t, Invalid, map[string]string{
+		"unknown module":     with("[dns, email, tls, http]", "[dns, nmap]"),
+		"duplicate module":   with("[dns, email, tls, http]", "[dns, dns]"),
+		"unknown activity":   with("activity: baseline", "activity: internal"),
+		"cloud":              with("activity: baseline", "activity: cloud"),
+		"unknown network":    with("network: public", "network: lan"),
+		"passive":            provider,
+		"active":             with("activity: baseline", "activity: active"),
+		"repository":         with("  activity: baseline\n  network: public", "  activity: repository\n  network: offline"),
+		"redirects":          assess("follow_redirects: true"),
+		"extra mandatory":    with("", "policy: {additional_mandatory_checks: [x]}"),
+		"html format":        with("", "reporting: {formats: [html]}"),
+		"empty formats":      with("", "reporting: {formats: []}"),
+		"providers":          with("", "passive: {providers: [shodan]}"),
+		"repositories":       with("domains: [example.com]", "domains: [example.com]\n  repositories: [./app]"),
+		"unneeded grant":     with("", "authorization: {grants_file: g.yaml, grant_id: G}"),
+		"half a grant":       with("network: public", "network: private") + "authorization: {grant_id: G}\n",
+		"bad fail_on":        with("", "policy: {fail_on: severe}"),
+		"bad confidence":     with("", "policy: {fail_on_min_confidence: none}"),
+		"ratio above one":    with("", "policy: {min_conclusive_ratio: 1.1}"),
+		"secret value":       with("", `secrets: {shodan_api_key_env: "abc-123"}`),
+		"unknown nested key": with("", "reporting: {upload: true}"),
+	})
+}
+
+func TestScopeRules(t *testing.T) {
+	scope := func(body string) string { return with("domains: [example.com]", body) }
+	expect(t, Invalid, map[string]string{
+		"host bits":           scope("cidrs: [192.0.2.1/24]"),
+		"large public v4":     strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: [192.0.0.0/23]", 1),
+		"large public v6":     strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: ['2001:db8::/119']", 1),
+		"mapped prefix":       scope("cidrs: ['::ffff:192.0.2.0/120']"),
+		"not a cidr":          scope("cidrs: [192.0.2.1]"),
+		"duplicate cidr":      scope("cidrs: [192.0.2.0/24, 192.0.2.0/24]"),
+		"over max targets":    scope("cidrs: [192.0.2.0/24]\n  domains: [a.example]"),
+		"huge private v6":     scope("cidrs: ['fc00::/7']"),
+		"many private":        scope("cidrs: [10.0.0.0/8, 172.16.0.0/12]"),
+		"include and exclude": scope("domains: [example.com]\n  exclude_domains: [EXAMPLE.com]"),
+		"cidr both":           scope("cidrs: [192.0.2.0/28]\n  exclude_cidrs: [192.0.2.0/28]"),
+		"dkim unknown name":   scope("domains: [example.com]\n  dkim_selectors: {other.example: [s]}"),
+		"dkim bad selector":   scope("domains: [example.com]\n  dkim_selectors: {example.com: ['a b']}"),
+		"max_targets":         strings.Replace(assess("max_targets: 1"), "[example.com]", "[a.example, b.example]", 1),
+	})
+}
+
+func TestLimitsAcceptMaximumAndRejectBeyond(t *testing.T) { // RESOURCE-LIMITS
+	for key, v := range map[string][2]string{
+		"concurrency": {"10", "11"}, "tcp_per_second": {"20", "21"},
+		"per_target_tcp_per_second": {"5", "6"}, "http_per_second": {"20", "21"},
+		"per_target_http_per_second": {"5", "6"}, "dns_per_second": {"20", "21"},
+		"operation_timeout": {"60s", "61s"}, "run_timeout": {"4h", "4h1s"},
+		"check_timeout": {"120s", "121s"}, "dns_timeout": {"10s", "11s"},
+		"retries": {"1", "2"}, "dns_retries": {"1", "2"}, "max_targets": {"1000", "1001"},
+	} {
+		expect(t, OK, map[string]string{key + " max": assess(key + ": " + v[0])})
+		expect(t, Invalid, map[string]string{
+			key + " over":     assess(key + ": " + v[1]),
+			key + " negative": assess(key + ": -1"),
+		})
+		if key != "retries" && key != "dns_retries" { // design gap G4
+			expect(t, Invalid, map[string]string{key + " zero": assess(key + ": 0")})
+		}
+	}
+}
+
+func TestErrorsNeverEchoValuesOrSecretLikeKeys(t *testing.T) { // AT-17
+	const s = "SEEDSECRET123"
+	for name, doc := range map[string]string{
+		"value":       with("example-audit", s),
+		"module":      with("[dns, email, tls, http]", "["+s+"]"),
+		"domain":      with("[example.com]", "['"+s+"@x']"),
+		"unknown key": with("", s+": 1"),
+		"env":         with("", "secrets: {shodan_api_key_env: "+strings.ToLower(s)+"}"),
+		"syntax":      "version: 1\n" + s + ": [\n",
+		"resolver":    with("", "dns: {resolver: "+s+"}"),
+		"tag":         with("production", "!"+s+" x"),
+		"duration":    assess("run_timeout: " + s),
+	} {
+		_, err := Parse([]byte(doc))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(s)) {
+			t.Errorf("%s: error echoes input: %v", name, err)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	kind := func(p string) Kind {
+		_, err := Load(p)
+		var e *Error
+		if err == nil {
+			return OK
+		}
+		if !errors.As(err, &e) {
+			t.Fatalf("untyped %v", err)
+		}
+		return e.Kind
+	}
+	good := put("good.yaml", minimal)
+	if got := kind(good); got != OK {
+		t.Errorf("good: %v", got)
+	}
+	link := filepath.Join(dir, "link.yaml")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]string{
+		"symlink":       link,
+		"missing":       filepath.Join(dir, "none.yaml"),
+		"output link":   put("o.yaml", minimal+"reporting: {output_directory: ./out}\n"),
+		"grant outside": put("g.yaml", with("network: public", "network: private")+"authorization: {grants_file: ../g.yaml, grant_id: G}\n"),
+	} {
+		if got := kind(p); got != Invalid {
+			t.Errorf("%s: kind %v, want Invalid", name, got)
+		}
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, s := range []string{
+		minimal, "", "a: *b", "&a [*a]", "? [a]\n: b", "{<<: *x}", "--- !!x\n- 1",
+		with("", `dns: {resolver: "[::1]:5"}`), strings.Repeat("[", 100),
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		c, err := Parse(data)
+		if err != nil {
+			var e *Error
+			if !errors.As(err, &e) || e.Kind == OK {
+				t.Fatalf("untyped error: %v", err)
+			}
+			if e.Msg == "internal parser failure" {
+				t.Fatalf("parser panicked")
+			}
+			return
+		}
+		if c == nil || c.Version != 1 || c.Assessment.Network != "public" ||
+			c.Assessment.Concurrency < 1 || c.Assessment.Concurrency > 10 ||
+			len(c.Scope.Domains)+len(c.Scope.CIDRs) == 0 {
+			t.Fatalf("accepted config breaks invariants: %+v", c)
+		}
+	})
+}

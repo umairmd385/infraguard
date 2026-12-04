@@ -1,0 +1,385 @@
+// Package config loads and validates the configuration of
+// CONFIG-SPECIFICATION version 1. It performs no network activity.
+package config
+
+import (
+	"errors"
+	"net/netip"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"example.invalid/infraguard/internal/hostname"
+	"example.invalid/infraguard/internal/netaddr"
+	"example.invalid/infraguard/internal/safefile"
+)
+
+// Config is a validated configuration with defaults applied.
+type Config struct {
+	Version       int
+	Project       Project
+	Scope         Scope
+	Assessment    Assessment
+	Resolver      netip.AddrPort // zero: use the system resolver (M1-C)
+	Authorization Authorization
+	Policy        Policy
+	Reporting     Reporting
+	ShodanKeyEnv  string
+}
+
+// Project identifies the audit.
+type Project struct{ Name, Environment string }
+
+// Scope is the declared scope in canonical form.
+type Scope struct {
+	Domains, ExcludeDomains []string
+	CIDRs, ExcludeCIDRs     []netip.Prefix
+	DKIMSelectors           map[string][]string
+}
+
+// Assessment selects the activity and its limits.
+type Assessment struct {
+	Activity, Network                     string
+	Modules                               []string
+	Concurrency                           int
+	TCPPerSecond, PerTargetTCPPerSecond   int
+	HTTPPerSecond, PerTargetHTTPPerSecond int
+	DNSPerSecond                          int
+	OperationTimeout, RunTimeout          time.Duration
+	CheckTimeout, DNSTimeout              time.Duration
+	Retries, DNSRetries, MaxTargets       int
+}
+
+// Authorization names a grant. Verification arrives at M1-B.
+type Authorization struct{ GrantsFile, GrantID string }
+
+// Policy is the CI policy (ADR-0008).
+type Policy struct {
+	FailOn, FailOnMinConfidence string
+	MinConclusiveRatio          float64
+}
+
+// Reporting selects report output.
+type Reporting struct {
+	OutputDirectory string
+	Formats         []string
+}
+
+var (
+	projectName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	envName     = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	selector    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$`)
+
+	// CAPABILITY-MATRIX: valid activity and network pairs up to M4.
+	combinations = map[string][]string{
+		"passive":    {"provider"},
+		"baseline":   {"public", "private"},
+		"active":     {"public", "private"},
+		"repository": {"offline"},
+	}
+	baselineModules = []string{"dns", "email", "tls", "http"}
+)
+
+// Load reads path safely, parses it and checks the paths it names.
+func Load(path string) (*Config, error) {
+	data, err := safefile.Read(path, MaxBytes)
+	if err != nil {
+		kind := Invalid
+		if errors.Is(err, safefile.ErrUnsupported) {
+			kind = Unsupported
+		}
+		return nil, &Error{Kind: kind, Field: "config file", Msg: err.Error()}
+	}
+	c, err := Parse(data)
+	if err != nil {
+		// A grant requirement is reported only for an otherwise valid file.
+		return nil, err
+	}
+	out := c.Reporting.OutputDirectory
+	if !filepath.IsAbs(out) {
+		out = filepath.Join(filepath.Dir(path), out)
+	}
+	if err := safefile.CheckNoSymlinks(out); err != nil {
+		return nil, invalid("reporting.output_directory", 0, err.Error())
+	}
+	return c, nil
+}
+
+// Parse validates a configuration document.
+func Parse(data []byte) (*Config, error) {
+	tree, err := parseTree(data)
+	if err != nil {
+		return nil, err
+	}
+	d := &decoder{}
+	c := &Config{}
+	root := d.asObject("", tree, "version", "project", "scope", "assessment", "dns",
+		"passive", "authorization", "policy", "reporting", "secrets")
+	root.require("version", "project", "scope", "assessment")
+	c.Version = root.integer("version", 0, 1, 1)
+
+	project := root.child("project", "name", "environment")
+	project.require("name", "environment")
+	c.Project.Name = project.str("name", "")
+	c.Project.Environment = project.str("environment", "")
+	if !projectName.MatchString(c.Project.Name) {
+		d.fail("project.name", nil, "must match [a-z0-9-]{1,64}")
+	}
+	if e := c.Project.Environment; strings.TrimSpace(e) == "" || len(e) > 64 {
+		d.fail("project.environment", nil, "must be 1 to 64 characters")
+	}
+
+	c.assessment(d, root)
+	c.scope(d, root)
+	c.settings(d, root)
+	grantErr := c.authorization(d, root)
+
+	if d.err != nil {
+		return nil, d.err
+	}
+	if grantErr != nil {
+		return nil, grantErr
+	}
+	return c, nil
+}
+
+func (c *Config) assessment(d *decoder, root object) {
+	o := root.child("assessment", "activity", "network", "modules", "concurrency",
+		"tcp_per_second", "per_target_tcp_per_second", "http_per_second",
+		"per_target_http_per_second", "dns_per_second", "operation_timeout", "run_timeout",
+		"check_timeout", "dns_timeout", "retries", "dns_retries", "max_targets", "follow_redirects")
+	o.require("activity", "network", "modules")
+	a := &c.Assessment
+	a.Activity = o.str("activity", "")
+	a.Network = o.str("network", "")
+	a.Modules = o.list("modules")
+
+	networks, known := combinations[a.Activity]
+	switch {
+	case !known:
+		d.fail("assessment.activity", o.m["activity"], "is not an accepted value")
+	case !slices.Contains(networks, a.Network):
+		d.fail("assessment.network", o.m["network"], "is not valid for this activity")
+	case a.Activity != "baseline":
+		d.fail("assessment.activity", o.m["activity"], "is not available in this build")
+	}
+	if len(a.Modules) == 0 {
+		d.fail("assessment.modules", o.m["modules"], "must list at least one module")
+	}
+	seen := map[string]bool{}
+	for _, m := range a.Modules {
+		if !slices.Contains(baselineModules, m) {
+			d.fail("assessment.modules", o.m["modules"], "contains an unknown module")
+		} else if seen[m] {
+			d.fail("assessment.modules", o.m["modules"], "contains a duplicate")
+		}
+		seen[m] = true
+	}
+
+	a.Concurrency = o.integer("concurrency", 2, 1, 10)
+	a.TCPPerSecond = o.integer("tcp_per_second", 2, 1, 20)
+	a.PerTargetTCPPerSecond = o.integer("per_target_tcp_per_second", 1, 1, 5)
+	a.HTTPPerSecond = o.integer("http_per_second", 2, 1, 20)
+	a.PerTargetHTTPPerSecond = o.integer("per_target_http_per_second", 1, 1, 5)
+	a.DNSPerSecond = o.integer("dns_per_second", 5, 1, 20)
+	a.OperationTimeout = o.duration("operation_timeout", 10*time.Second, time.Minute)
+	a.RunTimeout = o.duration("run_timeout", 15*time.Minute, 4*time.Hour)
+	a.CheckTimeout = o.duration("check_timeout", 30*time.Second, 2*time.Minute)
+	a.DNSTimeout = o.duration("dns_timeout", 3*time.Second, 10*time.Second)
+	a.Retries = o.integer("retries", 0, 0, 1)
+	a.DNSRetries = o.integer("dns_retries", 1, 0, 1)
+	a.MaxTargets = o.integer("max_targets", 100, 1, 1000)
+	if o.boolean("follow_redirects", false) {
+		d.fail("assessment.follow_redirects", o.m["follow_redirects"], "is not available in this build")
+	}
+}
+
+func canonicalNames(d *decoder, field string, in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		name, err := hostname.Canonical(s)
+		switch {
+		case err != nil:
+			d.fail(field, nil, "contains a name that is not a valid hostname")
+		case seen[name]:
+			d.fail(field, nil, "contains a duplicate")
+		default:
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func prefixes(d *decoder, field string, in []string) []netip.Prefix {
+	var out []netip.Prefix
+	seen := map[netip.Prefix]bool{}
+	for _, s := range in {
+		p, err := netip.ParsePrefix(s)
+		switch {
+		case err != nil || p.Addr().Is4In6():
+			d.fail(field, nil, "contains an entry that is not a CIDR")
+		case p != p.Masked():
+			d.fail(field, nil, "contains a CIDR with host bits set")
+		case seen[p]:
+			d.fail(field, nil, "contains a duplicate")
+		default:
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (c *Config) scope(d *decoder, root object) {
+	o := root.child("scope", "domains", "cidrs", "exclude_domains", "exclude_cidrs",
+		"repositories", "dkim_selectors")
+	s := &c.Scope
+	s.Domains = canonicalNames(d, "scope.domains", o.list("domains"))
+	s.ExcludeDomains = canonicalNames(d, "scope.exclude_domains", o.list("exclude_domains"))
+	s.CIDRs = prefixes(d, "scope.cidrs", o.list("cidrs"))
+	s.ExcludeCIDRs = prefixes(d, "scope.exclude_cidrs", o.list("exclude_cidrs"))
+	if len(o.list("repositories")) > 0 {
+		d.fail("scope.repositories", o.m["repositories"], "is not available in this build")
+	}
+	for _, name := range s.ExcludeDomains {
+		if slices.Contains(s.Domains, name) {
+			d.fail("scope.exclude_domains", nil, "an item is both included and excluded")
+		}
+	}
+	for _, p := range s.ExcludeCIDRs {
+		if slices.Contains(s.CIDRs, p) {
+			d.fail("scope.exclude_cidrs", nil, "an item is both included and excluded")
+		}
+	}
+	if len(s.Domains)+len(s.CIDRs) == 0 {
+		d.fail("scope", o.m["domains"], "needs at least one domain or CIDR")
+	}
+
+	// Targets are names plus the addresses covered by CIDRs (design gap G5).
+	// Each step is bounded, so the sum cannot overflow.
+	limit := c.Assessment.MaxTargets
+	targets := len(s.Domains)
+	for _, p := range s.CIDRs {
+		hostBits := p.Addr().BitLen() - p.Bits()
+		private := p.Addr().IsPrivate() || p.Addr().IsLoopback()
+		if !private && hostBits > 8 {
+			d.fail("scope.cidrs", nil, "a public range may be no larger than /24 or /120")
+		}
+		if hostBits > 20 {
+			targets = limit + 1
+		} else if targets <= limit {
+			targets += 1 << hostBits
+		}
+	}
+	if targets > limit {
+		d.fail("scope", nil, "has more targets than assessment.max_targets")
+	}
+
+	if n := o.m["dkim_selectors"]; n != nil {
+		c.dkim(d, o)
+	}
+}
+
+func (c *Config) dkim(d *decoder, scope object) {
+	const field = "scope.dkim_selectors"
+	n := scope.m["dkim_selectors"]
+	keys := []string{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		keys = append(keys, n.Content[i].Value)
+	}
+	o := d.asObject(field, n, keys...)
+	c.Scope.DKIMSelectors = map[string][]string{}
+	for _, key := range keys {
+		name, err := hostname.Canonical(key)
+		if err != nil || !slices.Contains(c.Scope.Domains, name) {
+			d.fail(field, o.m[key], "keys must be domains listed in scope.domains")
+			continue
+		}
+		if _, dup := c.Scope.DKIMSelectors[name]; dup {
+			d.fail(field, o.m[key], "contains a duplicate")
+		}
+		list := d.list(field, o.m[key])
+		for _, s := range list {
+			if !selector.MatchString(s) {
+				d.fail(field, o.m[key], "contains an invalid selector")
+			}
+		}
+		c.Scope.DKIMSelectors[name] = list
+	}
+}
+
+func (c *Config) settings(d *decoder, root object) {
+	dns := root.child("dns", "resolver")
+	if v := dns.str("resolver", ""); v != "" {
+		ap, err := netaddr.ParseResolver(v)
+		if err != nil {
+			d.fail("dns.resolver", dns.m["resolver"], err.Error())
+		}
+		c.Resolver = ap
+	}
+
+	passive := root.child("passive", "providers")
+	if len(passive.list("providers")) > 0 {
+		d.fail("passive.providers", passive.m["providers"], "must be empty unless the activity is passive")
+	}
+
+	policy := root.child("policy", "fail_on", "fail_on_min_confidence",
+		"min_conclusive_ratio", "additional_mandatory_checks")
+	c.Policy.FailOn = policy.enum("fail_on", "high", "info", "low", "medium", "high", "critical", "never")
+	c.Policy.FailOnMinConfidence = policy.enum("fail_on_min_confidence", "medium", "low", "medium", "high")
+	c.Policy.MinConclusiveRatio = policy.ratio("min_conclusive_ratio", 0.8)
+	if c.Policy.FailOn == "" || c.Policy.FailOnMinConfidence == "" {
+		d.fail("policy", nil, "values must not be empty")
+	}
+	if len(policy.list("additional_mandatory_checks")) > 0 {
+		d.fail("policy.additional_mandatory_checks", policy.m["additional_mandatory_checks"], "names no check known to this build")
+	}
+
+	reporting := root.child("reporting", "output_directory", "formats")
+	c.Reporting.OutputDirectory = reporting.str("output_directory", "./reports")
+	if c.Reporting.OutputDirectory == "" {
+		d.fail("reporting.output_directory", reporting.m["output_directory"], "must not be empty")
+	}
+	c.Reporting.Formats = []string{"json"}
+	if reporting.m["formats"] != nil {
+		c.Reporting.Formats = reporting.list("formats")
+		if len(c.Reporting.Formats) != 1 || c.Reporting.Formats[0] != "json" {
+			d.fail("reporting.formats", reporting.m["formats"], "this build supports exactly [json]")
+		}
+	}
+
+	secrets := root.child("secrets", "shodan_api_key_env")
+	c.ShodanKeyEnv = secrets.str("shodan_api_key_env", "")
+	if v := c.ShodanKeyEnv; v != "" && !envName.MatchString(v) {
+		d.fail("secrets.shodan_api_key_env", secrets.m["shodan_api_key_env"], "must be the name of an environment variable")
+	}
+}
+
+// authorization returns the refusal for configurations that need a grant.
+// Grants cannot be verified before M1-B, so they are never accepted (G3).
+func (c *Config) authorization(d *decoder, root object) *Error {
+	o := root.child("authorization", "grants_file", "grant_id")
+	a := &c.Authorization
+	a.GrantsFile = o.str("grants_file", "")
+	a.GrantID = o.str("grant_id", "")
+	if (a.GrantsFile == "") != (a.GrantID == "") {
+		d.fail("authorization", nil, "grants_file and grant_id are required together")
+	}
+	if a.GrantsFile != "" && !filepath.IsLocal(a.GrantsFile) {
+		d.fail("authorization.grants_file", o.m["grants_file"], "must be inside the configuration directory")
+	}
+	needsGrant := c.Assessment.Network == "private"
+	switch {
+	case !needsGrant && a.GrantsFile != "":
+		d.fail("authorization", nil, "must be empty for this activity and network")
+	case needsGrant && a.GrantsFile == "":
+		return &Error{Kind: Unauthorized, Field: "authorization", Msg: "a grant is required for this network"}
+	case needsGrant:
+		return &Error{Kind: Unauthorized, Field: "authorization", Msg: "grant NOT VERIFIED: this build cannot verify grants (available from M1-B)"}
+	}
+	return nil
+}
