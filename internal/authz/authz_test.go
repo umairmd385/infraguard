@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"example.invalid/infraguard/internal/config"
+	"example.invalid/infraguard/internal/hostname"
 )
 
 var start = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -381,4 +382,37 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A blocked endpoint must not pass inside an IPv6 transition form.
+func TestTransitionFormsAreNeverDestinations(t *testing.T) {
+	f := newFixture(t)
+	f.change(&f.configBody, "network: private", "network: public")
+	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
+	s := f.mustAuthorize(newClock())
+	for _, addr := range []string{
+		"64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1",
+		"2001:0:4136:e378::1", "::ffff:0:169.254.169.254", "2606:4700::5efe:a9fe:a9fe",
+	} {
+		if s.ScopePermitsDestination(netip.MustParseAddr(addr)) {
+			t.Errorf("%s permitted", addr)
+		}
+	}
+	if !s.ScopePermitsDestination(netip.MustParseAddr("2606:4700::1111")) {
+		t.Error("ordinary global IPv6 refused")
+	}
+}
+
+func FuzzAllowsName(f *testing.F) {
+	for _, s := range []string{"app.corp.example", "APP.CORP.EXAMPLE.", "ａpp.corp.example", "a.app.corp.example"} {
+		f.Add(s)
+	}
+	s := &Snapshot{runID: "x", domains: []string{"app.corp.example"}}
+	f.Fuzz(func(t *testing.T, name string) {
+		if s.AllowsName(name) {
+			if got, err := hostname.Canonical(name); err != nil || got != "app.corp.example" {
+				t.Fatalf("%q allowed but canonicalises to %q", name, got)
+			}
+		}
+	})
 }

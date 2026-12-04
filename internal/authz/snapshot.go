@@ -106,7 +106,7 @@ func (s *Snapshot) ScopePermitsDestination(a netip.Addr) bool {
 	switch {
 	case !s.valid() || !a.IsValid() || a.Zone() != "":
 		return false
-	case netaddr.BlockedCloudEndpoint(a) || a.IsLoopback() || a.IsLinkLocalUnicast() ||
+	case netaddr.BlockedCloudEndpoint(a) || netaddr.TransitionForm(a) || a.IsLoopback() || a.IsLinkLocalUnicast() ||
 		a.IsMulticast() || a.IsUnspecified():
 		return false
 	case within(s.excluded, a):

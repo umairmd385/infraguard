@@ -55,6 +55,10 @@ func transitionForm(a netip.Addr) bool {
 	return (b[8] == 0 || b[8] == 2) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe
 }
 
+// TransitionForm reports whether a carries an IPv4 address in an IPv6
+// transition form.
+func TransitionForm(a netip.Addr) bool { return transitionForm(a.Unmap()) }
+
 // BlockedCloudEndpoint reports whether a, possibly IPv4-mapped, is a blocked
 // cloud endpoint.
 func BlockedCloudEndpoint(a netip.Addr) bool { return blocked[a.Unmap()] }
