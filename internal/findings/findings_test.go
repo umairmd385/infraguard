@@ -386,3 +386,23 @@ func dedupe(in []Check) []Check {
 	}
 	return out
 }
+
+// The execution rule on its own: every other figure here is consistent.
+func TestCompleteExecutionRefusesErrorsAndSkips(t *testing.T) {
+	for _, c := range []Check{
+		{ID: "extra", Version: "1", Target: "a.example", State: Error},
+		{ID: "extra", Version: "1", Target: "a.example", State: Skipped, Reason: "window closed"},
+	} {
+		r := valid(t)
+		r.Checks = append(r.Checks, c)
+		r.Coverage = Coverage{Status: "insufficient", Conclusive: 1, Applicable: 2, Ratio: 0.5}
+		r.Execution = "incomplete"
+		if err := r.Validate(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		r.Execution = "complete"
+		if err := r.Validate(); !errors.Is(err, ErrReport) {
+			t.Errorf("complete with %s: %v", c.State, err)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -203,4 +204,20 @@ func FuzzVerify(f *testing.F) {
 			t.Fatalf("accepted %q as %+v", doc, got)
 		}
 	})
+}
+
+// A record replaced by one with a correctly recomputed hash is caught only by
+// the next record's link to the original.
+func TestRehashedReplacementBreaksTheLink(t *testing.T) {
+	lines := strings.SplitAfter(strings.TrimSuffix(sample(t), "\n"), "\n")
+	var r record
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(lines[1], "\n")), &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Data["decision"] = "denied"
+	r.Hash = hashOf(r)
+	lines[1] = string(encode(r)) + "\n"
+	if _, err := Verify(strings.NewReader(strings.Join(lines, "") + "\n")); !errors.Is(err, ErrTampered) {
+		t.Fatalf("forged record accepted: %v", err)
+	}
 }
