@@ -308,7 +308,7 @@ func TestReportEnforcesPerCheckAndEvidenceLimits(t *testing.T) { // RESOURCE-LIM
 	}
 }
 
-// heavy returns a finding carrying about 64 KiB of evidence, built once.
+// Evidence for heavy findings, about 40 KB per finding, built once.
 var heavyEvidence []Evidence
 
 // heavy returns a finding with it.
@@ -358,13 +358,18 @@ func TestEmbeddedEvidenceTotalIsBounded(t *testing.T) {
 	}
 	r := valid(t)
 	r.Findings, r.Checks = nil, nil
-	for i := range 600 {
+	for i := range 900 {
 		f := heavy(t, i)
 		r.Findings = append(r.Findings, f)
 		r.Checks = append(r.Checks, Check{ID: f.CheckID, Version: "1", Target: f.Asset.Name, State: Warning})
 	}
 	r.Checks = dedupe(r.Checks)
 	r.Coverage = Coverage{Status: "sufficient", Conclusive: len(r.Checks), Applicable: len(r.Checks), Ratio: 1}
+	within := r
+	within.Findings = r.Findings[:100]
+	if err := within.Validate(); err != nil {
+		t.Fatalf("setup: the report must be valid below the limit: %v", err)
+	}
 	if err := r.Validate(); !errors.Is(err, ErrReport) {
 		t.Errorf("report over the evidence total accepted: %v", err)
 	}
