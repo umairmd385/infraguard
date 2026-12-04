@@ -12,6 +12,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+type node = yaml.Node
+
+const sequenceNode = yaml.SequenceNode
+
 // Structural limits (RESOURCE-LIMITS).
 const (
 	MaxBytes      = 256 << 10
@@ -112,7 +116,9 @@ func checkNode(n *yaml.Node, lines [][]rune, depth int, nodes *int) *Error {
 			return invalid("", n.Line, "value is too long")
 		}
 		switch n.ShortTag() {
-		case "!!str", "!!int", "!!float", "!!bool":
+		// Timestamps are accepted here and refused by every typed reader
+		// except grant times.
+		case "!!str", "!!int", "!!float", "!!bool", "!!timestamp":
 			return nil
 		case "!!null":
 			return invalid("", n.Line, "null is not allowed")

@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"path/filepath"
@@ -27,7 +29,11 @@ type Config struct {
 	Policy        Policy
 	Reporting     Reporting
 	ShodanKeyEnv  string
+	Source        Source // set by Load only
 }
+
+// Source identifies the file a Config was read from.
+type Source struct{ Path, Digest string }
 
 // Project identifies the audit.
 type Project struct{ Name, Environment string }
@@ -105,6 +111,12 @@ func Load(path string) (*Config, error) {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
 	c.Reporting.OutputDirectory = out
+	abs, err := safefile.Absolute(path)
+	if err != nil {
+		return nil, &Error{Kind: Invalid, Field: "config file", Msg: err.Error()}
+	}
+	sum := sha256.Sum256(data)
+	c.Source = Source{Path: abs, Digest: hex.EncodeToString(sum[:])}
 	return c, nil
 }
 
@@ -374,8 +386,8 @@ func (c *Config) settings(d *decoder, root object) {
 	}
 }
 
-// authorization returns the refusal for configurations that need a grant.
-// Grants cannot be verified before M1-B, so they are never accepted (G3).
+// authorization checks that a grant is named exactly when one is needed.
+// Naming a grant authorizes nothing: package authz verifies it.
 func (c *Config) authorization(d *decoder, root object) *Error {
 	o := root.child("authorization", "grants_file", "grant_id")
 	a := &c.Authorization
@@ -393,8 +405,6 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 		d.fail("authorization", nil, "must be empty for this activity and network")
 	case needsGrant && a.GrantsFile == "":
 		return &Error{Kind: Unauthorized, Field: "authorization", Msg: "a grant is required for this network"}
-	case needsGrant:
-		return &Error{Kind: Unauthorized, Field: "authorization", Msg: "grant NOT VERIFIED: this build cannot verify grants (available from M1-B)"}
 	}
 	return nil
 }

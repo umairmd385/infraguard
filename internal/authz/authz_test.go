@@ -1,0 +1,384 @@
+package authz
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"example.invalid/infraguard/internal/config"
+)
+
+var start = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+// fakeClock moves wall and monotonic time independently.
+type fakeClock struct {
+	mu      sync.Mutex
+	wall    time.Time
+	mono    time.Duration
+	tick    chan time.Time
+	waiting []time.Duration
+}
+
+func newClock() *fakeClock { return &fakeClock{wall: start, tick: make(chan time.Time)} }
+
+func (c *fakeClock) Wall() time.Time     { c.mu.Lock(); defer c.mu.Unlock(); return c.wall }
+func (c *fakeClock) Mono() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.mono }
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting = append(c.waiting, d)
+	return c.tick
+}
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wall, c.mono = c.wall.Add(d), c.mono+d
+}
+func (c *fakeClock) skew(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wall = c.wall.Add(d)
+}
+
+type fixture struct {
+	t                           *testing.T
+	dir, config, grants, doc    string
+	configBody, grantsBody, txt string
+}
+
+func (f *fixture) write(path, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func sum(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func grantRecord(id, assets, cidrs, digest string) string {
+	return `  - id: ` + id + `
+    activity: baseline
+    network: private
+    assets: ` + assets + `
+    cidrs: ` + cidrs + `
+    activities: [private-baseline]
+    not_before: 2026-12-10T12:00:00Z
+    not_after: 2026-12-10T13:00:00Z
+    approved_by: Name
+    reference: T-1
+    document: approvals/a.txt
+    document_sha256: ` + digest + "\n"
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{dir, filepath.Join(dir, "approvals")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fixture{
+		t: t, dir: dir,
+		config: filepath.Join(dir, "c.yaml"), grants: filepath.Join(dir, "grants.yaml"),
+		doc: filepath.Join(dir, "approvals", "a.txt"), txt: "approved: yes\n",
+	}
+	f.configBody = `version: 1
+project: {name: p, environment: e}
+scope:
+  domains: [app.corp.example]
+  cidrs: [10.1.0.0/28]
+  exclude_cidrs: [10.1.0.8/29]
+  exclude_domains: [old.corp.example]
+assessment: {activity: baseline, network: private, modules: [dns, tls]}
+authorization: {grants_file: grants.yaml, grant_id: GR-1}
+`
+	f.grantsBody = "version: 1\ngrants:\n" +
+		grantRecord("GR-1", "[app.corp.example]", "[10.1.0.0/24]", sum(f.txt))
+	f.flush()
+	return f
+}
+
+func (f *fixture) flush() {
+	f.write(f.config, f.configBody)
+	f.write(f.grants, f.grantsBody)
+	f.write(f.doc, f.txt)
+}
+
+func (f *fixture) change(target *string, old, new string) {
+	f.t.Helper()
+	if !strings.Contains(*target, old) {
+		f.t.Fatal("test setup: " + old)
+	}
+	*target = strings.Replace(*target, old, new, 1)
+	f.flush()
+}
+
+func (f *fixture) authorize(c Clock) (*Snapshot, error) {
+	cfg, err := config.Load(f.config)
+	if err != nil {
+		return nil, err
+	}
+	return Authorize(cfg, c)
+}
+
+func (f *fixture) mustAuthorize(c Clock) *Snapshot {
+	f.t.Helper()
+	s, err := f.authorize(c)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+func kind(t *testing.T, err error) config.Kind {
+	t.Helper()
+	var e *config.Error
+	if err == nil {
+		return config.OK
+	}
+	if !errors.As(err, &e) {
+		t.Fatalf("untyped error: %v", err)
+	}
+	return e.Kind
+}
+
+func TestAuthorizePrivateBaseline(t *testing.T) {
+	f := newFixture(t)
+	s := f.mustAuthorize(newClock())
+	if s.GrantID() != "GR-1" || s.Network() != "private" || s.Activity() != "baseline" ||
+		!slices.Equal(s.Domains(), []string{"app.corp.example"}) || len(s.RunID()) != 32 {
+		t.Fatalf("snapshot %+v", s)
+	}
+	end, ok := s.NotAfter()
+	if !ok || !end.Equal(start.Add(time.Hour)) {
+		t.Fatalf("not after %v %v", end, ok)
+	}
+	d := s.Digests()
+	if d["config"] != sum(f.configBody) || d["grants"] != sum(f.grantsBody) || d["document"] != sum(f.txt) {
+		t.Fatalf("digests %v", d)
+	}
+}
+
+func TestPublicBaselineNeedsNoGrantAndHasNoExpiry(t *testing.T) {
+	f := newFixture(t)
+	f.change(&f.configBody, "network: private", "network: public")
+	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
+	s := f.mustAuthorize(newClock())
+	if _, ok := s.NotAfter(); ok || s.GrantID() != "" || len(s.Digests()) != 1 {
+		t.Fatalf("snapshot %+v", s)
+	}
+}
+
+func TestAuthorizationRefusals(t *testing.T) { // AT-01, AT-02
+	two := func(f *fixture, assets, cidrs string) {
+		// A broader, unselected grant must not widen the selected one.
+		f.grantsBody += grantRecord("GR-2", assets, cidrs, sum(f.txt))
+		f.flush()
+	}
+	for name, c := range map[string]struct {
+		mutate func(f *fixture)
+		clock  time.Duration
+		want   config.Kind
+	}{
+		"missing grants file": {func(f *fixture) { must(t, os.Remove(f.grants)) }, 0, config.Unauthorized},
+		"unsafe grants file":  {func(f *fixture) { must(t, os.Chmod(f.grants, 0o660)) }, 0, config.Unauthorized},
+		"invalid grants file": {func(f *fixture) { f.change(&f.grantsBody, "reference: T-1", "reference: T-1\n    extra: 1") }, 0, config.Invalid},
+		"duplicate records": {func(f *fixture) {
+			two(f, "[app.corp.example]", "[10.1.0.0/24]")
+			f.change(&f.grantsBody, "GR-2", "GR-1")
+		}, 0, config.Invalid},
+		"unknown id":          {func(f *fixture) { f.change(&f.configBody, "grant_id: GR-1", "grant_id: GR-9") }, 0, config.Unauthorized},
+		"revoked":             {func(f *fixture) { f.change(&f.grantsBody, "reference: T-1", "reference: T-1\n    revoked: true") }, 0, config.Unauthorized},
+		"not yet valid":       {func(f *fixture) {}, -time.Second, config.Unauthorized},
+		"expired at boundary": {func(f *fixture) {}, time.Hour, config.Unauthorized},
+		"long expired":        {func(f *fixture) {}, 48 * time.Hour, config.Unauthorized},
+		"domain not granted":  {func(f *fixture) { f.change(&f.configBody, "[app.corp.example]", "[db.corp.example]") }, 0, config.Unauthorized},
+		"cidr wider":          {func(f *fixture) { f.change(&f.grantsBody, "10.1.0.0/24", "10.1.0.0/29") }, 0, config.Unauthorized},
+		"cidr across two": {func(f *fixture) {
+			f.change(&f.grantsBody, "[10.1.0.0/24]", "[10.1.0.0/29, 10.1.0.8/29]")
+		}, 0, config.Unauthorized},
+		"only other grant covers": {func(f *fixture) {
+			f.change(&f.grantsBody, "[app.corp.example]", "[x.corp.example]")
+			two(f, "[app.corp.example]", "[10.1.0.0/24]")
+		}, 0, config.Unauthorized},
+		"wrong activity": {func(f *fixture) {
+			f.grantsBody = strings.NewReplacer("activity: baseline", "activity: active",
+				"activities: [private-baseline]", "activities: [port-scan-tcp-connect]\n    ports: [443]").Replace(f.grantsBody)
+			f.flush()
+		}, 0, config.Unauthorized},
+		"missing document":  {func(f *fixture) { must(t, os.Remove(f.doc)) }, 0, config.Unauthorized},
+		"modified document": {func(f *fixture) { f.txt = "approved: no!\n"; f.write(f.doc, f.txt) }, 0, config.Unauthorized},
+		"document symlink": {func(f *fixture) {
+			other := filepath.Join(f.dir, "other")
+			f.write(other, f.txt)
+			must(t, os.Remove(f.doc))
+			must(t, os.Symlink(other, f.doc))
+		}, 0, config.Unauthorized},
+		"document too large": {func(f *fixture) { f.write(f.doc, strings.Repeat("a", 10<<20+1)) }, 0, config.Unauthorized},
+		"untrusted grant directory": {func(f *fixture) {
+			must(t, os.Chmod(filepath.Join(f.dir, "approvals"), 0o770))
+		}, 0, config.Unauthorized},
+	} {
+		f := newFixture(t)
+		c.mutate(f)
+		clock := newClock()
+		clock.advance(c.clock)
+		s, err := f.authorize(clock)
+		if got := kind(t, err); got != c.want || s != nil {
+			t.Errorf("%s: kind %v (%v), want %v", name, got, err, c.want)
+		}
+	}
+}
+
+func TestBoundaryStartIsValid(t *testing.T) {
+	c := newClock()
+	newFixture(t).mustAuthorize(c) // exactly not_before
+	c.advance(time.Hour - time.Second)
+	newFixture(t).mustAuthorize(c)
+}
+
+func TestOnlyBaselineCanBeAuthorized(t *testing.T) {
+	f := newFixture(t)
+	cfg, err := config.Load(f.config)
+	must(t, err)
+	for _, activity := range []string{"active", "passive", "repository", "cloud", ""} {
+		c := *cfg
+		c.Assessment.Activity = activity
+		if _, err := Authorize(&c, newClock()); kind(t, err) != config.Unauthorized {
+			t.Errorf("%q: %v", activity, err)
+		}
+	}
+	if _, err := Authorize(&config.Config{}, newClock()); err == nil {
+		t.Error("a config that was not loaded from a file was authorized")
+	}
+}
+
+func TestScopeIsExactAndExclusionsWin(t *testing.T) { // AT-04
+	s := newFixture(t).mustAuthorize(newClock())
+	for name, want := range map[string]bool{
+		"app.corp.example": true, "APP.Corp.Example.": true,
+		"www.app.corp.example": false, "corp.example": false, "old.corp.example": false,
+		"app.corp.example.evil.test": false, "xapp.corp.example": false,
+		"discovered.corp.example": false, "": false, "10.1.0.1": false,
+	} {
+		if got := s.AllowsName(name); got != want {
+			t.Errorf("AllowsName(%q) = %v", name, got)
+		}
+	}
+	for addr, want := range map[string]bool{
+		"10.1.0.1": true, "10.1.0.7": true, "::ffff:10.1.0.1": true,
+		"10.1.0.8": false, "10.1.0.15": false, "10.1.0.16": false, "10.2.0.1": false,
+	} {
+		if got := s.AllowsAddressTarget(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("AllowsAddressTarget(%s) = %v", addr, got)
+		}
+	}
+	// Resolved destinations: inside the grant, never excluded or blocked.
+	for addr, want := range map[string]bool{
+		"10.1.0.200": true, "10.1.0.9": false, "10.2.0.1": false, "93.184.216.34": false,
+		"127.0.0.1": false, "100.100.100.200": false,
+	} {
+		if got := s.ScopePermitsDestination(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("destination %s = %v", addr, got)
+		}
+	}
+}
+
+func TestPublicDestinationsRefusePrivateAndExcluded(t *testing.T) {
+	f := newFixture(t)
+	f.change(&f.configBody, "network: private", "network: public")
+	f.change(&f.configBody, "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n", "")
+	f.change(&f.configBody, "[10.1.0.8/29]", "[93.184.216.0/28]")
+	s := f.mustAuthorize(newClock())
+	for addr, want := range map[string]bool{
+		"93.184.216.34": true, "93.184.216.1": false, "10.1.0.1": false, "127.0.0.1": false,
+		"169.254.169.254": false, "168.63.129.16": false, "fe80::1": false, "fd00::1": false,
+	} {
+		if got := s.ScopePermitsDestination(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("destination %s = %v", addr, got)
+		}
+	}
+}
+
+func TestZeroAndNilSnapshotsDenyEverything(t *testing.T) {
+	for _, s := range []*Snapshot{nil, {}} {
+		if s.AllowsName("app.corp.example") || s.AllowsAddressTarget(netip.MustParseAddr("10.1.0.1")) ||
+			s.ScopePermitsDestination(netip.MustParseAddr("93.184.216.34")) || len(s.Domains()) != 0 {
+			t.Errorf("%v allows something", s)
+		}
+		if _, err := NewGuard(t.Context(), s, newClock()); err == nil {
+			t.Error("guard created for an empty snapshot")
+		}
+	}
+}
+
+func TestSnapshotCannotBeMutated(t *testing.T) {
+	f := newFixture(t)
+	cfg, err := config.Load(f.config)
+	must(t, err)
+	s, err := Authorize(cfg, newClock())
+	must(t, err)
+	// Neither the source config nor returned values reach into the snapshot.
+	cfg.Scope.Domains[0] = "evil.test"
+	cfg.Scope.CIDRs[0] = netip.MustParsePrefix("0.0.0.0/0")
+	cfg.Scope.ExcludeCIDRs[0] = netip.MustParsePrefix("192.0.2.0/24")
+	cfg.Assessment.Modules[0] = "http"
+	s.Domains()[0] = "evil.test"
+	s.CIDRs()[0] = netip.MustParsePrefix("0.0.0.0/0")
+	s.Activities()[0] = "everything"
+	s.Modules()[0] = "http"
+	s.Digests()["config"] = "x"
+	if s.AllowsName("evil.test") || !s.AllowsName("app.corp.example") ||
+		s.AllowsAddressTarget(netip.MustParseAddr("10.1.0.9")) ||
+		s.AllowsAddressTarget(netip.MustParseAddr("8.8.8.8")) ||
+		s.Activities()[0] != "private-baseline" || s.Modules()[0] != "dns" || s.Digests()["config"] == "x" {
+		t.Fatal("snapshot was mutated")
+	}
+}
+
+func TestInventoryHasNoEffect(t *testing.T) { // N36
+	f := newFixture(t)
+	f.write(filepath.Join(f.dir, "inventory.yaml"),
+		"assets:\n  - {name: new.corp.example, state: authorized}\n  - {name: app.corp.example, state: revoked}\n")
+	c := newClock()
+	s := f.mustAuthorize(c)
+	if s.AllowsName("new.corp.example") || !s.AllowsName("app.corp.example") {
+		t.Fatal("inventory changed authorization")
+	}
+	g, err := NewGuard(t.Context(), s, c)
+	must(t, err)
+	f.write(filepath.Join(f.dir, "inventory.yaml"), "assets: []\n")
+	if err := g.Check(); err != nil {
+		t.Fatalf("inventory edit cancelled the run: %v", err)
+	}
+	// An exclusion in configuration does take effect, and cancels.
+	f.change(&f.configBody, "exclude_domains: [old.corp.example]", "exclude_domains: [app.corp.example.other]")
+	if err := g.Check(); !errors.Is(err, ErrChanged) {
+		t.Fatalf("config edit: %v", err)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

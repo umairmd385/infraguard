@@ -115,7 +115,10 @@ func TestSpecificationFixtures(t *testing.T) {
 	expect(t, Invalid, over)
 	expect(t, Unauthorized, map[string]string{
 		"private without grant": with("network: public", "network: private"),
-		"private with grant":    with("network: public", "network: private") + "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n",
+	})
+	// Naming a grant is well formed; package authz decides whether it authorizes.
+	expect(t, OK, map[string]string{
+		"private with grant": with("network: public", "network: private") + "authorization: {grants_file: grants.yaml, grant_id: GR-1}\n",
 	})
 }
 

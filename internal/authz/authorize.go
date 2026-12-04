@@ -1,0 +1,167 @@
+package authz
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"example.invalid/infraguard/internal/config"
+	"example.invalid/infraguard/internal/safefile"
+)
+
+// Limits of RESOURCE-LIMITS.
+const (
+	maxGrants   = config.MaxBytes
+	maxDocument = 10 << 20
+)
+
+func refuse(field, msg string) error {
+	return &config.Error{Kind: config.Unauthorized, Field: field, Msg: msg}
+}
+
+func fileError(field string, err error) error {
+	if errors.Is(err, safefile.ErrUnsupported) {
+		return &config.Error{Kind: config.Unsupported, Field: field, Msg: err.Error()}
+	}
+	return refuse(field, err.Error())
+}
+
+func digest(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// Authorize builds the snapshot for a configuration returned by config.Load, or
+// refuses. Each grants file and document is read once; the bytes parsed are the
+// bytes hashed.
+func Authorize(c *config.Config, clock Clock) (*Snapshot, error) {
+	if c == nil || c.Source.Path == "" || c.Source.Digest == "" {
+		return nil, refuse("authorization", "configuration was not loaded from a file")
+	}
+	a := c.Assessment
+	// Active, passive and repository authorization arrive with their milestones.
+	if a.Activity != "baseline" || (a.Network != "public" && a.Network != "private") {
+		return nil, refuse("authorization", "this build can authorize only baseline activity")
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, refuse("authorization", "cannot create a run identifier")
+	}
+	s := &Snapshot{
+		runID: hex.EncodeToString(id[:]), activity: a.Activity, network: a.Network,
+		modules:         slices.Clone(a.Modules),
+		excludedDomains: slices.Clone(c.Scope.ExcludeDomains),
+		excluded:        slices.Clone(c.Scope.ExcludeCIDRs),
+		digests:         map[string]string{"config": c.Source.Digest},
+		files:           []watched{{c.Source.Path, config.MaxBytes, c.Source.Digest}},
+		wall0:           clock.Wall(),
+		mono0:           clock.Mono(),
+	}
+	// Exclusions win: an excluded name, or a range wholly excluded, is no target.
+	for _, name := range c.Scope.Domains {
+		if !slices.Contains(s.excludedDomains, name) {
+			s.domains = append(s.domains, name)
+		}
+	}
+	for _, p := range c.Scope.CIDRs {
+		covered := slices.ContainsFunc(s.excluded, func(x netip.Prefix) bool {
+			return x.Bits() <= p.Bits() && x.Contains(p.Addr())
+		})
+		if !covered {
+			s.cidrs = append(s.cidrs, p)
+		}
+	}
+	if len(s.domains)+len(s.cidrs) == 0 {
+		return nil, refuse("scope", "nothing remains in scope after exclusions")
+	}
+
+	if a.Network == "private" {
+		if err := s.applyGrant(c); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Snapshot) applyGrant(c *config.Config) error {
+	// Both paths are relative to the configuration file's directory. Absolute
+	// refuses "..", and nothing is cleaned away first.
+	base := c.Source.Path[:strings.LastIndex(c.Source.Path, "/")+1]
+	read := func(field, name, relative string, max int64) ([]byte, error) {
+		path, err := safefile.Absolute(base + relative)
+		if err != nil {
+			return nil, fileError(field, err)
+		}
+		data, err := safefile.Read(path, max)
+		if err != nil {
+			return nil, fileError(field, err)
+		}
+		s.digests[name] = digest(data)
+		s.files = append(s.files, watched{path, max, s.digests[name]})
+		return data, nil
+	}
+
+	data, err := read("grants file", "grants", c.Authorization.GrantsFile, maxGrants)
+	if err != nil {
+		return err
+	}
+	grants, err := config.ParseGrants(data)
+	if err != nil {
+		var e *config.Error
+		if errors.As(err, &e) {
+			return &config.Error{Kind: e.Kind, Field: "grants file: " + e.Field, Line: e.Line, Msg: e.Msg}
+		}
+		return err
+	}
+	// Exactly the one selected grant is considered; grants are never merged.
+	i := slices.IndexFunc(grants, func(g config.Grant) bool { return g.ID == c.Authorization.GrantID })
+	if i < 0 {
+		return refuse("authorization.grant_id", "no grant with this id")
+	}
+	g := grants[i]
+	now := s.wall0
+	switch {
+	case g.Activity != s.activity || g.Network != s.network:
+		return refuse("grant", "does not cover this activity and network")
+	case g.Revoked:
+		return refuse("grant", "is revoked")
+	case now.Before(g.NotBefore):
+		return refuse("grant", "is not yet valid")
+	case !now.Before(g.NotAfter):
+		return refuse("grant", "has expired")
+	case !slices.Contains(g.Activities, "private-baseline"):
+		return refuse("grant", "does not allow private-baseline")
+	}
+	for _, name := range s.domains {
+		if !slices.Contains(g.Assets, name) {
+			return refuse("grant", "does not list every domain in scope")
+		}
+	}
+	for _, p := range s.cidrs {
+		inside := slices.ContainsFunc(g.CIDRs, func(x netip.Prefix) bool {
+			return x.Bits() <= p.Bits() && x.Contains(p.Addr())
+		})
+		if !inside {
+			return refuse("grant", "does not cover every CIDR in scope with a single range")
+		}
+	}
+
+	doc, err := read("approval document", "document", g.Document, maxDocument)
+	if err != nil {
+		return err
+	}
+	if digest(doc) != g.DocumentSHA256 {
+		return refuse("approval document", "digest does not match the grant")
+	}
+
+	s.grantID = g.ID
+	s.activities = []string{"private-baseline"}
+	s.grantCIDRs = slices.Clone(g.CIDRs)
+	s.notBefore, s.notAfter = g.NotBefore.In(time.UTC), g.NotAfter.In(time.UTC)
+	return nil
+}
