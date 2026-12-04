@@ -113,3 +113,24 @@ Independent source-level review of `37a84d6` / `df93b21`: **M1-B NO-GO**, remedi
 M1-B-R1 authorised. H1-H12 accepted subject to the qualifications. The reviewer verified
 the archive and 130 manifest entries but could not run the Go suite. CI is unverified (a
 local replay is not CI evidence). Repository stays private.
+
+## M1-B acceptance (2026-12-04)
+Owner approved ADR-0013 and gave conditional acceptance on two narrow items, both met:
+copied `Run` values share one lifecycle (the tests passed without a code change), and
+`validate`/`plan` release output only after a final check (the failure was reproduced,
+then fixed). Unit, race, vet and 29 authorization plus 9 M1-A mutations passed.
+**M1-B accepted at verified commit `903d452`.**
+
+| Finding | Disposition |
+|---|---|
+| B01, M01 | Closed |
+| B02 | Closed after copy tests |
+| H01 | Closed after the CLI final check |
+| H02 | Accepted; qualification at M1-D |
+| M02 | Accepted; report enforcement at M1-D, M2 |
+| E01 | CI remains unverified |
+| E02 | Sanitization required before public release |
+
+Reviewed package: `6ece313`. The reviewer verified the archive and 132 manifest entries and
+inspected relevant source, and **did not run the Go tests**. Fuzzing was not repeated for
+the follow-up. M1-E is authorised; M1-C, M1-D, M1-Q and later are not.
