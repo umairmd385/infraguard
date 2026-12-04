@@ -581,7 +581,11 @@ func TestCrashHelper(t *testing.T) {
 		// A real write failure without filling any disk.
 		r := create(t, root, id('a'))
 		signal.Ignore(syscall.SIGXFSZ)
-		must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: 700, Max: 700}))
+		var old unix.Rlimit
+		must(t, unix.Getrlimit(unix.RLIMIT_FSIZE, &old))
+		// Lifted again before exit: the test binary writes files of its own.
+		defer func() { must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &old)) }()
+		must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: 700, Max: old.Max}))
 		err := r.AddEvidence(evidence(t, strings.Repeat("v", 2000)))
 		_, pubErr := r.Publish(report(id('a')))
 		out, _ := json.Marshal([]bool{err != nil, pubErr != nil, r.Err() != nil})
