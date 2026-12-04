@@ -1,0 +1,11 @@
+version: 1
+project:
+  name: example-audit
+  environment: production
+scope:
+  domains:
+    - example.com
+assessment:
+  activity: baseline
+  network: public
+  modules: [dns, email, tls, http]

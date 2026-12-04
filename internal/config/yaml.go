@@ -6,6 +6,8 @@ import (
 	"io"
 	"regexp"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -30,6 +32,31 @@ func syntaxError(err error) *Error {
 	return invalid("", line, "YAML syntax error")
 }
 
+// sourceLines splits input the way the parser counts positions. Encodings and
+// line breaks that would make the two disagree are refused.
+func sourceLines(data []byte) ([][]rune, *Error) {
+	s := strings.TrimPrefix(string(data), "\ufeff")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if !utf8.ValidString(s) || strings.ContainsAny(s, "\x00\r\u0085\u2028\u2029\ufeff") {
+		return nil, invalid("", 0, "file must be plain UTF-8 text with LF or CRLF line endings")
+	}
+	var lines [][]rune
+	for i, l := range strings.Split(s, "\n") {
+		if strings.HasPrefix(l, "%") {
+			return nil, invalid("", i+1, "directives are not allowed")
+		}
+		lines = append(lines, []rune(l))
+	}
+	return lines, nil
+}
+
+// bareTag reports a "!" tag, which the parser applies without recording it. A
+// node's position is that of its tag, and no plain scalar may begin with "!".
+func bareTag(lines [][]rune, n *yaml.Node) bool {
+	l, c := n.Line-1, n.Column-1
+	return l >= 0 && l < len(lines) && c >= 0 && c < len(lines[l]) && lines[l][c] == '!'
+}
+
 // parseTree returns the root mapping of a single strict YAML document
 // (ADR-0005).
 func parseTree(data []byte) (root *yaml.Node, err error) {
@@ -41,6 +68,10 @@ func parseTree(data []byte) (root *yaml.Node, err error) {
 			root, err = nil, invalid("", 0, "internal parser failure")
 		}
 	}()
+	lines, e := sourceLines(data)
+	if e != nil {
+		return nil, e
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
@@ -57,13 +88,13 @@ func parseTree(data []byte) (root *yaml.Node, err error) {
 		return nil, invalid("", 0, "document must be a mapping")
 	}
 	nodes := 0
-	if e := checkNode(doc.Content[0], 1, &nodes); e != nil {
+	if e := checkNode(doc.Content[0], lines, 1, &nodes); e != nil {
 		return nil, e
 	}
 	return doc.Content[0], nil
 }
 
-func checkNode(n *yaml.Node, depth int, nodes *int) *Error {
+func checkNode(n *yaml.Node, lines [][]rune, depth int, nodes *int) *Error {
 	*nodes++
 	switch {
 	case *nodes > maxNodes:
@@ -72,7 +103,7 @@ func checkNode(n *yaml.Node, depth int, nodes *int) *Error {
 		return invalid("", n.Line, "aliases are not allowed")
 	case n.Anchor != "":
 		return invalid("", n.Line, "anchors are not allowed")
-	case n.Style&yaml.TaggedStyle != 0:
+	case n.Style&yaml.TaggedStyle != 0 || bareTag(lines, n):
 		return invalid("", n.Line, "explicit tags are not allowed")
 	}
 	switch n.Kind {
@@ -110,7 +141,7 @@ func checkNode(n *yaml.Node, depth int, nodes *int) *Error {
 			return invalid("", n.Line, "collection has too many elements")
 		}
 		for _, c := range n.Content {
-			if err := checkNode(c, depth+1, nodes); err != nil {
+			if err := checkNode(c, lines, depth+1, nodes); err != nil {
 				return err
 			}
 		}

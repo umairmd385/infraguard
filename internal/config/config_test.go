@@ -342,3 +342,30 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestBareTagsDirectivesAndEncodings(t *testing.T) { // ADR-0005
+	expect(t, OK, map[string]string{
+		"bang inside text":  with("environment: production", "environment: 'prod!'"),
+		"quoted bang value": with("environment: production", `environment: "! quoted"`),
+		"crlf":              strings.ReplaceAll(minimal, "\n", "\r\n"),
+		"utf8 bom":          "\ufeff" + minimal,
+	})
+	utf16 := "\xff\xfe"
+	for _, r := range minimal {
+		utf16 += string([]byte{byte(r), 0})
+	}
+	expect(t, Invalid, map[string]string{
+		"bare tag int":        with("version: 1", "version: ! 1"),
+		"bare tag text":       with("environment: production", "environment: ! production"),
+		"bare tag quoted":     with("environment: production", "environment: ! 'p'"),
+		"bare tag list item":  with("[example.com]", "[! example.com]"),
+		"bare tag key":        with("version: 1", "! version: 1"),
+		"bare tag root":       "--- ! {version: 1}\n",
+		"bare tag after bom":  "\ufeff" + with("version: 1", "version: ! 1"),
+		"bare tag after utf8": with("environment: production", "environment: é}\nx: {y: ! 1"),
+		"tag directive":       "%TAG ! tag:example.com,2000:\n---\n" + minimal,
+		"lone carriage":       strings.ReplaceAll(minimal, "\n", "\r"),
+		"unicode break":       with("environment: production", "environment: production\u2028"),
+		"utf16":               utf16,
+	})
+}

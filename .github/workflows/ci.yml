@@ -1,0 +1,35 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+jobs:
+  verify:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+      - run: go mod verify
+      - run: test -z "$(gofmt -l .)"
+      - run: go mod tidy -diff
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test -race -count=1 ./...
+      - run: GOOS=darwin GOARCH=arm64 go build ./...
+      - run: GOOS=windows GOARCH=amd64 go build ./...
+      - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/config
+      - run: go test -run '^$' -fuzz '^FuzzCanonical$' -fuzztime 30s ./internal/hostname
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
