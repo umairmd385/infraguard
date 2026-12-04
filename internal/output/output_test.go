@@ -2,6 +2,8 @@ package output
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -45,7 +47,7 @@ func TestCleanStripsControlAndBidiCharacters(t *testing.T) {
 
 func TestLineRedactsCleansAndBounds(t *testing.T) {
 	var b bytes.Buffer
-	New(&b).Line("password=%s %s\x1b", "SEEDSECRET", strings.Repeat("é", 5000))
+	New(&b).Line("password=%s; %s\x1b", "SEEDSECRET", strings.Repeat("é", 5000))
 	out := b.String()
 	if strings.Contains(out, "SEEDSECRET") || strings.Contains(out, "\x1b") {
 		t.Fatalf("unsafe output: %q", out[:80])
@@ -63,4 +65,77 @@ func TestRedactKeepsOwnAuthorizationMessages(t *testing.T) {
 	if got := Redact(in); got != in {
 		t.Errorf("own diagnostic mangled: %q", got)
 	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestSinkReportsFailedAndShortWrites(t *testing.T) { // H01
+	broken := errors.New("broken")
+	s := New(writerFunc(func([]byte) (int, error) { return 0, broken }))
+	s.Line("x")
+	if !errors.Is(s.Err(), broken) {
+		t.Errorf("failed write: %v", s.Err())
+	}
+	s = New(writerFunc(func(p []byte) (int, error) { return len(p) - 1, nil }))
+	s.Line("x")
+	if !errors.Is(s.Err(), io.ErrShortWrite) {
+		t.Errorf("short write: %v", s.Err())
+	}
+	// The first failure is kept even if later writes succeed.
+	n := 0
+	s = New(writerFunc(func(p []byte) (int, error) {
+		if n++; n == 1 {
+			return 0, broken
+		}
+		return len(p), nil
+	}))
+	s.Line("a")
+	s.Line("b")
+	if !errors.Is(s.Err(), broken) {
+		t.Errorf("sticky error: %v", s.Err())
+	}
+}
+
+func TestRedactMultiwordAndStructuredSecrets(t *testing.T) { // M01
+	const a, b = "SEEDONE", "SEEDTWO"
+	for _, in := range []string{
+		`password="` + a + ` ` + b + `"`,
+		`password='` + a + ` ` + b + `'`,
+		`"password": "` + a + ` \" ` + b + `"`,
+		`password="` + a + ` ` + b, // unterminated
+		"password=\"" + a + "\n" + b + "\"",
+		"passphrase: " + a + " " + b,
+		"Authorization: Bearer " + a + " " + b,
+		"authorization: Digest username=x, response=" + a + ", nonce=" + b,
+		"Authorization: AWS4-HMAC-SHA256 Credential=" + a + ", Signature=" + b,
+		"Cookie: session=" + a + "; other=" + b,
+		"Set-Cookie: id=" + a + "; Path=/; x=" + b,
+		"https://u:" + a + "@" + b + "@example.com/",
+	} {
+		for name, got := range map[string]string{"Redact": Redact(in), "sink": line(in)} {
+			if strings.Contains(got, a) || strings.Contains(got, b) {
+				t.Errorf("%s(%q) = %q", name, in, got)
+			}
+		}
+	}
+	got := Redact("https://example.com/?token=" + a + "&page=2")
+	if strings.Contains(got, a) || !strings.Contains(got, "page=2") {
+		t.Errorf("query: %q", got)
+	}
+}
+
+func TestSecretAcrossTruncationBoundaryIsRedacted(t *testing.T) { // M01
+	for pad := MaxLine - 20; pad <= MaxLine; pad++ {
+		if got := line(strings.Repeat("x", pad) + " password=SEEDSECRET"); strings.Contains(got, "SEE") {
+			t.Fatalf("pad %d leaked: %q", pad, got[len(got)-30:])
+		}
+	}
+}
+
+func line(in string) string {
+	var b bytes.Buffer
+	New(&b).Line("%s", in)
+	return b.String()
 }

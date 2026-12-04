@@ -22,9 +22,13 @@ var patterns = []struct {
 	with string
 }{
 	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)`), mask},
-	{regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|credential|signature|sig)(["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"'&,;]+`), "${1}${2}" + mask},
-	// "authorization:" also starts our own messages, so require a scheme.
-	{regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token|apikey)\s+)[^\s"'&,;]+`), "${1}" + mask},
+	// Headers: everything after the scheme or name is sensitive. A scheme is
+	// required because "authorization:" also starts our own messages.
+	{regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token|apikey|digest|negotiate|hmac|aws4-hmac-sha256)\b)[^\r\n]*`), "${1} " + mask},
+	{regexp.MustCompile(`(?i)(cookie["']?\s*:\s*)[^\r\n]*`), "${1}" + mask},
+	// key=value: a quoted value to its closing quote (or the end), otherwise
+	// to the next delimiter, spaces included.
+	{regexp.MustCompile(`(?is)(password|passwd|passphrase|secret|token|api[_-]?key|credential|signature|sig)(["']?\s*[:=]\s*)("(?:\\.|[^"\\])*(?:"|\\?$)|'[^']*(?:'|$)|[^,;&\r\n"']+)`), "${1}${2}" + mask},
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}`), "${1} " + mask},
 	{regexp.MustCompile(`://[^/\s"']*@`), "://" + mask + "@"},
 	{regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`), mask},
@@ -49,11 +53,17 @@ func Clean(s string) string {
 	}, s)
 }
 
-// Sink writes bounded, redacted, single lines.
-type Sink struct{ w io.Writer }
+// Sink writes bounded, redacted, single lines and remembers the first failure.
+type Sink struct {
+	w   io.Writer
+	err error
+}
 
 // New returns a Sink writing to w.
 func New(w io.Writer) *Sink { return &Sink{w: w} }
+
+// Err returns the first write failure, including a short write.
+func (s *Sink) Err() error { return s.err }
 
 // Line formats, sanitises and writes one line.
 func (s *Sink) Line(format string, args ...any) {
@@ -65,6 +75,12 @@ func (s *Sink) Line(format string, args ...any) {
 		}
 		line = line[:cut]
 	}
-	// A failed diagnostic write has no safer place to be reported.
-	_, _ = io.WriteString(s.w, line+"\n")
+	line += "\n"
+	n, err := io.WriteString(s.w, line)
+	if err == nil && n < len(line) {
+		err = io.ErrShortWrite
+	}
+	if s.err == nil {
+		s.err = err
+	}
 }

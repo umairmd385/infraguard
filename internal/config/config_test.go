@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"example.invalid/infraguard/internal/output"
 )
 
 const minimal = `version: 1
@@ -435,5 +437,23 @@ func TestLoadAppliesPathContract(t *testing.T) { // B01, B02
 	c, err := Load(filepath.Base(put("ok.yaml", out("./sub/reports"))))
 	if err != nil || c.Reporting.OutputDirectory != dir+"/sub/reports" {
 		t.Fatalf("relative load: %v %+v", err, c)
+	}
+}
+
+// M01: redaction must not damage InfraGuard's own diagnostics.
+func TestOwnDiagnosticsSurviveRedaction(t *testing.T) {
+	for _, doc := range []string{
+		with("", "credential_testing: false"), with("", "destructive_tests: false"),
+		with("", "secrets: {shodan_api_key_env: a-b}"), with("network: public", "network: private"),
+		with("", "authorization: {grants_file: g, grant_id: G}"), with("", "dns: {resolver: x}"),
+		with("", "policy: {fail_on: x}"), "a: [", "",
+	} {
+		_, err := Parse([]byte(doc))
+		if err == nil {
+			t.Fatalf("accepted: %q", doc)
+		}
+		if got := output.Redact(err.Error()); got != err.Error() {
+			t.Errorf("mangled: %q -> %q", err.Error(), got)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,12 +98,21 @@ func TestValidateDoesNotOverclaim(t *testing.T) {
 
 func TestEnvironmentRefusedBeforeAnyCommand(t *testing.T) { // N30
 	for _, k := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		for _, cmd := range []string{"version", "doctor", "validate"} {
+		for _, cmd := range [][]string{{"version"}, {"help"}, {"doctor"}, {"validate", "--config", "x"}} {
 			e := env(map[string]string{k: "x"})
 			e.Load = func(string) (*config.Config, error) { t.Fatal("config was read"); return nil, nil }
-			if code, _, _ := run(e, cmd); code != 6 {
+			if code, _, _ := run(e, cmd...); code != 6 {
 				t.Errorf("%s %s: exit %d, want 6", k, cmd, code)
 			}
+		}
+	}
+}
+
+func TestDoctorStatesProbeScope(t *testing.T) { // M03
+	_, out, _ := run(env(nil), "doctor")
+	for _, want := range []string{"temporary directory only", "not qualified"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output lacks %q: %s", want, out)
 		}
 	}
 }
@@ -121,5 +131,71 @@ func TestPanicBecomesExit1WithoutItsValue(t *testing.T) {
 	code, out, errs := run(e, "validate", "--config", "x")
 	if code != 1 || strings.Contains(out+errs, "SEEDSECRET") {
 		t.Errorf("exit %d: %s%s", code, out, errs)
+	}
+}
+
+func TestUsageErrorsPrecedeStartupRefusals(t *testing.T) { // M02
+	e := env(map[string]string{"GODEBUG": "x"})
+	e.System.GOOS = "darwin"
+	for _, args := range [][]string{nil, {"bogus"}, {"validate"}, {"version", "x"}, {"audit"}} {
+		if code, _, _ := run(e, args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+}
+
+func TestValidateRefusesUnsupportedPlatforms(t *testing.T) { // H03
+	for _, p := range [][2]string{{"linux", "386"}, {"linux", "riscv64"}, {"darwin", "arm64"}, {"windows", "amd64"}} {
+		e := env(nil)
+		e.System.GOOS, e.System.GOARCH = p[0], p[1]
+		e.Load = func(string) (*config.Config, error) { t.Fatal("config was read"); return nil, nil }
+		code, out, _ := run(e, "validate", "--config", "x")
+		if code != 6 || out != "" {
+			t.Errorf("%v: exit %d, out %q", p, code, out)
+		}
+		for _, cmd := range []string{"version", "help"} {
+			if code, _, _ := run(e, cmd); code != 0 {
+				t.Errorf("%v %s: exit %d", p, cmd, code)
+			}
+		}
+	}
+}
+
+type failing struct{}
+
+func (failing) Write([]byte) (int, error) { return 0, errors.New("no space") }
+
+func TestOutputFailureIsNotSuccess(t *testing.T) { // H01
+	good := file(t, valid)
+	bad := file(t, valid+"extra: 1\n")
+	unsupported := env(nil)
+	unsupported.System.GOOS = "darwin"
+	var sink bytes.Buffer
+	for _, c := range []struct {
+		name           string
+		e              Env
+		args           []string
+		stdout, stderr bool // true: that stream fails
+		want           int
+	}{
+		{"validate", env(nil), []string{"validate", "--config", good}, true, false, 1},
+		{"version", env(nil), []string{"version"}, true, false, 1},
+		{"doctor", env(nil), []string{"doctor"}, true, false, 1},
+		{"help", env(nil), []string{"help"}, true, false, 1},
+		{"both fail", env(nil), []string{"version"}, true, true, 1},
+		{"doctor refusal keeps 6", unsupported, []string{"doctor"}, true, true, 6},
+		{"invalid keeps 2", env(nil), []string{"validate", "--config", bad}, false, true, 2},
+		{"unused stderr", env(nil), []string{"version"}, false, true, 0},
+	} {
+		var out, errs interface{ Write([]byte) (int, error) } = &sink, &sink
+		if c.stdout {
+			out = failing{}
+		}
+		if c.stderr {
+			errs = failing{}
+		}
+		if code := Run(c.args, out, errs, c.e); code != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, code, c.want)
+		}
 	}
 }

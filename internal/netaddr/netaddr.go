@@ -21,31 +21,43 @@ var blocked = func() map[netip.Addr]bool {
 }()
 
 var (
-	nat64      = netip.MustParsePrefix("64:ff9b::/96")
-	v4compat   = netip.MustParsePrefix("::/96")
-	sixToFour  = netip.MustParsePrefix("2002::/16")
-	errSyntax  = errors.New("must be a literal IP address, optionally with a port")
-	errPort    = errors.New("port must be 1-65535 and not 853")
-	errBlocked = errors.New("address is a blocked cloud endpoint")
-	errUnused  = errors.New("address cannot be a resolver")
+	errSyntax     = errors.New("must be a literal IP address, optionally with a port")
+	errPort       = errors.New("port must be 1-65535 and not 853")
+	errBlocked    = errors.New("address is a blocked cloud endpoint")
+	errUnused     = errors.New("address cannot be a resolver")
+	errTransition = errors.New("IPv4 transition address forms are not accepted")
 )
 
-// BlockedCloudEndpoint reports whether a is, or carries inside an IPv6
-// transition form, a blocked cloud endpoint.
-func BlockedCloudEndpoint(a netip.Addr) bool {
-	a = a.Unmap()
-	if blocked[a] {
-		return true
-	}
-	b := a.As16()
-	switch {
-	case nat64.Contains(a) || v4compat.Contains(a):
-		return blocked[netip.AddrFrom4([4]byte(b[12:16]))]
-	case sixToFour.Contains(a):
-		return blocked[netip.AddrFrom4([4]byte(b[2:6]))]
-	}
-	return false
+// IPv6 forms that carry an IPv4 address. Their meaning depends on the network,
+// so the denylist cannot be enforced on them reliably.
+var transitionPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),    // well-known NAT64
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("2001::/32"),       // Teredo
 }
+
+// transitionForm expects an unmapped address. A NAT64 prefix chosen by a
+// network operator cannot be recognised (LIMITATIONS).
+func transitionForm(a netip.Addr) bool {
+	if !a.Is6() || a == netip.IPv6Loopback() {
+		return false
+	}
+	for _, p := range transitionPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	// ISATAP marks the interface identifier under any prefix.
+	b := a.As16()
+	return (b[8] == 0 || b[8] == 2) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe
+}
+
+// BlockedCloudEndpoint reports whether a, possibly IPv4-mapped, is a blocked
+// cloud endpoint.
+func BlockedCloudEndpoint(a netip.Addr) bool { return blocked[a.Unmap()] }
 
 // ParseResolver validates a configured resolver value (ADR-0010). It does not
 // contact anything.
@@ -69,6 +81,9 @@ func ParseResolver(s string) (netip.AddrPort, error) {
 	addr = addr.Unmap()
 	if BlockedCloudEndpoint(addr) {
 		return zero, errBlocked
+	}
+	if transitionForm(addr) {
+		return zero, errTransition
 	}
 	if addr.IsUnspecified() || addr.IsMulticast() || addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
 		return zero, errUnused

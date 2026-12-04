@@ -34,7 +34,28 @@ type Env struct {
 
 const usage = "usage: infraguard version | validate --config FILE | doctor | help"
 
-// Run executes one command and returns the process exit code.
+// command is a parsed command line.
+type command struct{ name, config string }
+
+// parse inspects arguments only, so usage errors precede every other refusal.
+func parse(args []string) (command, bool) {
+	if len(args) == 0 {
+		return command{}, false
+	}
+	c := command{name: args[0]}
+	switch c.name {
+	case "validate":
+		path, ok := configFlag(args[1:])
+		c.config = path
+		return c, ok
+	case "version", "doctor", "help", "--help":
+		return c, len(args) == 1
+	}
+	return c, false
+}
+
+// Run executes one command and returns the process exit code. A result that
+// could not be delivered is never reported as success.
 func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 	out, diag := output.New(stdout), output.New(stderr)
 	defer func() {
@@ -43,37 +64,36 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("internal error (code panic)")
 			code = ExitInternal
 		}
+		// Other failures keep their own code.
+		if code == ExitOK && out.Err() != nil {
+			diag.Line("internal error: output could not be written")
+			code = ExitInternal
+		}
 	}()
-	if err := platform.CheckEnv(env.LookupEnv); err != nil {
-		diag.Line("refusing to start: %s", err)
-		return ExitUnmet
-	}
-	usageError := func() int {
+	c, ok := parse(args)
+	if !ok {
 		diag.Line("invalid command or arguments")
 		diag.Line(usage)
 		return ExitInvalid
 	}
-	if len(args) == 0 {
-		return usageError()
+	if err := platform.CheckEnv(env.LookupEnv); err != nil {
+		diag.Line("refusing to start: %s", err)
+		return ExitUnmet
 	}
-	command, rest := args[0], args[1:]
-	switch {
-	case command == "validate":
-		path, ok := configFlag(rest)
-		if !ok {
-			return usageError()
+	switch c.name {
+	case "validate":
+		// version and help are portable; reading files is not (ADR-0009).
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to validate: %s", err)
+			return ExitUnmet
 		}
-		return validate(path, out, diag, env)
-	case len(rest) > 0:
-		return usageError()
-	case command == "version":
+		return validate(c.config, out, diag, env)
+	case "version":
 		version(out)
-	case command == "doctor":
+	case "doctor":
 		return doctor(out, env)
-	case command == "help" || command == "--help":
-		out.Line(usage)
 	default:
-		return usageError()
+		out.Line(usage)
 	}
 	return ExitOK
 }
@@ -108,9 +128,6 @@ func validate(path string, out, diag *output.Sink, env Env) int {
 			}
 		}
 		return ExitInternal
-	}
-	if platform.Supported(env.System.GOOS, env.System.GOARCH) != nil {
-		out.Line("warning: this platform is unsupported")
 	}
 	out.Line("configuration valid: activity=%s network=%s domains=%d cidrs=%d modules=%s",
 		c.Assessment.Activity, c.Assessment.Network, len(c.Scope.Domains), len(c.Scope.CIDRs),
@@ -147,7 +164,8 @@ func doctor(out *output.Sink, env Env) int {
 		out.Line("%-4s %s: %s", status, r.Name, r.Detail)
 	}
 	out.Line("external dependencies: none declared, none executed")
-	out.Line("not probed: output filesystem type, scanner sandbox")
+	out.Line("scope: probes ran in a temporary directory only")
+	out.Line("not qualified: the report output filesystem (M1-E), scanner sandbox (M3-S)")
 	if !platform.Passed(results) {
 		return ExitUnmet
 	}

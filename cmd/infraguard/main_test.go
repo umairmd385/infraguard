@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +107,58 @@ func TestShippedBinaryHasNoNetworkOrExecCapability(t *testing.T) {
 	for _, banned := range []string{"net", "net/http", "crypto/tls", "os/exec", "plugin"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("binary imports %s", banned)
+		}
+	}
+}
+
+func TestBinaryOutputFailureIsExit1(t *testing.T) { // H01
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	defer full.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close() // writing now raises EPIPE, and SIGPIPE unless ignored
+	defer w.Close()
+	for name, stdout := range map[string]*os.File{"/dev/full": full, "closed pipe": w} {
+		cmd := exec.Command(binary, "version")
+		cmd.Env = []string{}
+		cmd.Stdout = stdout
+		err := cmd.Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Errorf("%s: %v, want exit status 1", name, err)
+		}
+	}
+}
+
+// H03 with real execution: a 386 build runs on an amd64 kernel.
+func TestUnsupportedArchitectureBinaryRefuses(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("needs linux/amd64 to execute a 386 binary")
+	}
+	bin386 := filepath.Join(t.TempDir(), "ig386")
+	build := exec.Command("go", "build", "-o", bin386, ".")
+	build.Env = append(os.Environ(), "GOARCH=386", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	for args, want := range map[string]int{"version": 0, "doctor": 6, "validate --config=x": 6} {
+		cmd := exec.Command(bin386, strings.Fields(args)...)
+		cmd.Env = []string{}
+		out, err := cmd.CombinedOutput()
+		code := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Skipf("this kernel cannot execute 386 binaries: %v", err)
+		}
+		if code != want {
+			t.Errorf("%s: exit %d, want %d: %s", args, code, want, out)
 		}
 	}
 }
