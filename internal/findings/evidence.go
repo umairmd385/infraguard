@@ -1,0 +1,126 @@
+// Package findings defines results, evidence, findings and the report schema of
+// FINDINGS-SCHEMA. It performs no I/O.
+package findings
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"example.invalid/infraguard/internal/output"
+)
+
+// Limits of RESOURCE-LIMITS.
+const (
+	MaxEvidence      = 8 << 10  // encoded data of one observation
+	MaxEvidenceTotal = 32 << 20 // per run
+)
+
+// ErrEvidence reports evidence that may not be captured.
+var ErrEvidence = errors.New("evidence is not allowed")
+
+// Only named fields are captured: no bodies and no cookie values.
+var evidenceFields = map[string][]string{
+	"dns_record":        {"name", "type", "value", "ttl"},
+	"http_header":       {"name", "value", "status", "method", "path"},
+	"cookie_attributes": {"name", "secure", "httponly", "samesite", "domain", "path", "expires"},
+	"certificate":       {"subject", "issuer", "not_before", "not_after", "dns_names", "serial", "sha256"},
+	"tls_result":        {"version", "result"},
+}
+
+var (
+	refusedHeaders = []string{"authorization", "proxy-authorization", "cookie", "set-cookie"}
+	// Headers whose whole value is treated as secret.
+	secretHeader = regexp.MustCompile(`(?i)(key|token|secret|session|passw|credential|auth|signature)`)
+	// Query strings and fragments of anything that looks like a URL.
+	urlQuery = regexp.MustCompile(`((?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^\s?#<>"']*)[?#][^\s<>"']*`)
+)
+
+// Evidence is one redacted observation.
+type Evidence struct {
+	Type       string            `json:"type"`
+	Data       map[string]string `json:"data"`
+	ObservedAt time.Time         `json:"observed_at"`
+	Truncated  bool              `json:"truncated"`
+	SHA256     string            `json:"sha256"`
+}
+
+// NewEvidence captures allowlisted fields, redacted before they are stored.
+func NewEvidence(typ string, data map[string]string, at time.Time) (Evidence, error) {
+	allowed, ok := evidenceFields[typ]
+	if !ok || len(data) == 0 {
+		return Evidence{}, ErrEvidence
+	}
+	e := Evidence{Type: typ, Data: map[string]string{}, ObservedAt: at.UTC()}
+	for k, v := range data {
+		if !slices.Contains(allowed, k) {
+			return Evidence{}, ErrEvidence
+		}
+		e.Data[k] = clean(v)
+	}
+	if typ == "http_header" {
+		name := strings.ToLower(strings.TrimSpace(e.Data["name"]))
+		if slices.Contains(refusedHeaders, name) {
+			return Evidence{}, ErrEvidence
+		}
+		if secretHeader.MatchString(name) {
+			e.Data["value"] = "[REDACTED]"
+		}
+	}
+	// Shorten the longest value until the record fits, and say so.
+	for size(e.Data) > MaxEvidence {
+		longest := slices.MaxFunc(slices.Sorted(maps.Keys(e.Data)), func(a, b string) int {
+			return len(e.Data[a]) - len(e.Data[b])
+		})
+		e.Data[longest] = cut(e.Data[longest], len(e.Data[longest])/2)
+		e.Truncated = true
+	}
+	e.SHA256 = e.digest()
+	return e, nil
+}
+
+func clean(v string) string {
+	return output.Redact(output.Clean(urlQuery.ReplaceAllString(output.Clean(v), "$1")))
+}
+
+func size(data map[string]string) int {
+	b, _ := json.Marshal(data) // a map of strings always encodes
+	return len(b)
+}
+
+// cut shortens s to at most n bytes without splitting a rune.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func (e Evidence) digest() string {
+	b, _ := json.Marshal(struct {
+		Type       string
+		Data       map[string]string
+		ObservedAt string
+		Truncated  bool
+	}{e.Type, e.Data, e.ObservedAt.UTC().Format(time.RFC3339Nano), e.Truncated})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Verify checks that the record is within bounds and matches its hash.
+func (e Evidence) Verify() error {
+	if _, ok := evidenceFields[e.Type]; !ok || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
+		return ErrEvidence
+	}
+	return nil
+}

@@ -1,0 +1,298 @@
+package findings
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+var at = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+func TestFingerprintVectors(t *testing.T) {
+	// Computed independently of this code.
+	for want, in := range map[string][4]string{
+		"4a7e99c2bd1bb8f8c78558950b0cca25f88698df0871c84917a7c82b5e0cf24f": {"http.response", "domain", "app.example.com", "header:strict-transport-security"},
+		"79146f3a75c8b1fd29ef35dbe5e6aefdcd19b642c6913b12df26a02cf45e7ce9": {"a", "domain", "b.example", "c"},
+	} {
+		if got := Fingerprint(in[0], in[1], in[2], in[3]); got != want {
+			t.Errorf("Fingerprint(%q) = %s", in, got)
+		}
+	}
+}
+
+func TestFingerprintFieldsCannotRunTogether(t *testing.T) {
+	seen := map[string][]string{}
+	for _, in := range [][]string{
+		{"ab", "c", "d", "e"}, {"a", "bc", "d", "e"}, {"a", "b", "cd", "e"}, {"a", "b", "c", "de"},
+		{"abcde", "", "", ""}, {"", "", "", "abcde"}, {"a\x00", "b", "c", "d"}, {"a", "\x00b", "c", "d"},
+	} {
+		got := Fingerprint(in[0], in[1], in[2], in[3])
+		if other, dup := seen[got]; dup {
+			t.Errorf("%q and %q collide", in, other)
+		}
+		seen[got] = in
+	}
+}
+
+func TestEvidenceCaptureIsAllowlisted(t *testing.T) {
+	ok, err := NewEvidence("http_header", map[string]string{"name": "Server", "value": "nginx"}, at)
+	if err != nil || ok.Data["value"] != "nginx" || len(ok.SHA256) != 64 || ok.Truncated {
+		t.Fatalf("%+v %v", ok, err)
+	}
+	if err := ok.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		typ  string
+		data map[string]string
+	}{
+		"unknown type":        {"response_body", map[string]string{"body": "x"}},
+		"unknown field":       {"http_header", map[string]string{"name": "Server", "value": "x", "body": "y"}},
+		"cookie value":        {"cookie_attributes", map[string]string{"name": "sid", "value": "x"}},
+		"authorization":       {"http_header", map[string]string{"name": "Authorization", "value": "x"}},
+		"cookie header":       {"http_header", map[string]string{"name": "cookie", "value": "x"}},
+		"set-cookie header":   {"http_header", map[string]string{"name": "Set-Cookie", "value": "x"}},
+		"proxy-authorization": {"http_header", map[string]string{"name": "Proxy-Authorization", "value": "x"}},
+		"empty":               {"dns_record", map[string]string{}},
+	} {
+		if _, err := NewEvidence(c.typ, c.data, at); !errors.Is(err, ErrEvidence) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestSecretsNeverSurviveCapture(t *testing.T) { // AT-17
+	const s = "SEEDSECRET123"
+	for _, data := range []map[string]string{
+		{"name": "X-Api-Key", "value": s},
+		{"name": "X-Auth-Token", "value": s},
+		{"name": "X-Session-Id", "value": s},
+		{"name": "Location", "value": "https://user:" + s + "@example.com/p"},
+		{"name": "Location", "value": "https://example.com/p?code=" + s + "#" + s},
+		{"name": "Link", "value": "<//example.com/p?" + s + ">; rel=next"},
+		{"name": "Server", "value": "x password=" + s},
+		{"name": "Server", "value": "x\r\nAuthorization: Bearer " + s},
+	} {
+		e, err := NewEvidence("http_header", data, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := json.Marshal(e)
+		if strings.Contains(string(out), s) {
+			t.Errorf("%v leaked: %s", data, out)
+		}
+	}
+}
+
+func TestOversizedEvidenceIsMarkedTruncated(t *testing.T) {
+	e, err := NewEvidence("dns_record", map[string]string{"name": "a.example", "type": "TXT", "value": strings.Repeat("é", 20000)}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(e.Data)
+	if !e.Truncated || len(out) > MaxEvidence || e.Verify() != nil || e.Data["type"] != "TXT" {
+		t.Fatalf("truncated=%v size=%d", e.Truncated, len(out))
+	}
+	e.Data["type"] = "A"
+	if e.Verify() == nil {
+		t.Fatal("altered evidence verified")
+	}
+}
+
+func input() Input {
+	return Input{
+		CheckID: "http.response", CheckVersion: "1",
+		Asset: Asset{Kind: "domain", Name: "App.Example.com."},
+		Key:   "header:strict-transport-security", State: Warning, Severity: "low", Confidence: "high",
+		Title: "Missing header", Impact: "i", Remediation: Remediation{General: "g"}, Verification: "v",
+	}
+}
+
+func TestNewFinding(t *testing.T) {
+	f, err := New(input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Asset.Name != "app.example.com" || f.FingerprintVersion != "ig-fp-1" ||
+		f.Fingerprint != "4a7e99c2bd1bb8f8c78558950b0cca25f88698df0871c84917a7c82b5e0cf24f" ||
+		f.ID != "F-"+f.Fingerprint[:16] {
+		t.Fatalf("%+v", f)
+	}
+	// Identity ignores wording, severity, check version, addresses and time.
+	other := input()
+	other.CheckVersion, other.Severity, other.Title = "2", "high", "Different"
+	other.Asset.ResolvedIPs = []string{"192.0.2.1"}
+	g, err := New(other)
+	if err != nil || g.Fingerprint != f.Fingerprint {
+		t.Fatalf("fingerprint changed: %v %v", g.Fingerprint, err)
+	}
+	for name, mutate := range map[string]func(*Input){
+		"pass state":     func(i *Input) { i.State = Pass },
+		"severity":       func(i *Input) { i.Severity = "severe" },
+		"confidence":     func(i *Input) { i.Confidence = "sure" },
+		"no title":       func(i *Input) { i.Title = "" },
+		"no key":         func(i *Input) { i.Key = "" },
+		"no check":       func(i *Input) { i.CheckID = "" },
+		"bad asset":      func(i *Input) { i.Asset.Name = "a b" },
+		"bad kind":       func(i *Input) { i.Asset.Kind = "thing" },
+		"bad address":    func(i *Input) { i.Asset.ResolvedIPs = []string{"x"} },
+		"bad evidence":   func(i *Input) { i.Evidence = []Evidence{{Type: "dns_record"}} },
+		"no remediation": func(i *Input) { i.Remediation.General = "" },
+	} {
+		in := input()
+		mutate(&in)
+		if _, err := New(in); !errors.Is(err, ErrFinding) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	in := input()
+	in.Title = "token=SEEDSECRET\x1b[31m" + strings.Repeat("x", 5000)
+	h, err := New(in)
+	if err != nil || strings.Contains(h.Title, "SEEDSECRET") || strings.Contains(h.Title, "\x1b") || len(h.Title) > 256 {
+		t.Fatalf("title not sanitised: %q %v", h.Title[:40], err)
+	}
+}
+
+func finding(t *testing.T, check, key string) Finding {
+	t.Helper()
+	in := input()
+	in.CheckID, in.Key = check, key
+	f, err := New(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestCollectorLimitsCountWhatIsOmitted(t *testing.T) { // RESOURCE-LIMITS
+	var c Collector
+	for i := range MaxFindingsPerCheck + 3 {
+		err := c.Add(finding(t, "one", strings.Repeat("k", i+1)))
+		if (i < MaxFindingsPerCheck) != (err == nil) {
+			t.Fatalf("finding %d: %v", i, err)
+		}
+	}
+	if len(c.Findings()) != MaxFindingsPerCheck || c.Omitted().Findings != 3 {
+		t.Fatalf("%d kept, %+v", len(c.Findings()), c.Omitted())
+	}
+	if err := c.Add(c.Findings()[0]); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	for i := 0; len(c.Findings()) < MaxFindings; i++ {
+		_ = c.Add(finding(t, "check"+strings.Repeat("x", i%200), strings.Repeat("y", i/200+1)))
+	}
+	if err := c.Add(finding(t, "last", "z")); !errors.Is(err, ErrOmitted) {
+		t.Fatalf("run limit: %v", err)
+	}
+}
+
+func valid(t *testing.T) Report {
+	t.Helper()
+	return Report{
+		SchemaVersion: SchemaVersion, ToolVersion: "dev", RunID: strings.Repeat("ab", 16),
+		Activity: "baseline", Network: "public",
+		Modules: []string{"http"}, NotAssessed: []string{"dns", "email", "tls"},
+		Digests: map[string]string{"config": strings.Repeat("0", 64)},
+		Policy:  Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
+		Start:   at, End: at.Add(time.Second),
+		Execution: "complete", Outcome: "findings",
+		Coverage: Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
+		Checks:   []Check{{ID: "http.response", Version: "1", Target: "app.example.com", State: Warning, Mandatory: true}},
+		Findings: []Finding{finding(t, "http.response", "header:strict-transport-security")},
+	}
+}
+
+func TestReportInvariants(t *testing.T) { // S20, ADR-0008
+	if r := valid(t); r.Validate() != nil {
+		t.Fatal(r.Validate())
+	}
+	clean := valid(t)
+	clean.Findings, clean.Checks[0].State, clean.Outcome = nil, Pass, "no_findings"
+	if err := clean.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Report){
+		"complete with error":     func(r *Report) { r.Checks[0].State = Error },
+		"complete with skipped":   func(r *Report) { r.Checks[0].State, r.Checks[0].Reason = Skipped, "cancelled" },
+		"complete with omitted":   func(r *Report) { r.Omitted.Findings = 1 },
+		"complete with no checks": func(r *Report) { r.Checks, r.Findings, r.Outcome = nil, nil, "undetermined" },
+		"findings hidden":         func(r *Report) { r.Outcome = "no_findings" },
+		"claimed findings":        func(r *Report) { r.Findings = nil },
+		"clean but incomplete": func(r *Report) {
+			r.Findings, r.Checks[0].State, r.Outcome, r.Execution = nil, Pass, "no_findings", "incomplete"
+		},
+		"clean but insufficient": func(r *Report) {
+			r.Findings, r.Checks[0].State, r.Outcome = nil, Unknown, "no_findings"
+			r.Coverage = Coverage{Status: "insufficient", Applicable: 1}
+		},
+		"sufficient with unknown mandatory": func(r *Report) {
+			r.Findings, r.Checks[0].State, r.Outcome = nil, Unknown, "undetermined"
+			r.Coverage = Coverage{Status: "sufficient", Applicable: 1}
+		},
+		"inflated coverage": func(r *Report) { r.Coverage.Conclusive, r.Coverage.Applicable = 5, 5 },
+		"wrong ratio":       func(r *Report) { r.Coverage.Ratio = 0.5 },
+		"skip without reason": func(r *Report) {
+			r.Checks = append(r.Checks, Check{ID: "x", Version: "1", Target: "a.example", State: Skipped})
+		},
+		"open reason code": func(r *Report) {
+			r.Checks = append(r.Checks, Check{ID: "x", Version: "1", Target: "a.example", State: NotApplicable, Reason: "because"})
+		},
+		"orphan finding":        func(r *Report) { r.Checks[0].ID = "other" },
+		"duplicate finding":     func(r *Report) { r.Findings = append(r.Findings, r.Findings[0]) },
+		"duplicate check":       func(r *Report) { r.Checks = append(r.Checks, r.Checks[0]) },
+		"coverage hides module": func(r *Report) { r.NotAssessed = nil },
+		"run id":                func(r *Report) { r.RunID = "../x" },
+		"execution value":       func(r *Report) { r.Execution = "done" },
+		"state value":           func(r *Report) { r.Checks[0].State = "OK" },
+		"time order":            func(r *Report) { r.End = at.Add(-time.Hour) },
+		"altered fingerprint":   func(r *Report) { r.Findings[0].Fingerprint = strings.Repeat("0", 64) },
+		"mixed fingerprint":     func(r *Report) { r.Findings[0].FingerprintVersion = "ig-fp-2" }, // N35
+	} {
+		r := valid(t)
+		mutate(&r)
+		if err := r.Validate(); !errors.Is(err, ErrReport) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
+	r := valid(t)
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Decode(data); err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	newer := strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"1.7","added_later":true`, 1)
+	if _, err := Decode([]byte(newer)); err != nil {
+		t.Errorf("newer minor refused: %v", err)
+	}
+	for name, doc := range map[string]string{
+		"newer major": strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"2.0"`, 1),
+		"older major": strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"0.9"`, 1),
+		"no version":  strings.Replace(s, `"schema_version":"1.0",`, "", 1),
+		"garbage":     "{",
+		"two values":  s + s,
+		"too large":   s + strings.Repeat(" ", MaxReport),
+	} {
+		if _, err := Decode([]byte(doc)); !errors.Is(err, ErrReport) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func FuzzDecode(f *testing.F) {
+	f.Add([]byte(`{"schema_version":"1.0"}`))
+	f.Add([]byte(`{"schema_version":"1.0","execution":"complete","outcome":"no_findings"}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r, err := Decode(data)
+		if err == nil && r.Execution == "complete" && len(r.Checks) == 0 {
+			t.Fatal("complete report without checks accepted")
+		}
+	})
+}
