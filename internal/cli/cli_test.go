@@ -340,3 +340,56 @@ func TestCoverageStatement(t *testing.T) {
 		t.Errorf("validate does not state it is point in time:\n%s", out)
 	}
 }
+
+type movableClock struct {
+	authz.Clock
+	offset *time.Duration
+}
+
+func (c movableClock) Wall() time.Time     { return c.Clock.Wall().Add(*c.offset) }
+func (c movableClock) Mono() time.Duration { return c.Clock.Mono() + *c.offset }
+
+// A run that ends while output is being produced must not report success.
+func TestOutputIsWithheldIfTheRunEndsWhileProducingIt(t *testing.T) {
+	for _, command := range []string{"validate", "plan"} {
+		for _, stage := range []string{"before-output", "after-output"} {
+			for name, act := range map[string]func(r *authz.Run, path string, offset *time.Duration){
+				"cancelled": func(r *authz.Run, _ string, _ *time.Duration) { r.Cancel() },
+				"expired":   func(_ *authz.Run, _ string, offset *time.Duration) { *offset = 2 * time.Hour },
+				"grant changed": func(_ *authz.Run, path string, _ *time.Duration) {
+					p := filepath.Join(filepath.Dir(path), "g.yaml")
+					body, err := os.ReadFile(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(p, append(body, "# edit\n"...), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				},
+				"config changed": func(_ *authz.Run, path string, _ *time.Duration) {
+					if err := os.WriteFile(path, []byte(valid), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				},
+			} {
+				path := granted(t, time.Now().Add(time.Hour), "")
+				var offset time.Duration
+				e := env(nil)
+				e.Clock = movableClock{authz.SystemClock(), &offset}
+				fired := false
+				old := during
+				during = func(at string, r *authz.Run) {
+					if at == stage {
+						fired = true
+						act(r, path, &offset)
+					}
+				}
+				code, out, errs := run(e, command, "--config", path)
+				during = old
+				if !fired || code != 3 || out != "" || !strings.Contains(errs, "no longer valid") {
+					t.Errorf("%s %s %s: fired=%v exit=%d out=%q errs=%s", command, stage, name, fired, code, out, errs)
+				}
+			}
+		}
+	}
+}

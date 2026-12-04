@@ -1,5 +1,5 @@
 # ADR-0013: One run object that loads its own configuration
-Status: Proposed (M1-B-R1). Resolves M1B-B01, B02, H01. Amends ADR-0006.
+Status: Accepted by the owner 2026-12-04. Resolves M1B-B01, B02, H01. Amends ADR-0006.
 
 **Decision.**
 - `authz.Open(ctx, path, clock)` is the only way to obtain authorization. It reads and
@@ -13,6 +13,13 @@ Status: Proposed (M1-B-R1). Resolves M1B-B01, B02, H01. Amends ADR-0006.
   policy, resolver and authorization come from the same bytes.
 - Permission methods and target lists are false or empty after the run ends. Records
   (ID, digests, grant ID, modules, exclusions) stay readable and grant nothing.
+
+**Pointer use.** `Run` is used as the `*Run` returned by `Open`. A copied value is the same
+lifecycle (shared content, context and lock), tested in `TestCopiedRunValueSharesOneLifecycle`.
+
+**Command output.** `validate` and `plan` produce their whole output, then run a final
+`Check`, and release it only on success; otherwise nothing is printed and the exit code is
+3. The result still describes a point in time.
 
 **Alternatives.** Opaque validated configuration object (option A): keeps two objects and
 needs accessors for every setting in `config`. Keeping snapshot and guard with an identity

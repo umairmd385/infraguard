@@ -49,6 +49,10 @@ func (systemClock) After(d time.Duration) <-chan time.Time { return time.After(d
 // judged by, and the context every operation must derive from. Once ended it
 // permits nothing and cannot be restarted; open a new one. The zero value is
 // an ended run.
+//
+// Use it only as the *Run that Open returns. Copying the value does not create
+// another authorization: a copy shares the same content, context and lock, so
+// ending either ends both.
 type Run struct {
 	s      *snapshot
 	clock  Clock

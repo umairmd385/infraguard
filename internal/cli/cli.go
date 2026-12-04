@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -59,6 +60,10 @@ func parse(args []string) (command, bool) {
 	return c, false
 }
 
+// during is called around output generation so that tests can end the run at
+// those moments.
+var during = func(string, *authz.Run) {}
+
 // Run executes one command and returns the process exit code. A result that
 // could not be delivered is never reported as success.
 func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
@@ -97,18 +102,36 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return refusal(diag, err)
 		}
 		defer authorized.Cancel()
-		if c.name == "plan" {
-			plan(out, authorized)
-		} else {
-			validate(out, authorized)
-		}
-		return ExitOK
+		return report(c.name, authorized, out, diag)
 	case "version":
 		version(out)
 	case "doctor":
 		return doctor(out, env)
 	default:
 		out.Line(usage)
+	}
+	return ExitOK
+}
+
+// report produces the whole output first and releases it only if the run is
+// still valid afterwards. A run cannot come back once ended, so success here
+// means it was live for the entire time the output was being produced.
+func report(name string, run *authz.Run, out, diag *output.Sink) int {
+	var held bytes.Buffer
+	during("before-output", run)
+	if name == "plan" {
+		plan(output.New(&held), run)
+	} else {
+		validate(output.New(&held), run)
+	}
+	during("after-output", run)
+	// The last point-in-time check: expiry, clock and every file.
+	if err := run.Check(); err != nil {
+		diag.Line("authorization: no longer valid when the output was complete: %s", err)
+		return ExitUnauthorized
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(held.String(), "\n"), "\n") {
+		out.Line("%s", line)
 	}
 	return ExitOK
 }
