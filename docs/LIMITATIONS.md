@@ -76,3 +76,16 @@ None open. Approved by the owner 2026-12-04:
 | O-7 | Linux-only native audit, amd64 and arm64 |
 | O-8 | Coverage ratio 0.8 plus mandatory checks |
 | O-9 | Keep the unconditional cloud endpoint denylist, including resolvers; revisit at M1-C. Never change system DNS or pick a fallback resolver |
+
+## M1-E
+- No command creates a run yet; storage is a library until M1-D.
+- The audit chain and evidence digests do not stop a rewrite by someone who can write the
+  directory. External anchoring is deferred (M10).
+- Process crashes were tested by killing a process; **power loss and device caching were not
+  tested**. Disk-full and fsync errors are injected, apart from a file-size-limit write error.
+- Reports are not encrypted; removal is not secure erasure.
+- The reserved space can be taken by other processes once released.
+- A renamed report root keeps receiving the run's files; nothing is redirected.
+- Leftover incomplete run directories are never removed automatically.
+- Writing evidence costs several fsyncs per item (about 5 ms each here).
+- Redaction remains pattern and field-name based.

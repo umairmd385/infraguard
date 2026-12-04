@@ -75,3 +75,28 @@ decisions, handles issued, blocked destinations, each query and connection, canc
 subprocess argv (redacted) and binary digest. Each line hashes the previous one. The
 final hash and report digest are printed to stderr so CI logs hold an external copy.
 This detects partial edits; it does not prevent a rewrite (external anchoring: M10).
+
+## Implementation at M1-E
+Packages `findings`, `audit`, `store`. Examples (illustrative, not results):
+[report](examples/report.json), [audit ledger](examples/audit.jsonl),
+[evidence](examples/evidence-000001.json).
+
+**Run directory:** `<root>/<run-id>/` holding `audit.jsonl`, `evidence-NNNNNN.json` and, once
+published, `report.json`. Each evidence file is written when collected, recorded in the
+ledger by digest, and also embedded in its finding.
+
+**Complete** means all of: readable `report.json`; ledger chain valid; ledger holds the
+report digest and a later `run-end` with the same digest; report and ledger carry the same
+run ID and the report's audit head is in the chain; every recorded evidence file matches.
+Anything else is incomplete. Complete does not mean successful: success also needs
+`execution: complete`.
+
+**Report validation** refuses summaries that claim more than the checks show (complete with
+errors, skips or omissions; `no_findings` without sufficient coverage; coverage figures that
+do not match the checks). Computing them is M1-D.
+
+**Limits** enforced: observation 8 KiB (longest values shortened and marked), evidence
+32 MiB per run, in files and embedded; 20 findings per check and asset, 2 000 per run;
+report 64 MiB (otherwise a summary marked incomplete); audit 64 MiB with space kept for
+final records; record 16 KiB; 600 MiB free at start. The 512 MiB disk budget cannot be
+reached by the parts above, whose ceilings sum to less.

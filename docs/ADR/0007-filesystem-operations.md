@@ -30,3 +30,9 @@ filesystems may not honour `fsync`, rename or permissions; unsupported. Deleted 
 not securely erased.
 
 **Amendment (M1-A-R1).** Input paths and parent directories follow ADR-0012.
+
+**Implementation (M1-E).** A report is complete only if the audit ledger also records its
+digest and a following `run-end` (stricter than "only `report.json` counts"). The root
+must be the user's with mode exactly 0700 and is never changed; missing directories are
+created 0700. `validate` still accepts a wider mode on an existing directory; creating a
+run does not.

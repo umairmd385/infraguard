@@ -284,7 +284,7 @@ func doctor(out *output.Sink, env Env) int {
 	}
 	out.Line("external dependencies: none declared, none executed")
 	out.Line("scope: probes ran in a temporary directory only")
-	out.Line("not qualified: the report output filesystem (M1-E), scanner sandbox (M3-S)")
+	out.Line("not qualified by doctor: report output filesystem (checked when a run is created), scanner sandbox (M3-S)")
 	if !platform.Passed(results) {
 		return ExitUnmet
 	}

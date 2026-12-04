@@ -1,7 +1,8 @@
 # InfraGuard (working name)
 
-Status: **pre-release, milestone M1-B (awaiting review).** It validates configuration and
-grants, plans offline and checks the host.
+Status: **pre-release, milestone M1-E (awaiting review).** It validates configuration and
+grants, plans offline and checks the host. Audit and report storage exists as a library;
+no command uses it yet.
 **It performs no assessment and has no network or program-execution capability.**
 
 ```bash

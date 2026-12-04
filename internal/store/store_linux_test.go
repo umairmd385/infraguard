@@ -670,3 +670,26 @@ func TestReplacedReportRootDoesNotRedirect(t *testing.T) { // AT-13
 		t.Error("original root lacks the report")
 	}
 }
+
+// report.json is visible but its directory entry is not known to be durable.
+func TestDirectorySyncFailureAfterRenameDoesNotCount(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	oldSync, oldCrash := syncFile, crash
+	t.Cleanup(func() { syncFile, crash = oldSync, oldCrash })
+	renamed := false
+	crash = func(stage string) { renamed = renamed || stage == "renamed" }
+	syncFile = func(f *os.File) error {
+		if renamed && filepath.Base(f.Name()) == dirName {
+			return unix.EIO
+		}
+		return oldSync(f)
+	}
+	if _, err := r.Publish(report(id('a'))); err == nil || r.Err() == nil {
+		t.Fatal("failure after rename ignored")
+	}
+	if _, err := os.Stat(filepath.Join(root, id('a'), reportName)); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	incomplete(t, root, id('a'), "directory sync after rename")
+}

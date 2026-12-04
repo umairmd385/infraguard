@@ -15,3 +15,8 @@ are compile-only. The `validate / plan` column below is superseded where it says
 The tool probes required features at start (`openat2`, `renameat2` no-replace,
 ownership and mode semantics) and refuses if absent. There is no weaker fallback.
 Running as root is warned for native checks; adapters never run as root.
+
+## Report storage filesystems (M1-E)
+Only the ext2/3/4 family is accepted (they share one identifier). tmpfs, overlay, XFS,
+btrfs, NFS, FUSE and all others are refused until qualified. Mount options such as data
+journaling modes are not inspected. Tested on one ext4 volume and one kernel.

@@ -127,3 +127,19 @@ The M1-B table above names `Snapshot` and `Guard`; both are now `authz.Run`, and
 | M1B-H02 | `TestCancellationDoesNotWaitForABlockedCheck`; latency qualification: M1-D |
 | M1B-M01 | `TestPlanCoversScopeAndNothingElse`, `TestPlanPrintsEffectiveConfiguration` |
 | M1B-M02 | `TestCoverageStatement`; reporting enforcement: M1-D, M2 |
+
+## M1-E
+| Requirement | Code | Tests |
+|---|---|---|
+| S11, AT-17 | `findings` capture, `audit`, `store.scrub` | `TestSecretsNeverSurviveCapture`, `TestRecordsAreRedacted*`, `TestSecretsAreAbsentFromEveryStoredFile` |
+| S12, AT-13 | `safefile.OpenOutputRoot`, `store` | `TestOpenOutputRootRefusals`, `TestOperationsStayInTheHeldDirectory`, `TestReplacedReportRootDoesNotRedirect` |
+| AT-14 | exclusive, no-follow creation | `TestPlantedFilesAreNeverOverwritten`, `TestCreateRefusals`, `TestTamperingIsRecognised` |
+| AT-15 | run directory per ID | `TestExistingRunAndConcurrentRuns` |
+| AT-16, S15 | sticky failure | `TestInjectedFailures*`, `TestRealWriteFailureFromFileSizeLimit`, `TestStartFailsWhenTheAuditCannotBeWritten`, `TestAuditFull*` |
+| AT-18 | publication order, `Inspect` | `TestKilledProcessNeverLooksComplete`, `TestDirectorySyncFailureAfterRename*`, `TestNoSecondPublication*` |
+| N29 | `Close` | `TestCloseCleansOnlyItsOwnTemporaries` |
+| N35 | `findings.Decode`, `Validate` | `TestDecodeRefusesOtherSchemas`, `TestReportInvariants` |
+| S17 | limits | `TestOversizedEvidence*`, `TestCollectorLimits*`, `TestEmbeddedEvidence*`, `TestBudgets*`, `TestLimitKeepsRoom*`, `TestQualifyResourceLimits` |
+| S20 | report invariants | `TestReportInvariants` |
+| Fingerprint v1 | `findings.Fingerprint` | `TestFingerprint*` |
+| Ledger integrity | `audit.Verify` | `TestModificationDeletion*`, `TestTruncation*`, `FuzzVerify` |
