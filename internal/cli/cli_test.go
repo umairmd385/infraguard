@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/platform"
 )
@@ -24,6 +28,7 @@ func env(vars map[string]string) Env {
 		LookupEnv: func(k string) (string, bool) { v, found := vars[k]; return v, found },
 		System:    platform.System{GOOS: "linux", GOARCH: "amd64", Openat2: ok, RenameNoReplace: ok, FileModes: ok},
 		Load:      config.Load,
+		Clock:     authz.SystemClock(),
 	}
 }
 
@@ -74,6 +79,9 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"doctor", "--fix"}, 2},
 		{[]string{"audit", "--config", good}, 2},
 		{[]string{"plan"}, 2},
+		{[]string{"plan", "--config", good}, 0},
+		{[]string{"plan", "--config", private}, 3},
+		{[]string{"plan", "--config", bad}, 2},
 	} {
 		if code, _, errs := run(env(nil), c.args...); code != c.want {
 			t.Errorf("%v: exit %d, want %d (%s)", c.args, code, c.want, errs)
@@ -83,15 +91,16 @@ func TestExitCodes(t *testing.T) {
 
 func TestValidateDoesNotOverclaim(t *testing.T) {
 	_, out, _ := run(env(nil), "validate", "--config", file(t, valid))
-	for _, want := range []string{"configuration valid", "Not checked", "grants", "No assessment"} {
+	for _, want := range []string{"configuration valid", "no grant required", "Not verified", "No assessment"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q: %s", want, out)
 		}
 	}
+	// A grant that cannot be established is never success.
 	private := file(t, strings.Replace(valid, "network: public", "network: private", 1)+
 		"authorization: {grants_file: g.yaml, grant_id: G1}\n")
 	code, out, errs := run(env(nil), "validate", "--config", private)
-	if code != 3 || out != "" || !strings.Contains(errs, "NOT VERIFIED") || strings.Contains(errs, "REDACTED") {
+	if code != 3 || out != "" || !strings.Contains(errs, "grants file") || strings.Contains(errs, "REDACTED") {
 		t.Errorf("code %d, out %q, errs %q", code, out, errs)
 	}
 }
@@ -196,6 +205,111 @@ func TestOutputFailureIsNotSuccess(t *testing.T) { // H01
 		}
 		if code := Run(c.args, out, errs, c.e); code != c.want {
 			t.Errorf("%s: exit %d, want %d", c.name, code, c.want)
+		}
+	}
+}
+
+// granted writes a private configuration with a grant valid for one hour.
+func granted(t *testing.T, notAfter time.Time, extra string) string {
+	t.Helper()
+	p := file(t, strings.Replace(valid, "network: public", "network: private", 1)+
+		"authorization: {grants_file: g.yaml, grant_id: G1}\n")
+	dir := filepath.Dir(p)
+	const doc = "approved\n"
+	stamp := func(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05Z") }
+	grants := "version: 1\ngrants:\n  - id: G1\n    activity: baseline\n    network: private\n" +
+		"    assets: [example.com]\n    cidrs: [10.1.0.0/24]\n    activities: [private-baseline]\n" +
+		"    not_before: " + stamp(notAfter.Add(-2*time.Hour)) + "\n    not_after: " + stamp(notAfter) + "\n" +
+		"    approved_by: SEEDPERSON\n    reference: SEEDREFERENCE\n    document: a.txt\n" +
+		"    document_sha256: " + sha(doc) + "\n" + extra
+	for name, body := range map[string]string{"g.yaml": grants, "a.txt": doc} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func TestValidateAndPlanReportAuthorizationAccurately(t *testing.T) {
+	good := granted(t, time.Now().Add(time.Hour), "")
+	for _, command := range []string{"validate", "plan"} {
+		code, out, errs := run(env(nil), command, "--config", good)
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", command, code, errs)
+		}
+		for _, want := range []string{
+			"offline grant checks passed", "G1", "Not verified", "domain control", "destination",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s output lacks %q:\n%s", command, want, out)
+			}
+		}
+		for _, banned := range []string{"SEEDPERSON", "SEEDREFERENCE", "REDACTED"} {
+			if strings.Contains(out+errs, banned) {
+				t.Errorf("%s prints %q", command, banned)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		path string
+		want int
+	}{
+		"expired": {granted(t, time.Now().Add(-time.Minute), ""), 3},
+		"revoked": {granted(t, time.Now().Add(time.Hour), "    revoked: true\n"), 3},
+		"invalid": {granted(t, time.Now().Add(time.Hour), "    surprise: 1\n"), 2},
+	} {
+		for _, command := range []string{"validate", "plan"} {
+			if code, out, errs := run(env(nil), command, "--config", c.path); code != c.want || out != "" {
+				t.Errorf("%s %s: exit %d, out %q, errs %s", command, name, code, out, errs)
+			}
+		}
+	}
+}
+
+func TestPlanOutput(t *testing.T) {
+	code, out, errs := run(env(nil), "plan", "--config", file(t, valid))
+	if code != 0 {
+		t.Fatal(errs)
+	}
+	for _, want := range []string{
+		"PLAN ONLY", "nothing was contacted", "target domain example.com",
+		"check dns.resolution example.com mandatory", "check tls.certificate example.com mandatory",
+		"limit run_timeout=15m0s", "policy fail_on=high", "digest config ", "blocker ",
+		"authorization: no grant required",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
+		}
+	}
+	e := env(nil)
+	e.System.GOOS = "darwin"
+	if code, out, _ := run(e, "plan", "--config", "x"); code != 6 || out != "" {
+		t.Errorf("unsupported platform: %d %q", code, out)
+	}
+	var sink bytes.Buffer
+	if code := Run([]string{"plan", "--config", file(t, valid)}, failing{}, &sink, env(nil)); code != 1 {
+		t.Errorf("failed output: %d", code)
+	}
+}
+
+// CONFIG-SPECIFICATION: plan prints the effective configuration.
+func TestPlanPrintsEffectiveConfiguration(t *testing.T) {
+	path := file(t, strings.Replace(valid, "scope: {domains: [example.com]}",
+		"scope: {domains: [example.com], dkim_selectors: {example.com: [s1, s2]}}", 1))
+	code, out, errs := run(env(nil), "plan", "--config", path)
+	if code != 0 {
+		t.Fatal(errs)
+	}
+	for _, want := range []string{
+		"project example-audit environment production",
+		"dkim example.com s1,s2",
+		"report directory " + filepath.Dir(path) + "/reports formats=json",
+		"follow_redirects=false",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
 		}
 	}
 }

@@ -38,7 +38,7 @@ go through `safefile`. Nothing outside `internal/authz` can construct a usable `
 | H8 | `assets` / `cidrs` in grants | `cidrs` required in every grant; `assets` may be empty |
 | H9 | Watch cadence | Each second and at the expiry instant; any digest change or read failure cancels |
 | H10 | Active runs | Active grant **schema** is validated; `Authorize` refuses every activity except baseline, and configuration still rejects `activity: active`. Active authorization is not implemented |
-| H11 | Check identifiers for the plan | Planned names only (`dns.resolution`, `tls.certificate`, `tls.protocols`, `http.response`); not implemented |
+| H11 | Check identifiers for the plan | Planned names only: `dns.resolution`, `tls.certificate`, `tls.protocols`, `http.response` (mandatory) and `email.records`; not implemented. Deselecting a module removes its mandatory checks |
 | H12 | Checks against bare CIDRs | Not defined by the design; listed, with no checks planned |
 
 ## Review focus

@@ -1,4 +1,4 @@
-// Package cli implements the M1-A commands of CLI-SPECIFICATION.
+// Package cli implements the M1 commands of CLI-SPECIFICATION.
 package cli
 
 import (
@@ -7,9 +7,12 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"time"
 
+	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/output"
+	"example.invalid/infraguard/internal/planner"
 	"example.invalid/infraguard/internal/platform"
 )
 
@@ -30,9 +33,10 @@ type Env struct {
 	LookupEnv func(string) (string, bool)
 	System    platform.System
 	Load      func(path string) (*config.Config, error)
+	Clock     authz.Clock
 }
 
-const usage = "usage: infraguard version | validate --config FILE | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | doctor | help"
 
 // command is a parsed command line.
 type command struct{ name, config string }
@@ -44,7 +48,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate":
+	case "validate", "plan":
 		path, ok := configFlag(args[1:])
 		c.config = path
 		return c, ok
@@ -81,13 +85,22 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		return ExitUnmet
 	}
 	switch c.name {
-	case "validate":
+	case "validate", "plan":
 		// version and help are portable; reading files is not (ADR-0009).
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
-			diag.Line("refusing to validate: %s", err)
+			diag.Line("refusing to %s: %s", c.name, err)
 			return ExitUnmet
 		}
-		return validate(c.config, out, diag, env)
+		cfg, snapshot, err := authorize(c.config, env)
+		if err != nil {
+			return refusal(diag, err)
+		}
+		if c.name == "plan" {
+			plan(out, cfg, snapshot)
+		} else {
+			validate(out, cfg, snapshot)
+		}
+		return ExitOK
 	case "version":
 		version(out)
 	case "doctor":
@@ -112,30 +125,110 @@ func configFlag(args []string) (string, bool) {
 	return path, path != ""
 }
 
-func validate(path string, out, diag *output.Sink, env Env) int {
+// authorize loads the configuration and establishes what it permits, offline.
+func authorize(path string, env Env) (*config.Config, *authz.Snapshot, error) {
 	c, err := env.Load(path)
 	if err != nil {
-		diag.Line("%s", err)
-		var e *config.Error
-		if errors.As(err, &e) {
-			switch e.Kind {
-			case config.Invalid:
-				return ExitInvalid
-			case config.Unauthorized:
-				return ExitUnauthorized
-			case config.Unsupported:
-				return ExitUnmet
-			}
-		}
-		return ExitInternal
+		return nil, nil, err
 	}
+	s, err := authz.Authorize(c, env.Clock)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, s, nil
+}
+
+func refusal(diag *output.Sink, err error) int {
+	diag.Line("%s", err)
+	var e *config.Error
+	if errors.As(err, &e) {
+		switch e.Kind {
+		case config.Invalid:
+			return ExitInvalid
+		case config.Unauthorized:
+			return ExitUnauthorized
+		case config.Unsupported:
+			return ExitUnmet
+		}
+	}
+	return ExitInternal
+}
+
+// status states exactly what was and was not established.
+func status(out *output.Sink, s *authz.Snapshot) {
+	if end, ok := s.NotAfter(); ok {
+		out.Line("authorization: offline grant checks passed for %s, valid until %s",
+			s.GrantID(), end.Format(time.RFC3339))
+		out.Line("Checked offline: grant schema, window, revocation, coverage and document digest.")
+		out.Line("The tool cannot tell whether the approval or the approver is genuine.")
+	} else {
+		out.Line("authorization: no grant required; permission rests on your declared scope")
+	}
+	out.Line("Not verified: domain control, destination addresses, resolver, reachability.")
+}
+
+func validate(out *output.Sink, c *config.Config, s *authz.Snapshot) {
 	out.Line("configuration valid: activity=%s network=%s domains=%d cidrs=%d modules=%s",
-		c.Assessment.Activity, c.Assessment.Network, len(c.Scope.Domains), len(c.Scope.CIDRs),
-		strings.Join(c.Assessment.Modules, ","))
-	out.Line("Checked: syntax, schema, limits and the form of names and addresses.")
-	out.Line("Not checked: grants, system resolver, DNS, reachability, destination policy.")
+		s.Activity(), s.Network(), len(s.Domains()), len(s.CIDRs()), strings.Join(s.Modules(), ","))
+	status(out, s)
 	out.Line("No assessment was performed; this build cannot perform one.")
-	return ExitOK
+}
+
+func plan(out *output.Sink, c *config.Config, s *authz.Snapshot) {
+	p := planner.Build(c, s)
+	a := c.Assessment
+	out.Line("PLAN ONLY: nothing was contacted and no name was resolved")
+	out.Line("project %s environment %s", c.Project.Name, c.Project.Environment)
+	out.Line("run activity=%s network=%s modules=%s", s.Activity(), s.Network(), strings.Join(s.Modules(), ","))
+	status(out, s)
+	digests := s.Digests()
+	for _, name := range []string{"config", "grants", "document"} {
+		if d, ok := digests[name]; ok {
+			out.Line("digest %s %s", name, d)
+		}
+	}
+	for _, d := range s.Domains() {
+		out.Line("target domain %s", d)
+	}
+	for _, r := range s.CIDRs() {
+		out.Line("target range %s", r)
+	}
+	for _, d := range s.ExcludedDomains() {
+		out.Line("excluded domain %s", d)
+	}
+	for _, r := range s.ExcludedCIDRs() {
+		out.Line("excluded range %s", r)
+	}
+	for _, d := range s.Domains() {
+		if selectors := c.Scope.DKIMSelectors[d]; len(selectors) > 0 {
+			out.Line("dkim %s %s", d, strings.Join(selectors, ","))
+		}
+	}
+	for _, check := range p.Checks {
+		mandatory := "optional"
+		if check.Mandatory {
+			mandatory = "mandatory"
+		}
+		out.Line("check %s %s %s", check.ID, check.Target, mandatory)
+	}
+	out.Line("limit concurrency=%d max_targets=%d retries=%d dns_retries=%d",
+		a.Concurrency, a.MaxTargets, a.Retries, a.DNSRetries)
+	out.Line("limit tcp_per_second=%d per_target=%d http_per_second=%d per_target=%d dns_per_second=%d",
+		a.TCPPerSecond, a.PerTargetTCPPerSecond, a.HTTPPerSecond, a.PerTargetHTTPPerSecond, a.DNSPerSecond)
+	out.Line("limit operation_timeout=%s check_timeout=%s dns_timeout=%s", a.OperationTimeout, a.CheckTimeout, a.DNSTimeout)
+	out.Line("limit run_timeout=%s follow_redirects=false", a.RunTimeout)
+	out.Line("policy fail_on=%s min_confidence=%s min_conclusive_ratio=%g",
+		c.Policy.FailOn, c.Policy.FailOnMinConfidence, c.Policy.MinConclusiveRatio)
+	if c.Resolver.IsValid() {
+		out.Line("resolver configured %s", c.Resolver)
+	}
+	out.Line("report directory %s formats=%s", c.Reporting.OutputDirectory, strings.Join(c.Reporting.Formats, ","))
+	if c.ShodanKeyEnv != "" {
+		out.Line("secret variable name configured for shodan: %s", c.ShodanKeyEnv)
+	}
+	for _, b := range p.Blockers {
+		out.Line("blocker %s", b)
+	}
 }
 
 func version(out *output.Sink) {

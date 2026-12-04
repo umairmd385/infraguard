@@ -1,5 +1,5 @@
-// Command infraguard validates InfraGuard configuration. This build performs
-// no assessment and no network activity.
+// Command infraguard validates configuration and authorization and plans
+// offline. This build performs no assessment and no network activity.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/cli"
 	"example.invalid/infraguard/internal/config"
 	"example.invalid/infraguard/internal/platform"
@@ -19,5 +20,6 @@ func main() {
 		LookupEnv: os.LookupEnv,
 		System:    platform.Host(),
 		Load:      config.Load,
+		Clock:     authz.SystemClock(),
 	}))
 }
