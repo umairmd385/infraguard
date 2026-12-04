@@ -1,5 +1,5 @@
 # ADR-0012: Path contract and trusted directory chain for input files
-Status: Proposed (M1-A-R1). Resolves M1A-B01 and M1A-B02. Extends ADR-0007.
+Status: Accepted by the owner 2026-12-04. Resolves M1A-B01 and M1A-B02. Extends ADR-0007.
 
 **Path contract.** Operator paths containing a `..` component are refused. Paths are never
 cleaned with `filepath.Abs`, `Join` or `Dir`; only empty and `.` components are dropped.

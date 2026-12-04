@@ -76,3 +76,34 @@ include them.
 | R03 | Parallel runs multiply target load | Documented limitation, not solved |
 | R04 | Passive queries could disclose private names | Passive refuses special-use suffixes; other internal names remain a limitation |
 | R05 | `secrets --repo` flag could name a path outside config | Command removed |
+
+## Owner confirmation (2026-12-04)
+The owner **explicitly confirmed** M0 approval, including O-1 to O-9, replacing the earlier
+record taken from a pasted prompt. ADR-0012 is approved.
+
+## M1-A closure
+**M1-A accepted within its implementation scope.** Baseline `43145d9`, verified code
+`cb0ae32`, report `6ab6e62`.
+| Finding | Disposition |
+|---|---|
+| B01 | Closed |
+| B02 | Closed within documented filesystem assumptions |
+| H01, H03 | Closed |
+| H02 | Accepted with measured resource limitations |
+| H04 | Closed for M1-A configuration validation |
+| M01 | Accepted with residual redaction limitations |
+| M02, M04 | Accepted |
+| M03 | Deferred to M1-E |
+| E01 | Correction accepted; CI remains unverified |
+
+The reviewer verified the archive checksum and all 131 manifest entries and inspected
+relevant source, but **did not rerun the Go tests**. arm64, macOS, Windows, old kernels and
+unqualified filesystem types are not runtime-qualified.
+
+M1-B is authorised. M1-E, M1-C, M1-D, M1-Q and later are not.
+
+## Repository and CI (2026-12-04)
+`6ab6e62` was pushed to the existing repository on the owner's authorisation (fast-forward,
+no history change). **No CI result could be obtained:** `gh` and unauthenticated requests
+return "not found", and no signed-in browser was available. A local replay of the workflow
+steps passed on amd64; it is not CI evidence and says nothing about arm64.
