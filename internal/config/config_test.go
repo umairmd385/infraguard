@@ -369,3 +369,21 @@ func TestBareTagsDirectivesAndEncodings(t *testing.T) { // ADR-0005
 		"utf16":               utf16,
 	})
 }
+
+func TestLoadResolvesOutputDirectoryAgainstConfigDirectory(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(p, []byte(minimal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "reports"); c.Reporting.OutputDirectory != want {
+		t.Errorf("output directory = %q, want %q", c.Reporting.OutputDirectory, want)
+	}
+}

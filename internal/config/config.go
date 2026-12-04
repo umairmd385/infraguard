@@ -101,9 +101,13 @@ func Load(path string) (*Config, error) {
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(filepath.Dir(path), out)
 	}
+	if out, err = filepath.Abs(out); err != nil {
+		return nil, invalid("reporting.output_directory", 0, "cannot be resolved")
+	}
 	if err := safefile.CheckNoSymlinks(out); err != nil {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
+	c.Reporting.OutputDirectory = out
 	return c, nil
 }
 
