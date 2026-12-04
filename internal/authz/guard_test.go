@@ -256,3 +256,14 @@ func TestSystemClockAdvances(t *testing.T) {
 		t.Fatal("system clock does not advance")
 	}
 }
+
+// Within the drift tolerance a wall clock set back must still not extend the
+// grant: the monotonic deadline decides.
+func TestSmallRollbackCannotExtendExpiry(t *testing.T) {
+	_, c, g := guarded(t)
+	c.advance(time.Hour)
+	c.skew(-2 * time.Second)
+	if err := g.Check(); !errors.Is(err, ErrExpired) {
+		t.Fatalf("err = %v, want expired", err)
+	}
+}

@@ -416,3 +416,21 @@ func FuzzAllowsName(f *testing.F) {
 		}
 	})
 }
+
+// Configuration loading already rejects a name that is both included and
+// excluded; Authorize must still let the exclusion win on its own.
+func TestAuthorizeAppliesExclusionsItself(t *testing.T) {
+	f := newFixture(t)
+	cfg, err := config.Load(f.config)
+	must(t, err)
+	cfg.Scope.ExcludeDomains = []string{"app.corp.example"}
+	s, err := Authorize(cfg, newClock())
+	must(t, err)
+	if len(s.Domains()) != 0 || s.AllowsName("app.corp.example") {
+		t.Fatalf("excluded name kept: %v", s.Domains())
+	}
+	cfg.Scope.CIDRs = nil
+	if _, err := Authorize(cfg, newClock()); kind(t, err) != config.Unauthorized {
+		t.Fatalf("empty scope: %v", err)
+	}
+}
