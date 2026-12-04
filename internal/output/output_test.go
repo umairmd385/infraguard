@@ -57,3 +57,10 @@ func TestLineRedactsCleansAndBounds(t *testing.T) {
 		t.Fatal("truncation split a rune")
 	}
 }
+
+func TestRedactKeepsOwnAuthorizationMessages(t *testing.T) {
+	in := "authorization: grant NOT VERIFIED: this build cannot verify grants"
+	if got := Redact(in); got != in {
+		t.Errorf("own diagnostic mangled: %q", got)
+	}
+}

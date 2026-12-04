@@ -22,7 +22,9 @@ var patterns = []struct {
 	with string
 }{
 	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)`), mask},
-	{regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|authorization|credential|signature|sig)(["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"'&,;]+`), "${1}${2}" + mask},
+	{regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|credential|signature|sig)(["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"'&,;]+`), "${1}${2}" + mask},
+	// "authorization:" also starts our own messages, so require a scheme.
+	{regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token|apikey)\s+)[^\s"'&,;]+`), "${1}" + mask},
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}`), "${1} " + mask},
 	{regexp.MustCompile(`://[^/\s"']*@`), "://" + mask + "@"},
 	{regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`), mask},
