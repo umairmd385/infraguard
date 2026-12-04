@@ -196,11 +196,21 @@ type Omitted struct {
 	Evidence int `json:"evidence"`
 }
 
+// evidenceSize is the encoded size of a finding's evidence data.
+func (f Finding) evidenceSize() int {
+	n := 0
+	for _, e := range f.Evidence {
+		n += size(e.Data)
+	}
+	return n
+}
+
 // Collector gathers findings within the limits and counts the rest.
 type Collector struct {
 	list     []Finding
 	perCheck map[string]int
 	seen     map[string]bool
+	evidence int
 	omitted  Omitted
 }
 
@@ -216,12 +226,15 @@ func (c *Collector) Add(f Finding) error {
 		return ErrDuplicate
 	}
 	check := f.CheckID + "\x00" + f.Asset.Name
-	if len(c.list) >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck {
+	// A finding over the evidence total is omitted whole, never trimmed.
+	if len(c.list) >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck ||
+		c.evidence+f.evidenceSize() > MaxEvidenceTotal {
 		c.omitted.Findings++
 		return ErrOmitted
 	}
 	c.seen[f.Fingerprint] = true
 	c.perCheck[check]++
+	c.evidence += f.evidenceSize()
 	c.list = append(c.list, f)
 	return nil
 }

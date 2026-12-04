@@ -240,3 +240,13 @@ func Verify(in io.Reader) (Summary, error) {
 	}
 	return s, nil
 }
+
+// Restrict lowers the size limit and sets the space kept for final records. It
+// can never raise the limit.
+func (l *Ledger) Restrict(limit, reserve int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if limit < l.limit {
+		l.limit, l.reserve = limit, reserve
+	}
+}

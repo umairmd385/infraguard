@@ -1,0 +1,504 @@
+//go:build linux
+
+package store
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"example.invalid/infraguard/internal/audit"
+	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/output"
+	"example.invalid/infraguard/internal/safefile"
+)
+
+// extMagic is shared by ext2, ext3 and ext4: the qualified family.
+const extMagic = 0xEF53
+
+// Storage primitives, replaced by tests to inject failures.
+var (
+	statfs    = unix.Fstatfs
+	writeFile = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
+	syncFile  = func(f *os.File) error { return f.Sync() }
+
+	renameNoReplace = func(dirfd int, from, to string) error {
+		return unix.Renameat2(dirfd, from, dirfd, to, unix.RENAME_NOREPLACE)
+	}
+	// crash is called between publication steps so tests can kill the process.
+	crash = func(string) {}
+)
+
+type limits struct{ evidence, report, disk int64 }
+
+// Run is the storage of one run. The first persistence failure is permanent,
+// cancels Context and forbids a complete report.
+type Run struct {
+	mu                 sync.Mutex
+	id                 string
+	root, dir, audit   *os.File
+	ledger             *audit.Ledger
+	parent, ctx        context.Context
+	cancel             context.CancelCauseFunc
+	err                error
+	limits             limits
+	written, evidenced int64
+	count, omitted     int
+	announced          bool // a digest is on record: no second publication
+	published, closed  bool
+}
+
+func writeAll(f *os.File, p []byte) error {
+	n, err := writeFile(f, p)
+	if err != nil || n < len(p) {
+		return ErrWrite
+	}
+	return nil
+}
+
+func syncOrFail(f *os.File) error {
+	if err := syncFile(f); err != nil {
+		return ErrWrite
+	}
+	return nil
+}
+
+type auditFile struct{ f *os.File }
+
+func (a auditFile) Write(p []byte) (int, error) { return writeFile(a.f, p) }
+func (a auditFile) Sync() error                 { return syncFile(a.f) }
+
+// createFile makes a new private regular file in the held directory.
+func createFile(dir *os.File, name string) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, ErrWrite
+	}
+	f := os.NewFile(uintptr(fd), name)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG ||
+		st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || unix.Fchmod(fd, 0o600) != nil {
+		_ = f.Close()
+		return nil, ErrWrite
+	}
+	return f, nil
+}
+
+// private reports whether the directory is ours with mode exactly 0700.
+func private(f *os.File) bool {
+	var st unix.Stat_t
+	return unix.Fstat(int(f.Fd()), &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR &&
+		st.Uid == uint32(os.Geteuid()) && st.Mode&0o7777 == 0o700
+}
+
+// Create opens the report root, qualifies it and starts a run directory with a
+// durable audit ledger. Nothing may happen in a run before this succeeds.
+func Create(parent context.Context, root, runID string, now func() time.Time) (_ *Run, err error) {
+	if !runIDs.MatchString(runID) {
+		return nil, ErrRunID
+	}
+	rootDir, err := safefile.OpenOutputRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("report directory: %w", err)
+	}
+	r := &Run{id: runID, root: rootDir, parent: parent,
+		limits: limits{findings.MaxEvidenceTotal, findings.MaxReport, MaxDisk}}
+	defer func() {
+		if err != nil {
+			r.release()
+		}
+	}()
+	if !private(rootDir) {
+		return nil, ErrRoot
+	}
+	var fs unix.Statfs_t
+	if statfs(int(rootDir.Fd()), &fs) != nil || int64(fs.Type) != extMagic {
+		return nil, ErrFilesystem
+	}
+	if fs.Bavail*uint64(fs.Bsize) < MinFree {
+		return nil, ErrSpace
+	}
+	if err := unix.Mkdirat(int(rootDir.Fd()), runID, 0o700); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			return nil, ErrExists
+		}
+		return nil, ErrWrite
+	}
+	fd, err := unix.Openat(int(rootDir.Fd()), runID, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, ErrReplaced
+	}
+	r.dir = os.NewFile(uintptr(fd), dirName)
+	// The umask may have removed bits from our own new directory.
+	if unix.Fchmod(fd, 0o700) != nil || !private(r.dir) {
+		return nil, ErrReplaced
+	}
+
+	reserve, err := createFile(r.dir, reserveName)
+	if err != nil {
+		return nil, err
+	}
+	allocErr := unix.Fallocate(int(reserve.Fd()), 0, 0, reserveSize)
+	_ = reserve.Close()
+	if allocErr != nil {
+		return nil, ErrSpace
+	}
+	if r.audit, err = createFile(r.dir, auditName); err != nil {
+		return nil, err
+	}
+	if r.ledger, err = audit.New(auditFile{r.audit}, runID, os.Geteuid(), now); err != nil {
+		return nil, ErrWrite
+	}
+	if err := syncOrFail(r.dir); err != nil {
+		return nil, err
+	}
+	if err := syncOrFail(r.root); err != nil {
+		return nil, err
+	}
+	r.ctx, r.cancel = context.WithCancelCause(parent)
+	crash("created")
+	return r, nil
+}
+
+func (r *Run) release() {
+	for _, f := range []*os.File{r.audit, r.dir, r.root} {
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+}
+
+// Context ends on the first persistence failure or with the parent. Work that
+// must not happen without a record derives from it (M1-C).
+func (r *Run) Context() context.Context { return r.ctx }
+
+// Err is the first persistence failure.
+func (r *Run) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
+}
+
+func (r *Run) fail(err error) error {
+	if r.err == nil {
+		r.err = err
+		r.cancel(err)
+	}
+	return err
+}
+
+// append records an event; any failure other than a malformed record stops the
+// run. The caller holds the lock.
+func (r *Run) append(typ string, data map[string]string) error {
+	err := r.ledger.Append(typ, data)
+	if err == nil || errors.Is(err, audit.ErrRecord) {
+		return err
+	}
+	if errors.Is(err, audit.ErrFull) {
+		return r.fail(err)
+	}
+	return r.fail(ErrWrite)
+}
+
+// Audit durably records an event.
+func (r *Run) Audit(typ string, data map[string]string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.closed:
+		return ErrClosed
+	case r.published:
+		return ErrPublished
+	case typ == "report-publishing" || typ == "run-end" || typ == "evidence":
+		return audit.ErrRecord // written only by this package
+	}
+	return r.append(typ, data)
+}
+
+// AddEvidence persists one observation and records its digest.
+func (r *Run) AddEvidence(e findings.Evidence) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.closed:
+		return ErrClosed
+	case r.published:
+		return ErrPublished
+	case r.err != nil:
+		return r.err
+	}
+	if err := e.Verify(); err != nil {
+		return err
+	}
+	body, err := json.Marshal(e)
+	if err != nil {
+		return findings.ErrEvidence
+	}
+	size := int64(len(body))
+	if r.evidenced+size > r.limits.evidence || r.count >= maxEvidence {
+		r.omitted++
+		return ErrEvidenceLimit
+	}
+	if r.written+size > r.limits.disk {
+		return r.fail(ErrBudget)
+	}
+	name := fmt.Sprintf("evidence-%06d.json", r.count+1)
+	f, err := createFile(r.dir, name)
+	if err != nil {
+		return r.fail(err)
+	}
+	err = writeAll(f, body)
+	if err == nil {
+		err = syncOrFail(f)
+	}
+	_ = f.Close()
+	if err == nil {
+		err = syncOrFail(r.dir)
+	}
+	if err != nil {
+		return r.fail(err)
+	}
+	r.count++
+	r.evidenced += size
+	r.written += size
+	sum := sha256.Sum256(body)
+	return r.append("evidence", map[string]string{"file": name, "sha256": hex.EncodeToString(sum[:])})
+}
+
+// scrub redacts the report's free text. Findings and evidence were redacted
+// when they were built.
+func scrub(rep findings.Report) findings.Report {
+	clean := func(s string) string { return output.Redact(output.Clean(s)) }
+	rep.ToolVersion, rep.Resolver = clean(rep.ToolVersion), clean(rep.Resolver)
+	rep.TrustStore, rep.Platform = clean(rep.TrustStore), clean(rep.Platform)
+	checks := append([]findings.Check(nil), rep.Checks...)
+	for i := range checks {
+		checks[i].Reason, checks[i].Target = clean(checks[i].Reason), clean(checks[i].Target)
+	}
+	rep.Checks = checks
+	return rep
+}
+
+// summary replaces a report too large to publish with an honest, smaller one.
+func summary(rep findings.Report) findings.Report {
+	rep.Omitted.Findings += len(rep.Findings)
+	if len(rep.Findings) > 0 || rep.Omitted.Findings > 0 {
+		rep.Outcome = "findings"
+	} else {
+		rep.Outcome = "undetermined"
+	}
+	if rep.Execution == "complete" {
+		rep.Execution = "incomplete"
+	}
+	rep.Checks, rep.Findings = nil, nil
+	rep.Coverage = findings.Coverage{Status: "insufficient"}
+	return rep
+}
+
+// sameEntry checks that name in parent still refers to the held file.
+func sameEntry(parent *os.File, name string, held *os.File, links uint64) bool {
+	var a, b unix.Stat_t
+	return unix.Fstatat(int(parent.Fd()), name, &a, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		unix.Fstat(int(held.Fd()), &b) == nil && a.Ino == b.Ino && a.Dev == b.Dev &&
+		(links == 0 || uint64(b.Nlink) == links)
+}
+
+// Publish writes the report so that it counts only once everything about it is
+// durable, and returns its digest.
+func (r *Run) Publish(rep findings.Report) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.closed:
+		return "", ErrClosed
+	case r.published || r.announced:
+		return "", ErrPublished
+	case r.ledger.Err() != nil:
+		return "", ErrWrite
+	case rep.Execution == "complete" && (r.err != nil || r.parent.Err() != nil):
+		return "", ErrNotComplete
+	case rep.RunID != r.id || rep.Omitted.Evidence < r.omitted:
+		return "", findings.ErrReport
+	}
+	rep = scrub(rep)
+	seq, head := r.ledger.Head()
+	rep.AuditHead = findings.AuditHead{Seq: seq, Hash: head}
+	if err := rep.Validate(); err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return "", findings.ErrReport
+	}
+	if int64(len(body)) > r.limits.report {
+		rep = summary(rep)
+		if err := rep.Validate(); err != nil {
+			return "", err
+		}
+		if body, err = json.Marshal(rep); err != nil || int64(len(body)) > findings.MaxReport {
+			return "", findings.ErrReport
+		}
+	}
+	if r.written+int64(len(body)) > r.limits.disk {
+		return "", r.fail(ErrBudget)
+	}
+	if !sameEntry(r.root, r.id, r.dir, 0) || !sameEntry(r.dir, auditName, r.audit, 1) {
+		return "", r.fail(ErrReplaced)
+	}
+	// Free the reserved space for the final writes.
+	_ = unix.Unlinkat(int(r.dir.Fd()), reserveName, 0)
+
+	f, err := createFile(r.dir, partialName)
+	if err != nil {
+		return "", r.fail(err)
+	}
+	defer func() { _ = f.Close() }()
+	// From here the partial file is ours to remove if publication fails.
+	abandon := func(cause error) (string, error) {
+		_ = unix.Unlinkat(int(r.dir.Fd()), partialName, 0)
+		return "", r.fail(cause)
+	}
+	half := len(body) / 2
+	if err := writeAll(f, body[:half]); err != nil {
+		return abandon(err)
+	}
+	crash("partial-half")
+	if err := writeAll(f, body[half:]); err != nil {
+		return abandon(err)
+	}
+	if err := syncOrFail(f); err != nil {
+		return abandon(err)
+	}
+	crash("partial-synced")
+
+	sum := sha256.Sum256(body)
+	digest := hex.EncodeToString(sum[:])
+	if err := r.append("report-publishing", map[string]string{"sha256": digest}); err != nil {
+		return abandon(err)
+	}
+	r.announced = true
+	crash("announced")
+	if renameNoReplace(int(r.dir.Fd()), partialName, reportName) != nil {
+		return abandon(ErrWrite)
+	}
+	crash("renamed")
+	// If this or the end record fails, report.json exists but does not count.
+	if err := syncOrFail(r.dir); err != nil {
+		return "", r.fail(err)
+	}
+	crash("directory-synced")
+	if err := r.append("run-end", map[string]string{"execution": rep.Execution, "sha256": digest}); err != nil {
+		return "", err
+	}
+	crash("ended")
+	r.published = true
+	r.written += int64(len(body))
+	return digest, nil
+}
+
+// Close releases the run, removing only its own temporaries. A run closed
+// without publishing stays incomplete.
+func (r *Run) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	_ = unix.Unlinkat(int(r.dir.Fd()), reserveName, 0)
+	r.cancel(ErrClosed)
+	r.release()
+	return nil
+}
+
+// Inspect says what a run directory can be shown to contain. Anything short of
+// a fully verified publication is incomplete.
+func Inspect(root, runID string) (Result, error) {
+	if !runIDs.MatchString(runID) {
+		return Result{}, ErrRunID
+	}
+	base, err := safefile.Absolute(root)
+	if err != nil {
+		return Result{}, err
+	}
+	dir := base + "/" + runID + "/"
+	if _, err := os.Lstat(dir); err != nil {
+		return Result{}, safefile.ErrNotFound
+	}
+	no := func(reason string) (Result, error) { return Result{Reason: reason}, nil }
+	body, err := safefile.Read(dir+reportName, findings.MaxReport)
+	if err != nil {
+		return no("no readable report")
+	}
+	ledger, err := safefile.Read(dir+auditName, audit.MaxSize)
+	if err != nil {
+		return no("no readable audit ledger")
+	}
+	log, err := audit.Verify(bytes.NewReader(ledger))
+	if err != nil {
+		return no("audit ledger fails verification")
+	}
+	sum := sha256.Sum256(body)
+	digest := hex.EncodeToString(sum[:])
+	if !log.Ended || log.Published != digest || log.RunID != runID {
+		return no("audit ledger does not record the end of this publication")
+	}
+	rep, err := findings.Decode(body)
+	if err != nil {
+		return no("report is invalid or of an unsupported version")
+	}
+	head := rep.AuditHead
+	if rep.RunID != runID || head.Seq < 1 || head.Seq > len(log.Hashes) || log.Hashes[head.Seq-1] != head.Hash {
+		return no("report does not belong to this audit ledger")
+	}
+	if !evidenceIntact(dir, ledger) {
+		return no("an evidence file is missing or altered")
+	}
+	return Result{Complete: true, Digest: digest, Report: &rep}, nil
+}
+
+// evidenceIntact checks every file the verified ledger recorded.
+func evidenceIntact(dir string, ledger []byte) bool {
+	br := bufio.NewReader(bytes.NewReader(ledger))
+	for {
+		line, err := br.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		var r struct {
+			Type string            `json:"type"`
+			Data map[string]string `json:"data"`
+		}
+		if err != nil || json.Unmarshal(line, &r) != nil {
+			return false
+		}
+		if r.Type != "evidence" {
+			continue
+		}
+		name := r.Data["file"]
+		var n int
+		if _, err := fmt.Sscanf(name, "evidence-%06d.json", &n); err != nil || name != fmt.Sprintf("evidence-%06d.json", n) {
+			return false
+		}
+		body, err := safefile.Read(dir+name, 2*findings.MaxEvidence)
+		if err != nil {
+			return false
+		}
+		sum := sha256.Sum256(body)
+		if hex.EncodeToString(sum[:]) != r.Data["sha256"] {
+			return false
+		}
+	}
+}

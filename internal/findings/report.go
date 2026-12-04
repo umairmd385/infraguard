@@ -165,13 +165,19 @@ func (r Report) Validate() error {
 		return ErrReport
 	}
 
-	seen := map[string]bool{}
+	seen, perCheck, evidence := map[string]bool{}, map[string]int{}, 0
 	for _, f := range r.Findings {
 		state, planned := checks[f.CheckID+"\x00"+f.Asset.Name]
 		if f.validate() != nil || seen[f.Fingerprint] || !planned || state != Fail && state != Warning {
 			return ErrReport
 		}
 		seen[f.Fingerprint] = true
+		key := f.CheckID + "\x00" + f.Asset.Name
+		perCheck[key]++
+		evidence += f.evidenceSize()
+		if perCheck[key] > MaxFindingsPerCheck || evidence > MaxEvidenceTotal {
+			return ErrReport
+		}
 	}
 
 	switch r.Outcome {

@@ -1,0 +1,672 @@
+//go:build linux
+
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"example.invalid/infraguard/internal/findings"
+)
+
+func now() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) }
+
+func id(c byte) string { return strings.Repeat(string(c), 32) }
+
+// fakeFS lets the tests run on any filesystem. Qualification runs the same
+// tests on a real ext4 directory with INFRAGUARD_REAL_FS=1.
+func fakeFS(t *testing.T) {
+	if os.Getenv("INFRAGUARD_REAL_FS") == "1" {
+		return
+	}
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	statfs = func(_ int, st *unix.Statfs_t) error {
+		st.Type, st.Bsize, st.Bavail = 0xEF53, 4096, 1<<30
+		return nil
+	}
+}
+
+func rootDir(t *testing.T) string {
+	t.Helper()
+	fakeFS(t)
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(t, os.Chmod(d, 0o700))
+	return filepath.Join(d, "reports")
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func create(t *testing.T, root, runID string) *Run {
+	t.Helper()
+	r, err := Create(context.Background(), root, runID, now)
+	must(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func evidence(t *testing.T, value string) findings.Evidence {
+	t.Helper()
+	e, err := findings.NewEvidence("dns_record", map[string]string{"name": "a.example", "type": "TXT", "value": value}, now())
+	must(t, err)
+	return e
+}
+
+func report(runID string) findings.Report {
+	return findings.Report{
+		SchemaVersion: findings.SchemaVersion, ToolVersion: "test", RunID: runID,
+		Activity: "baseline", Network: "public",
+		Modules: []string{"dns"}, NotAssessed: []string{"email", "tls", "http"},
+		Policy: findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
+		Start:  now(), End: now(),
+		Execution: "complete", Outcome: "no_findings",
+		Coverage: findings.Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
+		Checks:   []findings.Check{{ID: "dns.resolution", Version: "1", Target: "a.example", State: findings.Pass, Mandatory: true}},
+	}
+}
+
+func aborted(runID string) findings.Report {
+	r := report(runID)
+	r.Execution, r.Outcome = "aborted", "undetermined"
+	return r
+}
+
+func inspect(t *testing.T, root, runID string) Result {
+	t.Helper()
+	res, err := Inspect(root, runID)
+	must(t, err)
+	return res
+}
+
+func incomplete(t *testing.T, root, runID, label string) {
+	t.Helper()
+	if res := inspect(t, root, runID); res.Complete || res.Succeeded() || res.Reason == "" {
+		t.Errorf("%s: reported as complete: %+v", label, res)
+	}
+}
+
+func names(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return strings.Join(out, " ")
+}
+
+func TestPublishedRunIsCompleteAndPrivate(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	must(t, r.Audit("authorization", map[string]string{"decision": "allowed"}))
+	must(t, r.AddEvidence(evidence(t, "v=spf1 -all")))
+	incomplete(t, root, id('a'), "before publication")
+	digest, err := r.Publish(report(id('a')))
+	must(t, err)
+	must(t, r.Close())
+
+	dir := filepath.Join(root, id('a'))
+	if got := names(t, dir); got != "audit.jsonl evidence-000001.json report.json" {
+		t.Errorf("files: %s", got)
+	}
+	for _, p := range []string{root, dir} {
+		if st, _ := os.Stat(p); st.Mode().Perm() != 0o700 {
+			t.Errorf("%s mode %v", p, st.Mode())
+		}
+	}
+	for _, f := range strings.Fields(names(t, dir)) {
+		if st, _ := os.Stat(filepath.Join(dir, f)); st.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v", f, st.Mode())
+		}
+	}
+	res := inspect(t, root, id('a'))
+	if !res.Complete || !res.Succeeded() || res.Digest != digest || res.Report.AuditHead.Seq == 0 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestAbortedReportIsCompleteButNotSuccess(t *testing.T) {
+	root := rootDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	r, err := Create(ctx, root, id('a'), now)
+	must(t, err)
+	defer r.Close()
+	cancel()
+	// A cancelled run may record that it was aborted, never that it completed.
+	if _, err := r.Publish(report(id('a'))); !errors.Is(err, ErrNotComplete) {
+		t.Fatalf("complete after cancellation: %v", err)
+	}
+	must(t, r.Audit("cancellation", map[string]string{"cause": "signal"}))
+	_, err = r.Publish(aborted(id('a')))
+	must(t, err)
+	if res := inspect(t, root, id('a')); !res.Complete || res.Succeeded() {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestExistingRunAndConcurrentRuns(t *testing.T) { // AT-15
+	root := rootDir(t)
+	first := create(t, root, id('a'))
+	if _, err := Create(context.Background(), root, id('a'), now); !errors.Is(err, ErrExists) {
+		t.Fatalf("collision: %v", err)
+	}
+	var wg sync.WaitGroup
+	for _, c := range "bcdef" {
+		wg.Add(1)
+		go func(runID string) {
+			defer wg.Done()
+			r, err := Create(context.Background(), root, runID, now)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer r.Close()
+			for range 10 {
+				if err := r.AddEvidence(evidence(t, runID)); err != nil {
+					t.Error(err)
+				}
+			}
+			if _, err := r.Publish(report(runID)); err != nil {
+				t.Error(err)
+			}
+		}(id(byte(c)))
+	}
+	wg.Wait()
+	for _, c := range "bcdef" {
+		if !inspect(t, root, id(byte(c))).Succeeded() {
+			t.Errorf("run %c not complete", c)
+		}
+	}
+	incomplete(t, root, id('a'), "untouched run")
+	_, err := first.Publish(report(id('b')))
+	if !errors.Is(err, findings.ErrReport) {
+		t.Fatalf("another run's report: %v", err)
+	}
+	var one, two error
+	wg.Add(2)
+	go func() { defer wg.Done(); _, one = first.Publish(report(id('a'))) }()
+	go func() { defer wg.Done(); _, two = first.Publish(report(id('a'))) }()
+	wg.Wait()
+	if (one == nil) == (two == nil) {
+		t.Fatalf("publish twice: %v / %v", one, two)
+	}
+}
+
+func TestCreateRefusals(t *testing.T) { // AT-14, AT-24
+	root := rootDir(t)
+	for _, bad := range []string{"", "..", "a/b", strings.Repeat("A", 32), strings.Repeat("a", 31)} {
+		if _, err := Create(context.Background(), root, bad, now); !errors.Is(err, ErrRunID) {
+			t.Errorf("run id %q: %v", bad, err)
+		}
+	}
+	must(t, os.Mkdir(root, 0o700))
+	for _, mode := range []os.FileMode{0o755, 0o750, 0o500, 0o700 | os.ModeSticky} {
+		must(t, os.Chmod(root, mode))
+		if _, err := Create(context.Background(), root, id('a'), now); !errors.Is(err, ErrRoot) {
+			t.Errorf("mode %v: %v", mode, err)
+		}
+		if st, _ := os.Stat(root); st.Mode().Perm() != mode.Perm() {
+			t.Errorf("mode was changed from %v to %v", mode, st.Mode())
+		}
+	}
+	must(t, os.Chmod(root, 0o700))
+	old := statfs
+	defer func() { statfs = old }()
+	for name, c := range map[string]struct {
+		magic int64
+		free  uint64
+		err   error
+		want  error
+	}{
+		"tmpfs":     {0x01021994, 1 << 30, nil, ErrFilesystem},
+		"nfs":       {0x6969, 1 << 30, nil, ErrFilesystem},
+		"fuse":      {0x65735546, 1 << 30, nil, ErrFilesystem},
+		"overlay":   {0x794c7630, 1 << 30, nil, ErrFilesystem},
+		"xfs":       {0x58465342, 1 << 30, nil, ErrFilesystem},
+		"unknown":   {0, 1 << 30, nil, ErrFilesystem},
+		"no statfs": {0xEF53, 1 << 30, unix.ENOSYS, ErrFilesystem},
+		"low space": {0xEF53, (MinFree / 4096) - 1, nil, ErrSpace},
+	} {
+		statfs = func(_ int, st *unix.Statfs_t) error {
+			st.Type, st.Bsize, st.Bavail = c.magic, 4096, c.free
+			return c.err
+		}
+		if _, err := Create(context.Background(), root, id('a'), now); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := names(t, root); got != "" {
+		t.Errorf("refusals left %q behind", got)
+	}
+}
+
+func TestOperationsStayInTheHeldDirectory(t *testing.T) { // AT-13
+	for name, tamper := range map[string]func(root, dir string){
+		"run directory replaced": func(root, dir string) {
+			must(t, os.Rename(dir, dir+".moved"))
+			must(t, os.Mkdir(dir, 0o700))
+		},
+		"audit replaced": func(_, dir string) {
+			must(t, os.Rename(filepath.Join(dir, "audit.jsonl"), filepath.Join(dir, "old")))
+			must(t, os.WriteFile(filepath.Join(dir, "audit.jsonl"), nil, 0o600))
+		},
+		"audit hard linked": func(root, dir string) {
+			must(t, os.Link(filepath.Join(dir, "audit.jsonl"), filepath.Join(root, "copy")))
+		},
+		"audit symlinked": func(root, dir string) {
+			must(t, os.Rename(filepath.Join(dir, "audit.jsonl"), filepath.Join(root, "real")))
+			must(t, os.Symlink(filepath.Join(root, "real"), filepath.Join(dir, "audit.jsonl")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := rootDir(t)
+			r := create(t, root, id('a'))
+			tamper(root, filepath.Join(root, id('a')))
+			if _, err := r.Publish(report(id('a'))); !errors.Is(err, ErrReplaced) {
+				t.Fatalf("publish: %v", err)
+			}
+			if r.Context().Err() == nil || r.Err() == nil {
+				t.Error("failure is not observable")
+			}
+		})
+	}
+}
+
+func TestPlantedFilesAreNeverOverwritten(t *testing.T) { // AT-14
+	for _, planted := range []string{"report.json", "report.json.partial", "evidence-000001.json"} {
+		root := rootDir(t)
+		r := create(t, root, id('a'))
+		target := filepath.Join(filepath.Dir(root), "victim")
+		must(t, os.WriteFile(target, []byte("keep"), 0o600))
+		must(t, os.Symlink(target, filepath.Join(root, id('a'), planted)))
+		var err error
+		if strings.HasPrefix(planted, "evidence") {
+			err = r.AddEvidence(evidence(t, "x"))
+		} else {
+			_, err = r.Publish(report(id('a')))
+		}
+		must(t, r.Close())
+		if body, _ := os.ReadFile(target); err == nil || string(body) != "keep" {
+			t.Errorf("%s: err=%v target=%q", planted, err, body)
+		}
+		if _, statErr := os.Lstat(filepath.Join(root, id('a'), planted)); statErr != nil {
+			t.Errorf("%s: a file this run did not create was removed", planted)
+		}
+		incomplete(t, root, id('a'), planted)
+	}
+}
+
+// inject makes one storage primitive fail for the n-th matching call.
+func inject(t *testing.T, which, name string, short bool) {
+	t.Helper()
+	oldW, oldS, oldR := writeFile, syncFile, renameNoReplace
+	t.Cleanup(func() { writeFile, syncFile, renameNoReplace = oldW, oldS, oldR })
+	match := func(f *os.File) bool { return filepath.Base(f.Name()) == name }
+	switch which {
+	case "write":
+		writeFile = func(f *os.File, p []byte) (int, error) {
+			if !match(f) {
+				return oldW(f, p)
+			}
+			if short {
+				return oldW(f, p[:len(p)/2])
+			}
+			return 0, unix.ENOSPC
+		}
+	case "sync":
+		syncFile = func(f *os.File) error {
+			if match(f) {
+				return unix.EIO
+			}
+			return oldS(f)
+		}
+	case "rename":
+		renameNoReplace = func(int, string, string) error { return unix.EIO }
+	}
+}
+
+// Simulated disk-full, partial-write, fsync and rename failures. // AT-16
+func TestInjectedFailuresNeverLookComplete(t *testing.T) {
+	for label, c := range map[string]struct {
+		which, name string
+		short       bool
+	}{
+		"disk full on audit":      {"write", "audit.jsonl", false},
+		"disk full on evidence":   {"write", "evidence-000001.json", false},
+		"disk full on report":     {"write", "report.json.partial", false},
+		"short write on report":   {"write", "report.json.partial", true},
+		"short write on evidence": {"write", "evidence-000001.json", true},
+		"fsync on audit":          {"sync", "audit.jsonl", false},
+		"fsync on evidence":       {"sync", "evidence-000001.json", false},
+		"fsync on report":         {"sync", "report.json.partial", false},
+		"fsync on run directory":  {"sync", dirName, false},
+		"rename":                  {"rename", "", false},
+	} {
+		t.Run(label, func(t *testing.T) {
+			root := rootDir(t)
+			r := create(t, root, id('a'))
+			inject(t, c.which, c.name, c.short)
+			err := r.AddEvidence(evidence(t, "x"))
+			if err == nil {
+				_, err = r.Publish(report(id('a')))
+			}
+			if err == nil || r.Err() == nil || r.Context().Err() == nil {
+				t.Fatalf("failure not observable: %v / %v", err, r.Err())
+			}
+			// A failed run can never publish success afterwards.
+			if _, err := r.Publish(report(id('a'))); err == nil {
+				t.Fatal("published complete after a failure")
+			}
+			must(t, r.Close())
+			incomplete(t, root, id('a'), label)
+			for _, f := range []string{"report.json.partial", ".reserve"} {
+				if _, err := os.Lstat(filepath.Join(root, id('a'), f)); err == nil {
+					t.Errorf("%s left behind", f) // N29
+				}
+			}
+		})
+	}
+}
+
+func TestStartFailsWhenTheAuditCannotBeWritten(t *testing.T) { // S15
+	for _, which := range []string{"write", "sync"} {
+		root := rootDir(t)
+		inject(t, which, "audit.jsonl", false)
+		if r, err := Create(context.Background(), root, id('a'), now); err == nil || r != nil {
+			t.Fatalf("%s: run created", which)
+		}
+		incomplete(t, root, id('a'), which)
+	}
+}
+
+func TestTamperingIsRecognised(t *testing.T) {
+	publish := func() (string, string) {
+		root := rootDir(t)
+		r := create(t, root, id('a'))
+		must(t, r.AddEvidence(evidence(t, "x")))
+		_, err := r.Publish(report(id('a')))
+		must(t, err)
+		must(t, r.Close())
+		return root, filepath.Join(root, id('a'))
+	}
+	edit := func(path string, fn func(string) string) {
+		b, err := os.ReadFile(path)
+		must(t, err)
+		must(t, os.WriteFile(path, []byte(fn(string(b))), 0o600))
+	}
+	dropLast := func(s string) string {
+		s = strings.TrimSuffix(s, "\n")
+		return s[:strings.LastIndex(s, "\n")+1]
+	}
+	for label, tamper := range map[string]func(dir string){
+		"report edited": func(d string) {
+			edit(filepath.Join(d, "report.json"), func(s string) string { return strings.Replace(s, `"test"`, `"TEST"`, 1) })
+		},
+		"report deleted":      func(d string) { must(t, os.Remove(filepath.Join(d, "report.json"))) },
+		"audit deleted":       func(d string) { must(t, os.Remove(filepath.Join(d, "audit.jsonl"))) },
+		"audit end truncated": func(d string) { edit(filepath.Join(d, "audit.jsonl"), dropLast) },
+		"audit tail truncated": func(d string) {
+			edit(filepath.Join(d, "audit.jsonl"), func(s string) string { return dropLast(dropLast(s)) })
+		},
+		"audit modified": func(d string) {
+			edit(filepath.Join(d, "audit.jsonl"), func(s string) string { return strings.Replace(s, `"evidence"`, `"handle"`, 1) })
+		},
+		"evidence edited": func(d string) {
+			edit(filepath.Join(d, "evidence-000001.json"), func(s string) string { return strings.Replace(s, `"x"`, `"y"`, 1) })
+		},
+		"evidence deleted": func(d string) { must(t, os.Remove(filepath.Join(d, "evidence-000001.json"))) },
+		"report writable":  func(d string) { must(t, os.Chmod(filepath.Join(d, "report.json"), 0o660)) },
+	} {
+		root, dir := publish()
+		if !inspect(t, root, id('a')).Succeeded() {
+			t.Fatal("setup")
+		}
+		tamper(dir)
+		incomplete(t, root, id('a'), label)
+	}
+	// A report copied from another run is not this run's report.
+	root, dir := publish()
+	other := create(t, root, id('b'))
+	body, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(root, id('b'), "report.json"), body, 0o600))
+	must(t, other.Close())
+	incomplete(t, root, id('b'), "borrowed report")
+}
+
+func TestSecretsAreAbsentFromEveryStoredFile(t *testing.T) { // AT-17
+	const s = "SEEDSECRET123"
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	must(t, r.Audit("error", map[string]string{"message": "token=" + s}))
+	e := evidence(t, "password="+s+" https://u:"+s+"@example.com/?q="+s)
+	must(t, r.AddEvidence(e))
+	rep := report(id('a'))
+	rep.Resolver = "https://u:" + s + "@x"
+	rep.Checks[0].Reason = "secret: " + s
+	_, err := r.Publish(rep)
+	must(t, err)
+	must(t, r.Close())
+	for _, f := range strings.Fields(names(t, filepath.Join(root, id('a')))) {
+		body, err := os.ReadFile(filepath.Join(root, id('a'), f))
+		must(t, err)
+		if strings.Contains(string(body), s) {
+			t.Errorf("%s contains the seeded secret", f)
+		}
+	}
+}
+
+func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	r.limits.evidence = 600
+	var err error
+	for range 20 {
+		if err = r.AddEvidence(evidence(t, strings.Repeat("v", 100))); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, ErrEvidenceLimit) || r.Err() != nil {
+		t.Fatalf("evidence total: %v / %v", err, r.Err())
+	}
+	if _, err := r.Publish(report(id('a'))); !errors.Is(err, findings.ErrReport) {
+		t.Fatalf("report hiding the omission: %v", err)
+	}
+	rep := report(id('a'))
+	rep.Execution, rep.Outcome, rep.Omitted.Evidence = "incomplete", "undetermined", 1
+	_, err = r.Publish(rep)
+	must(t, err)
+
+	r = create(t, root, id('b'))
+	r.limits.disk = r.written + 100
+	if err := r.AddEvidence(evidence(t, "x")); !errors.Is(err, ErrBudget) || r.Err() == nil {
+		t.Fatalf("disk budget: %v", err)
+	}
+
+	// Too large for the report limit: a summary that says it is incomplete.
+	r = create(t, root, id('c'))
+	r.limits.report = 1200
+	big := report(id('c'))
+	for i := range 40 {
+		big.Checks = append(big.Checks, findings.Check{ID: "dns.x", Version: "1", Target: strings.Repeat("a", i+1), State: findings.Pass})
+	}
+	big.Coverage.Conclusive, big.Coverage.Applicable = 41, 41
+	_, err = r.Publish(big)
+	must(t, err)
+	res := inspect(t, root, id('c'))
+	if !res.Complete || res.Succeeded() || res.Report.Execution != "incomplete" ||
+		res.Report.Coverage.Status != "insufficient" || len(res.Report.Checks) != 0 {
+		t.Fatalf("%+v", res.Report)
+	}
+}
+
+func TestAuditFullStopsTheRunButAllowsAnIncompleteReport(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	r.ledger.Restrict(2000, 1200)
+	var err error
+	for range 50 {
+		if err = r.Audit("error", map[string]string{"code": "x"}); err != nil {
+			break
+		}
+	}
+	if err == nil || r.Err() == nil || r.Context().Err() == nil {
+		t.Fatalf("full audit not observable: %v", err)
+	}
+	if _, err := r.Publish(report(id('a'))); err == nil {
+		t.Fatal("complete report after the audit filled")
+	}
+	_, err = r.Publish(aborted(id('a')))
+	must(t, err)
+	if res := inspect(t, root, id('a')); !res.Complete || res.Succeeded() {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestCloseCleansOnlyItsOwnTemporaries(t *testing.T) { // N29
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	must(t, r.AddEvidence(evidence(t, "x")))
+	other := create(t, root, id('b'))
+	must(t, r.Close())
+	must(t, r.Close())
+	if got := names(t, filepath.Join(root, id('a'))); got != "audit.jsonl evidence-000001.json" {
+		t.Errorf("after close: %s", got)
+	}
+	if got := names(t, filepath.Join(root, id('b'))); got != ".reserve audit.jsonl" {
+		t.Errorf("other run touched: %s", got)
+	}
+	if err := r.Audit("error", nil); !errors.Is(err, ErrClosed) {
+		t.Errorf("after close: %v", err)
+	}
+	if _, err := r.Publish(report(id('a'))); !errors.Is(err, ErrClosed) {
+		t.Errorf("publish after close: %v", err)
+	}
+	_ = other
+}
+
+// A real process is killed at each step of publication. This exercises process
+// crashes, not power loss. // AT-18
+var stages = []string{"created", "partial-half", "partial-synced", "announced", "renamed", "directory-synced", "ended"}
+
+func TestCrashHelper(t *testing.T) {
+	stage, root := os.Getenv("IG_CRASH_STAGE"), os.Getenv("IG_CRASH_ROOT")
+	if root == "" {
+		t.Skip("helper process only")
+	}
+	fakeFS(t)
+	kill := func() { _ = syscall.Kill(os.Getpid(), syscall.SIGKILL); select {} }
+	if stage == "file-size-limit" {
+		// A real write failure without filling any disk.
+		r := create(t, root, id('a'))
+		signal.Ignore(syscall.SIGXFSZ)
+		must(t, unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: 700, Max: 700}))
+		err := r.AddEvidence(evidence(t, strings.Repeat("v", 2000)))
+		_, pubErr := r.Publish(report(id('a')))
+		out, _ := json.Marshal([]bool{err != nil, pubErr != nil, r.Err() != nil})
+		_, _ = os.Stdout.Write(append([]byte("RESULT "), out...))
+		return
+	}
+	crash = func(at string) {
+		if at == stage {
+			kill()
+		}
+	}
+	r := create(t, root, id('a'))
+	_, _ = r.Publish(report(id('a')))
+}
+
+func child(t *testing.T, stage, root string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashHelper$")
+	cmd.Env = append(os.Environ(), "IG_CRASH_STAGE="+stage, "IG_CRASH_ROOT="+root)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestKilledProcessNeverLooksComplete(t *testing.T) {
+	for _, stage := range stages {
+		root := rootDir(t)
+		out, err := child(t, stage, root)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Fatalf("%s: child was not killed: %v %s", stage, err, out)
+		}
+		res := inspect(t, root, id('a'))
+		// Only after the end record is durable may it count.
+		if res.Succeeded() != (stage == "ended") {
+			t.Errorf("killed at %s: complete=%v reason=%q", stage, res.Complete, res.Reason)
+		}
+	}
+}
+
+func TestRealWriteFailureFromFileSizeLimit(t *testing.T) { // AT-16
+	root := rootDir(t)
+	out, err := child(t, "file-size-limit", root)
+	if err != nil || !strings.Contains(out, "RESULT [true,true,true]") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	incomplete(t, root, id('a'), "file size limit")
+}
+
+// Once a digest is announced there is no second publication: it would make an
+// honest ledger look tampered with.
+func TestNoSecondPublicationAfterAnnouncing(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	inject(t, "rename", "", false)
+	if _, err := r.Publish(report(id('a'))); err == nil {
+		t.Fatal("rename failure ignored")
+	}
+	renameNoReplace = func(dirfd int, from, to string) error {
+		return unix.Renameat2(dirfd, from, dirfd, to, unix.RENAME_NOREPLACE)
+	}
+	if _, err := r.Publish(aborted(id('a'))); !errors.Is(err, ErrPublished) {
+		t.Fatalf("second publication: %v", err)
+	}
+	must(t, r.Close())
+	log, err := os.ReadFile(filepath.Join(root, id('a'), "audit.jsonl"))
+	must(t, err)
+	if strings.Count(string(log), `"report-publishing"`) != 1 {
+		t.Errorf("ledger:\n%s", log)
+	}
+}
+
+// A renamed report root does not redirect a run: it keeps writing where it
+// started, and nothing appears at the new path.
+func TestReplacedReportRootDoesNotRedirect(t *testing.T) { // AT-13
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	must(t, os.Rename(root, root+".moved"))
+	must(t, os.Mkdir(root, 0o700))
+	must(t, r.AddEvidence(evidence(t, "x")))
+	_, err := r.Publish(report(id('a')))
+	must(t, err)
+	if got := names(t, root); got != "" {
+		t.Errorf("written to the replacement: %s", got)
+	}
+	if !inspect(t, root+".moved", id('a')).Succeeded() {
+		t.Error("original root lacks the report")
+	}
+}

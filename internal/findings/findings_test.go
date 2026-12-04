@@ -296,3 +296,88 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestReportEnforcesPerCheckAndEvidenceLimits(t *testing.T) { // RESOURCE-LIMITS
+	r := valid(t)
+	r.Findings = nil
+	for i := range MaxFindingsPerCheck + 1 {
+		r.Findings = append(r.Findings, finding(t, "http.response", strings.Repeat("k", i+1)))
+	}
+	if err := r.Validate(); !errors.Is(err, ErrReport) {
+		t.Errorf("per-check limit not enforced by the report: %v", err)
+	}
+}
+
+// heavy returns a finding carrying about 64 KiB of evidence, built once.
+var heavyEvidence []Evidence
+
+// heavy returns a finding with it.
+func heavy(t *testing.T, i int) Finding {
+	t.Helper()
+	in := input()
+	in.CheckID, in.Key = "check"+strings.Repeat("x", i%100+1), strings.Repeat("y", i/100+1)
+	for n := range 8 {
+		if heavyEvidence != nil {
+			break
+		}
+		e, err := NewEvidence("dns_record", map[string]string{"name": strings.Repeat("n", n+1), "value": strings.Repeat("v ", 5000)}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Evidence = append(in.Evidence, e)
+	}
+	if heavyEvidence == nil {
+		heavyEvidence = in.Evidence
+	}
+	in.Evidence = heavyEvidence
+	f, err := New(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestEmbeddedEvidenceTotalIsBounded(t *testing.T) {
+	var c Collector
+	var refused int
+	for i := range 1000 {
+		if err := c.Add(heavy(t, i)); errors.Is(err, ErrOmitted) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	total := 0
+	for _, f := range c.Findings() {
+		for _, e := range f.Evidence {
+			total += size(e.Data)
+		}
+	}
+	if total > MaxEvidenceTotal || refused == 0 || c.Omitted().Findings != refused {
+		t.Fatalf("total=%d refused=%d omitted=%+v", total, refused, c.Omitted())
+	}
+	r := valid(t)
+	r.Findings, r.Checks = nil, nil
+	for i := range 600 {
+		f := heavy(t, i)
+		r.Findings = append(r.Findings, f)
+		r.Checks = append(r.Checks, Check{ID: f.CheckID, Version: "1", Target: f.Asset.Name, State: Warning})
+	}
+	r.Checks = dedupe(r.Checks)
+	r.Coverage = Coverage{Status: "sufficient", Conclusive: len(r.Checks), Applicable: len(r.Checks), Ratio: 1}
+	if err := r.Validate(); !errors.Is(err, ErrReport) {
+		t.Errorf("report over the evidence total accepted: %v", err)
+	}
+}
+
+func dedupe(in []Check) []Check {
+	seen := map[string]bool{}
+	var out []Check
+	for _, c := range in {
+		if !seen[c.ID+c.Target] {
+			seen[c.ID+c.Target] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
