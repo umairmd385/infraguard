@@ -29,7 +29,14 @@ only hashes.
 | 6 | Platform, dependency or sandbox requirement unmet before execution |
 | 7 | Complete but coverage insufficient |
 
-Before execution: 2, then 3, then 6. After: 1, then 5, then 4, then 7, then 0.
+Order before execution: (a) command-line usage errors, 2; (b) startup refusals, 6:
+refused environment variables and unsupported platform, decided before any file is read;
+(c) configuration errors, 2; (d) authorization, 3; (e) other unmet requirements, 6.
+After: 1, then 5, then 4, then 7, then 0. If required output cannot be written, a result
+that would be 0 becomes 1; other codes are kept.
+
+`version` and `help` run on any platform the program builds for. `validate`, `doctor`
+success and `audit` require linux/amd64 or linux/arm64.
 Exit 0 means the configured policy was satisfied. It does not mean secure. The summary
 always prints all three result dimensions.
 

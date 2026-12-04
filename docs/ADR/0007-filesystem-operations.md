@@ -28,3 +28,5 @@ store: unnecessary before M6.
 **Residual risk.** Root or the same user can still alter files. Network and FUSE
 filesystems may not honour `fsync`, rename or permissions; unsupported. Deleted data is
 not securely erased.
+
+**Amendment (M1-A-R1).** Input paths and parent directories follow ADR-0012.

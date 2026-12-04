@@ -85,3 +85,16 @@ are unit, integration, sandbox and CLI tests to be written at the named gate.
 | DNS parser and destination policy | N26, N40-N43, AT-07 to AT-10 | M1-C |
 | Sandbox before execution | ADR-0003 table | M3-S, M4-S |
 | Go version and dependency maintenance | Recorded check at each gate | M1-A onwards |
+
+## M1-A-R1 findings
+| Finding | Tests |
+|---|---|
+| M1A-B01 | `TestParentTraversalIsRefused`, `TestAcceptedPathForms`, `TestLoadAppliesPathContract`, `TestRelativePathFromSymlinkedWorkingDirectory` |
+| M1A-B02 | `TestDirectoryTrust`, `TestForeignDirectoryOwnerIsRefused`, `TestReplacementDuringWalkIsNotFollowed`, `TestSubstitutionStress` |
+| M1A-H01 | `TestSinkReportsFailedAndShortWrites`, `TestOutputFailureIsNotSuccess`, `TestBinaryOutputFailureIsExit1` |
+| M1A-H02 | `TestHostileInputsStayBounded`; ADR-0005 evaluation |
+| M1A-H03 | `TestValidateRefusesUnsupportedPlatforms`, `TestUnsupportedArchitectureBinaryRefuses` |
+| M1A-H04 | `TestParseResolverRejectsTransitionForms` |
+| M1A-M01 | `TestRedactMultiwordAndStructuredSecrets`, `TestSecretAcrossTruncationBoundaryIsRedacted`, `TestOwnDiagnosticsSurviveRedaction` |
+| M1A-M02 | `TestUsageErrorsPrecedeStartupRefusals` |
+| M1A-M03 | `TestDoctorStatesProbeScope` |

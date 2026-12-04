@@ -11,17 +11,20 @@ make build
 ./bin/infraguard doctor
 ```
 
+Requires Go 1.27.4 and Linux (amd64; arm64 is not yet runtime-qualified). A configuration
+file must be a regular file owned by you or root, not group or world writable, with no
+symlink or `..` in its path, and **every directory above it** must also be owned by you or
+root and not writable by others
+([ADR-0012](docs/ADR/0012-trusted-input-directories.md)). A `0775` checkout or a shared
+volume is refused; copy the file to a private directory, for example:
+
 ```bash
-chmod 600 configs/example.yaml
+install -D -m 600 configs/example.yaml "$HOME/infraguard-config/example.yaml"
 ```
 
 ```bash
-./bin/infraguard validate --config configs/example.yaml
+./bin/infraguard validate --config "$HOME/infraguard-config/example.yaml"
 ```
-
-Requires Go 1.27.4 and Linux (amd64 or arm64). Configuration files must be regular files
-owned by you or root, without group or world write permission, with no symlink in the
-path. With a umask of 002, new files need `chmod go-w`.
 
 Exit codes in this build: 0 ok, 1 internal error, 2 invalid configuration or usage,
 3 authorization not established, 6 host requirement unmet.

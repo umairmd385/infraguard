@@ -21,6 +21,15 @@ Status: design stage; nothing is verified by execution.
 - No HTTP proxy support. Linux only for audit.
 - Native baseline checks send real traffic, which may appear in target logs and alerts.
 
+## M1-A-R1
+- Strict directory trust refuses common `0775` and shared-volume layouts (ADR-0012).
+- Operator-chosen NAT64 prefixes cannot be recognised in resolver values.
+- Redaction is pattern based. URL passwords containing spaces or `/`, and unlabelled
+  secrets, are not recognised. An unquoted value is redacted only up to `, ; &` or a quote.
+- `doctor` probes a temporary directory, not the report output filesystem (M1-E).
+- A failure to write diagnostics alone is not reported separately.
+- arm64 runtime and CI results are unqualified until evidence exists.
+
 ## Not yet decided or proven
 - Sandbox mechanism and whether it can be made reliable unprivileged. **Largest risk**:
   M3 and M4 may not be achievable as designed.

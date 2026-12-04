@@ -65,8 +65,9 @@ secrets: {shodan_api_key_env: ""}
 - No keys exist for destructive tests, credential testing or remediation.
 
 ## Paths
-Relative to the config file's directory. Resolved to a real absolute path at load;
-symlinked components are rejected. `grants_file` and `document` must be regular files
+Relative to the config file's directory. A `..` component is refused; nothing is removed
+from a path before inspection; symlinked components are rejected; every parent directory
+must satisfy ADR-0012. The same applies to `--config`. `grants_file` and `document` must be regular files
 inside the config directory tree. Output directory must not be inside a scanned
 repository. Repository containment is enforced at M4 relative to an opened directory.
 

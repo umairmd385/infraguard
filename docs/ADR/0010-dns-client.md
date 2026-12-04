@@ -29,6 +29,10 @@ Checks run in this order; the first failure wins.
 A refused configured resolver is exit 2; a refused or unusable system resolver is exit 6.
 The next `nameserver` is not tried.
 
+IPv6 forms that carry an IPv4 address are refused as resolvers: NAT64 (`64:ff9b::/96`,
+`64:ff9b:1::/48`), IPv4-compatible, IPv4-translated, 6to4, Teredo and ISATAP (M1-A-R1).
+Operator-chosen NAT64 prefixes cannot be recognised.
+
 ### Port and transport
 Default port 53. `dns.resolver` is `IP` or `IP:port` (IPv6 with a port in brackets). A
 different port is used only when written there; `resolv.conf` always means 53. Allowed

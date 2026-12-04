@@ -127,3 +127,18 @@ G1-G10 are in the [plan](superpowers/plans/2026-12-04-m1a-cli-and-config.md). G6
 ## Proposed decision
 **M1-A: GO for independent review.** Proposed GO only if the reviewer accepts G1-G13 and
 L1 gets a decision. CI and arm64 results are still missing. M1-B and later: NO-GO.
+
+---
+## Correction and status, added 2026-12-04 (the text above is unchanged)
+- **Repository.** The statement "No remote repository or push" was true when written.
+  Afterwards, on the owner's instruction, `main` at `43145d9` was pushed to
+  `github.com/umairmd385/infraguard`. No remediation commit has been pushed.
+- **CI.** The push should have triggered the workflow. **No result is available:** the
+  local `gh` account and unauthenticated API both return "not found". CI is neither
+  passed nor failed as far as this record knows.
+- **Independent review of `43145d9`: M1-A acceptance NO-GO.** The reviewer verified the
+  archive checksum and inspected source, but could not run the Go suite because the
+  toolchain was unavailable in their environment.
+- **L1** was worded too broadly, and **L10** (`link/..`) was found after this report.
+- **M0 approval** was recorded from a pasted prompt. The reviewer notes that explicit
+  owner confirmation must come from the owner; **it is still outstanding**.
