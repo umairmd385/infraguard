@@ -1,0 +1,69 @@
+# Safety contract
+Status: Accepted at M0 (2026-12-04); not yet verified by implementation. These rules cannot be relaxed by configuration or flags.
+Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
+
+## Requirements
+| ID | Requirement | Enforcement | First |
+|---|---|---|---|
+| S01 | Deny by default | netguard acts only on a Handle it issued from the Snapshot | M1-B |
+| S02 | Exact hostname, canonical | Rules below; no wildcard or suffix match | M1-B |
+| S03 | Rebinding protection | Resolve, validate all, pin, dial IP, re-check at dial | M1-C |
+| S04 | Block private, loopback, link-local, metadata | Destination policy below | M1-C |
+| S05 | IPv4 and IPv6 validation | `net/netip`; unmap first | M1-C |
+| S06 | Redirect validation | Not followed by default. If enabled: each hop is authorized again; same port and https only; max 3 | M2 |
+| S07 | Global and per-target rate limits | Separate DNS, TCP and HTTP budgets | M1-C |
+| S08 | Timeouts, cancellation | `context` everywhere; sockets closed on cancel | M1-D |
+| S09 | No shell execution | argv arrays; verified absolute path; import and lint checks | M1-A |
+| S10 | Scanner isolation | ADR-0003 qualification before any execution | M3-S |
+| S11 | Redaction | Allowlist capture, then redaction, on every output path | M1-A |
+| S12 | Secure report storage | ADR-0007 | M1-E |
+| S13 | Fail-closed config | Any error means no traffic | M1-A |
+| S14 | No scope expansion | Discovery cannot create scope or Handles | M1-B |
+| S15 | Audit trail | If it cannot be written, no traffic; mid-run failure stops | M1-E |
+| S16 | Dependency integrity | go.sum; embedded reviewed manifest; execute the verified private copy | M1-A (Go), M3-S (binaries) |
+| S17 | Resource limits | RESOURCE-LIMITS | M1-A onwards |
+| S18 | No modification | Only read operations; cloud modules need read-only identities | M2 |
+| S19 | No exploitation, destructive tests, credential guessing | No such code or option | all |
+| S20 | Explicit completion | ADR-0008 | M1-D |
+
+No silent fallback: if a control cannot be established, refuse.
+
+## Hostname canonicalisation
+Lowercase; strip one trailing dot; IDNA lookup rules, match on the ASCII form. Reject
+empty or over-length labels, `%`, userinfo, embedded ports, anything an IP or legacy
+`inet_aton` parser would read as an address (`2130706433`, `0x7f.1`, `010.0.0.1`), and an
+all-numeric final label. Derived names (`_dmarc.<name>`, `<selector>._domainkey.<name>`,
+CAA parents) may be queried at the resolver only and never become connectable.
+
+## Destination policy
+Applies to connections to targets. The resolver exception (ADR-0010) lets the configured
+resolver be private or loopback, for DNS messages only. **The cloud endpoint list below is
+unconditional and takes precedence over that exception.**
+Unmap `::ffff:0:0/96` first. `public` network: globally routable unicast only. Blocked:
+
+- IPv4: `0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`,
+  `192.0.2/24`, `192.88.99/24`, `192.168/16`, `198.18/15`, `198.51.100/24`,
+  `203.0.113/24`, `224/4`, `240/4`
+- IPv6: anything outside `2000::/3`, plus `2001::/23`, `2001:db8::/32`, `2002::/16`,
+  `3fff::/20`; zone identifiers
+- Cloud endpoints, **blocked on every network**: `169.254.169.254`, `169.254.170.2`,
+  `169.254.170.23`, `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `100.100.100.200`,
+  `168.63.129.16`
+
+`private` network: only addresses inside the grant's CIDRs, which must lie within
+`10/8`, `172.16/12`, `192.168/16`, `100.64/10` or `fc00::/7`. Never loopback, link-local
+or the cloud endpoints.
+
+If any address returned for a name is blocked, the whole target is blocked. Verify both
+lists against IANA registries and provider documentation at M1-C and each release.
+
+## Environment (boundary B7)
+Proxy variables are ignored. Startup is refused if `GODEBUG`, `SSL_CERT_FILE` or
+`SSL_CERT_DIR` is set, because they can change TLS behaviour or trust roots. The trust
+store used is recorded. Child processes (M3+) get a constructed environment.
+
+## Output
+All report, log, error and panic text passes through one sink that redacts, strips
+control characters and bounds length. Errors carry a code and safe fields; raw remote
+bytes and file contents are not echoed. A recovered panic prints a code, not its value.
+Runtime fatal traces bypass the sink (LIMITATIONS).

@@ -1,0 +1,43 @@
+# CLI specification
+Status: Accepted at M0 (2026-12-04); not yet verified by implementation. None of these commands exist yet.
+
+| Command | Does | Network | Since |
+|---|---|---|---|
+| `validate --config F` | Parse; check scope, grant, document digest | None (control proof is not checked) | M1-A, grants M1-B |
+| `plan --config F` | Effective config, targets, checks, mandatory set, limits, blockers | None | M1-B |
+| `version` | Print version and build information | None | M1-A |
+| `doctor` | Platform features; hashes of declared dependencies | None | M1-A, M3-S |
+| `audit --config F [--activity A]` | Run; repository scanning is `activity: repository` | Yes | M1-D, checks M2 |
+| `report --input R --format html` | Render | None | M5 |
+| `diff --previous A --current B` | Compare | None | M6 |
+
+The earlier `secrets` command is removed: a repository path must come from config.
+
+`doctor` verifies a binary's digest before anything else and never executes an
+unverified one. Version queries run only inside a qualified sandbox; before M3-S it
+only hashes.
+
+## Exit codes
+| Code | Meaning |
+|---|---|
+| 0 | Execution complete, coverage sufficient, nothing at or above `fail_on` |
+| 1 | Internal failure |
+| 2 | Invalid configuration or usage |
+| 3 | Authorization or scope violation before execution; no target contact |
+| 4 | Execution incomplete or aborted (cancel, revocation, expiry, runtime block) |
+| 5 | Findings at or above `fail_on` |
+| 6 | Platform, dependency or sandbox requirement unmet before execution |
+| 7 | Complete but coverage insufficient |
+
+Before execution: 2, then 3, then 6. After: 1, then 5, then 4, then 7, then 0.
+Exit 0 means the configured policy was satisfied. It does not mean secure. The summary
+always prints all three result dimensions.
+
+**Signals.** First SIGINT/SIGTERM cancels and writes an incomplete report; a second exits
+immediately, leaving no `report.json`.
+
+**Panics.** Go exits 2 on an unrecovered panic. Recover in every goroutine and map to 1.
+Fatal runtime errors cannot be recovered and may still exit 2, so CI must also require
+`report.json`. `go run` does not preserve exit codes; test the built binary.
+
+Stdout carries requested output; diagnostics go to stderr; both pass through redaction.

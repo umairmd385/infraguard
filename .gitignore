@@ -1,0 +1,30 @@
+# Local agent state
+.claude-flow/
+.swarm/
+.claude/
+ruvector.db
+ruvector.db-*
+agentdb.rvf*
+
+# Build output
+/bin/
+/dist/
+/coverage/
+*.test
+*.out
+*.prof
+
+# Local secrets
+.env
+.env.*
+!.env.example
+/secrets/
+
+# Generated assessment data and local evidence
+/reports/
+/evidence/
+/tmp/
+
+# Editors
+.idea/
+.vscode/

@@ -1,0 +1,49 @@
+# Scanner adapter specification
+Status: Accepted at M0 (2026-12-04); not yet verified by implementation. Boundary and qualification: ADR-0003. **No external program
+runs before its sandbox class is qualified (M3-S offline and passive; M4-S active).**
+
+## Contract
+| Step | Obligation |
+|---|---|
+| `Describe` | ID, class (`passive`, `active`, `offline`), versions, capabilities |
+| `Preflight` | Manifest digest matches; sandbox established; canary passes |
+| `Plan` | argv from Snapshot values and pinned settings; no free-form arguments |
+| `Execute` | Runner starts it, bound to the Snapshot context |
+| `Parse` | Strict and bounded; unknown or malformed is ERROR |
+| `Attribute` | Drop and log out-of-scope results (passive: record as `discovered`) |
+
+## Runner
+Verified private copy by absolute path; no shell; constructed environment; empty HOME and
+working directory; stdin closed; no inherited descriptors; unprivileged; no update,
+telemetry or template download; limits per RESOURCE-LIMITS; whole cgroup or namespace
+killed on cancel. Non-zero exit, timeout or truncation is never PASS.
+
+## Manifest and trust source
+The manifest is a reviewed file in the InfraGuard repository, embedded in the binary.
+Operators cannot add or override entries. Each entry: name, version, platform, SHA-256,
+source URL, how it was verified (upstream signature or signed checksum where published;
+otherwise "TLS download only", stated), licence, reviewer, date. Templates likewise.
+InfraGuard does not download or bundle scanners. Licences need review before
+redistribution. Consequence: a new scanner version needs an InfraGuard change.
+
+## Providers (passive)
+Responses are untrusted: TLS verified, size, page and record bounds, strict decoding, no
+following of provider-supplied URLs off the provider host, rate and quota errors reported
+as partial. Keys come from named environment variables and never appear in argv or logs.
+Native API clients use netguard with a provider-endpoint operation.
+
+## Per-tool constraints (verify when adopted)
+| Tool | Constraint |
+|---|---|
+| Subfinder, Amass | Passive only, proven by sandbox: no route to targets |
+| Shodan, Censys | Prefer native API clients |
+| Nmap | TCP connect first; closed flag and script allowlist; no intrusive scripts |
+| httpx | Probably redundant with native HTTP; justify before adding |
+| Nuclei | Hash-allowlisted templates; no code, headless or out-of-band |
+| ZAP | Passive baseline only; active scan needs its own design |
+| Gitleaks | No network; never validates a secret; values not retained |
+
+## Repository containment (M4)
+The declared path is resolved once; the tree is exposed read-only to the sandbox from an
+opened directory; symlinks leaving it are not followed; repository-supplied scanner
+config and hooks are ignored.

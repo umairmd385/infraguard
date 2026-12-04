@@ -1,0 +1,43 @@
+# Capability matrix
+Status: Accepted at M0 (2026-12-04). Closed lists: anything not listed is rejected.
+
+## Activity x network
+| Activity | network | Grant | Control proof | Sandbox | Since |
+|---|---|---|---|---|---|
+| `passive` | `provider` | No; explicit provider consent | No | Yes for binaries | M3 |
+| `baseline` | `public` | No | No | No | M2 |
+| `baseline` | `private` | **Yes**, with CIDRs | No | No | M2 |
+| `active` | `public` | Yes | Yes (TXT, names); CIDRs by grant | Yes | M4 |
+| `active` | `private` | Yes, with CIDRs | Grant | Yes | M4 |
+| `repository` | `offline` | No; declared path | No | Yes, no network | M4 |
+| `cloud`, `kubernetes` | `provider` / `cluster` | Yes + read-only identity | | Designed later | M7, M8 |
+
+Other combinations are a configuration error. `private` runs accept only addresses inside
+the grant's CIDRs; a public answer blocks the target. `public` runs reject private
+answers. Passive runs refuse names with special-use suffixes (`.local`, `.internal`,
+`.home.arpa`), because querying providers discloses them. Other internal-only names
+cannot be recognised and would be disclosed.
+
+## Modules and native operations
+| Module | Activity | Operations (netguard) | Ports |
+|---|---|---|---|
+| `dns` | baseline | DNS types A, AAAA, CNAME, NS, SOA, CAA, DS, DNSKEY, to resolver | resolver only |
+| `email` | baseline | DNS types MX, TXT at declared and derived names, to resolver. No SMTP | resolver only |
+| `tls` | baseline | resolve; TCP; TLS handshake; no application data | 443 |
+| `http` | baseline | resolve; TCP; TLS; one `GET /` per request, body unread | 443 |
+| (control proof) | active | DNS TXT at `_infraguard.<name>` | resolver only |
+
+Adding a port or method requires a document change and review.
+
+## Grant activity vocabulary
+| Value | Allows | Since |
+|---|---|---|
+| `private-baseline` | The four baseline modules against granted CIDRs | M2 |
+| `port-scan-tcp-connect` | TCP connect to the grant's `ports` | M4 |
+| `service-detection` | Non-intrusive service identification on those ports | M4 |
+| `vuln-check-reviewed` | Hash-allowlisted templates on those ports | M4 |
+| `web-passive-scan` | ZAP passive baseline | M4 |
+
+No value permits exploitation, brute force, intrusive or denial-of-service testing.
+Values do not imply each other. Active values require a non-empty `ports` list
+(no ranges larger than 1 024 ports).

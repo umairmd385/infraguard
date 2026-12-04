@@ -1,0 +1,46 @@
+# Known limitations and unresolved risks
+Status: design stage; nothing is verified by execution.
+
+## By design
+- Authorization is attested, not proven. A false declaration or forged document passes.
+- DNS results rely on one resolver; no local DNSSEC validation. Pinning is not ownership.
+- Handles and the import rule do not stop malicious code in the same process.
+- Audit chain does not prevent a full rewrite until external anchoring (M10).
+- Reports are not encrypted at rest; deletion is not secure erasure.
+- Redaction can miss secrets. Go runtime fatal traces bypass it and may exit 2.
+- Revocation takes seconds; sent packets cannot be recalled; a clock wrong at start is
+  not detected.
+- Rate limits are per process. **Parallel runs against the same target add up.**
+- HTTP coverage is `GET /` on 443 only. No SMTP, UDP or other ports natively.
+- SSLv2/SSLv3 and full cipher enumeration are not tested.
+- DKIM selectors cannot be enumerated; unlisted ones are not checked.
+- Passive runs disclose declared names to providers; internal-only names under ordinary
+  suffixes are not detected.
+- DNS to the resolver is unencrypted and unauthenticated. Hosts whose `resolv.conf`
+  names a blocked cloud endpoint (possible on Azure and Compute Engine) are refused.
+- No HTTP proxy support. Linux only for audit.
+- Native baseline checks send real traffic, which may appear in target logs and alerts.
+
+## Not yet decided or proven
+- Sandbox mechanism and whether it can be made reliable unprivileged. **Largest risk**:
+  M3 and M4 may not be achievable as designed.
+- DNS and YAML library choices.
+- Numeric limits are estimates until tested.
+- Destination lists must be checked against current registries and provider documents.
+- Scanner behaviour and licences stated from background knowledge.
+- Local toolchain (Go 1.25.6) is likely out of upstream support; confirm before M1-A.
+- Name conflicts for "InfraGuard" unchecked.
+
+## Open owner decisions
+None open. Approved by the owner 2026-12-04:
+| ID | Decision |
+|---|---|
+| O-1 | Apache-2.0 |
+| O-2 | GitHub private vulnerability reporting, before publication |
+| O-3 | Temporary module path `example.invalid/infraguard` |
+| O-4 | Independent review and owner approval at every milestone; independent human security review before a production-grade public release |
+| O-5 | Linux-only external scanner support initially |
+| O-6 | Default `fail_on`: `high` |
+| O-7 | Linux-only native audit, amd64 and arm64 |
+| O-8 | Coverage ratio 0.8 plus mandatory checks |
+| O-9 | Keep the unconditional cloud endpoint denylist, including resolvers; revisit at M1-C. Never change system DNS or pick a fallback resolver |
