@@ -189,3 +189,17 @@ func TestSubstitutionStress(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// A relative path is resolved from the kernel's name for the working
+// directory, not from $PWD, which may go through a symlink.
+func TestRelativePathFromSymlinkedWorkingDirectory(t *testing.T) {
+	d := tempDir(t)
+	realDir := mkdir(t, filepath.Join(d, "real"), 0o700)
+	write(t, filepath.Join(realDir, "c"), "ok", 0o600)
+	link := filepath.Join(d, "link")
+	must(t, os.Symlink(realDir, link))
+	t.Chdir(link)
+	if got, err := Read("c", 10); err != nil || string(got) != "ok" {
+		t.Fatalf("Read = %q, %v", got, err)
+	}
+}
