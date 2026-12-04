@@ -1,5 +1,5 @@
 # Test strategy
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. No test has been written or run.
+Status: Accepted at M0 (2026-12-04); not yet verified by implementation. M1-A tests exist (M1-A-REPORT.md); later tests do not.
 
 **Rule:** automated tests never contact the internet or third parties. Inject resolver,
 dialer, clock and filesystem faults; use local fixtures. Loopback test policy is
@@ -18,7 +18,7 @@ reachable only from test code; a test asserts the shipped binary blocks loopback
 "No traffic" claims use a recording dialer and resolver, plus packet capture in an
 isolated namespace at M1-Q.
 
-## Mandatory acceptance tests (status of all: NOT RUN)
+## Mandatory acceptance tests (M1-A portions in M1-A-REPORT.md; the rest NOT RUN)
 | ID | Test | Gate |
 |---|---|---|
 | AT-01 | Empty scope: no target traffic | M1-B, M1-Q |

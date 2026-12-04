@@ -1,5 +1,5 @@
 # Requirements to controls to tests
-Status: Accepted at M0 (2026-12-04). Every test is NOT RUN. Test IDs: TEST-STRATEGY. `U:`, `I:`, `S:`, `C:`
+Status: Accepted at M0 (2026-12-04). M1-A results are in M1-A-REPORT.md; all other tests are NOT RUN. Test IDs: TEST-STRATEGY. `U:`, `I:`, `S:`, `C:`
 are unit, integration, sandbox and CLI tests to be written at the named gate.
 
 ## Safety requirements
