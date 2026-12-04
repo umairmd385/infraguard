@@ -28,6 +28,7 @@ func tempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	must(t, os.Chmod(d, 0o700))
 	return d
 }
 
@@ -47,6 +48,7 @@ func TestReadRejectsUnsafeInputs(t *testing.T) { // AT-14
 	must(t, os.Symlink(good, link))
 	realDir := filepath.Join(d, "real")
 	must(t, os.Mkdir(realDir, 0o700))
+	must(t, os.Chmod(realDir, 0o700))
 	write(t, filepath.Join(realDir, "f"), "abc", 0o600)
 	dirLink := filepath.Join(d, "dirlink")
 	must(t, os.Symlink(realDir, dirLink))
@@ -101,14 +103,14 @@ func TestUnsupportedKernelRefuses(t *testing.T) { // AT-24, no weaker fallback
 	}
 }
 
-func TestCheckNoSymlinks(t *testing.T) {
+func TestCheckOutputPath(t *testing.T) {
 	d := tempDir(t)
 	must(t, os.Symlink(d, filepath.Join(d, "l")))
-	if err := CheckNoSymlinks(filepath.Join(d, "not", "yet", "there")); err != nil {
+	if err := CheckOutputPath(filepath.Join(d, "not", "yet", "there")); err != nil {
 		t.Fatalf("missing tail: %v", err)
 	}
 	for _, p := range []string{filepath.Join(d, "l"), filepath.Join(d, "l", "x")} {
-		if err := CheckNoSymlinks(p); !errors.Is(err, ErrSymlink) {
+		if err := CheckOutputPath(p); !errors.Is(err, ErrSymlink) {
 			t.Errorf("%s: err = %v, want ErrSymlink", p, err)
 		}
 	}

@@ -97,18 +97,29 @@ func Load(path string) (*Config, error) {
 		// A grant requirement is reported only for an otherwise valid file.
 		return nil, err
 	}
-	out := c.Reporting.OutputDirectory
-	if !filepath.IsAbs(out) {
-		out = filepath.Join(filepath.Dir(path), out)
+	out, err := outputDirectory(path, c.Reporting.OutputDirectory)
+	if err == nil {
+		err = safefile.CheckOutputPath(out)
 	}
-	if out, err = filepath.Abs(out); err != nil {
-		return nil, invalid("reporting.output_directory", 0, "cannot be resolved")
-	}
-	if err := safefile.CheckNoSymlinks(out); err != nil {
+	if err != nil {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
 	c.Reporting.OutputDirectory = out
 	return c, nil
+}
+
+// outputDirectory resolves out against the configuration file's directory
+// without removing any component (filepath.Join and Dir would).
+func outputDirectory(configPath, out string) (string, error) {
+	// Refuse ".." in the operator's own value before it is combined.
+	if filepath.IsAbs(out) {
+		return safefile.Absolute(out)
+	}
+	abs, err := safefile.Absolute(configPath)
+	if err != nil {
+		return "", err
+	}
+	return safefile.Absolute(abs[:strings.LastIndex(abs, "/")+1] + out)
 }
 
 // Parse validates a configuration document.
@@ -373,7 +384,7 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 	if (a.GrantsFile == "") != (a.GrantID == "") {
 		d.fail("authorization", nil, "grants_file and grant_id are required together")
 	}
-	if a.GrantsFile != "" && !filepath.IsLocal(a.GrantsFile) {
+	if a.GrantsFile != "" && (!filepath.IsLocal(a.GrantsFile) || slices.Contains(strings.Split(a.GrantsFile, "/"), "..")) {
 		d.fail("authorization.grants_file", o.m["grants_file"], "must be inside the configuration directory")
 	}
 	needsGrant := c.Assessment.Network == "private"

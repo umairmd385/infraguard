@@ -38,6 +38,9 @@ func file(t *testing.T, body string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(d, "c.yaml")
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

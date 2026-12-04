@@ -52,6 +52,9 @@ func TestBinaryExitCodesAndNoSecretLeak(t *testing.T) { // AT-17, N30
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	const secret = "SEEDSECRET123"
 	put := func(name, body string) string {
 		p := filepath.Join(dir, name)

@@ -275,6 +275,9 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	put := func(name, body string) string {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
@@ -375,6 +378,9 @@ func TestLoadResolvesOutputDirectoryAgainstConfigDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(dir, "c.yaml")
 	if err := os.WriteFile(p, []byte(minimal), 0o600); err != nil {
 		t.Fatal(err)
@@ -385,5 +391,49 @@ func TestLoadResolvesOutputDirectoryAgainstConfigDirectory(t *testing.T) {
 	}
 	if want := filepath.Join(dir, "reports"); c.Reporting.OutputDirectory != want {
 		t.Errorf("output directory = %q, want %q", c.Reporting.OutputDirectory, want)
+	}
+}
+
+func TestLoadAppliesPathContract(t *testing.T) { // B01, B02
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	shared := filepath.Join(dir, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	out := func(v string) string { return minimal + "reporting: {output_directory: '" + v + "'}\n" }
+	grant := with("network: public", "network: private") + "authorization: {grants_file: 'a/../g.yaml', grant_id: G}\n"
+	for name, p := range map[string]string{
+		"output traversal":    put("a", out("./x/../reports")),
+		"output absolute dot": put("b", out(dir+"/../reports")),
+		"output shared":       put("c", out("shared/reports")),
+		"grant traversal":     put("d", grant),
+		"config traversal":    dir + "/shared/../a",
+	} {
+		_, err := Load(p)
+		var e *Error
+		if !errors.As(err, &e) || e.Kind != Invalid {
+			t.Errorf("%s: err = %v, want invalid", name, err)
+		}
+	}
+	t.Chdir(dir)
+	c, err := Load(filepath.Base(put("ok.yaml", out("./sub/reports"))))
+	if err != nil || c.Reporting.OutputDirectory != dir+"/sub/reports" {
+		t.Fatalf("relative load: %v %+v", err, c)
 	}
 }

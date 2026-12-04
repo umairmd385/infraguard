@@ -4,24 +4,27 @@ package safefile
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-// openat2 is replaced by tests to simulate kernels without it.
-var openat2 = unix.Openat2
+var (
+	// openat2 is replaced by tests to simulate kernels without it.
+	openat2 = unix.Openat2
+	// afterDir is called by the walk once a directory is verified and held, so
+	// that tests can replace it at the worst moment.
+	afterDir = func(string) {}
+)
 
-func open(path string, flags uint64) (int, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return -1, ErrOpen
-	}
+// openAt opens one path component relative to a held directory.
+func openAt(dirfd int, name string, flags uint64) (int, error) {
 	how := &unix.OpenHow{Flags: flags | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS}
 	for attempt := 0; ; attempt++ {
-		fd, err := openat2(unix.AT_FDCWD, abs, how)
+		fd, err := openat2(dirfd, name, how)
 		switch {
 		case err == nil:
 			return fd, nil
@@ -33,12 +36,83 @@ func open(path string, flags uint64) (int, error) {
 			return -1, ErrSymlink
 		case errors.Is(err, unix.ENOENT):
 			return -1, ErrNotFound
+		case errors.Is(err, unix.ENOTDIR):
+			return -1, ErrNotDirectory
 		case errors.Is(err, unix.ENXIO):
 			return -1, ErrNotRegular
 		default:
 			return -1, ErrOpen
 		}
 	}
+}
+
+// checkDir applies ADR-0012 to one directory. stickyOK is true only when a
+// further entry below it will itself be verified: in a sticky directory others
+// cannot rename or remove an entry they do not own.
+func checkDir(st *unix.Stat_t, uid uint32, stickyOK bool) error {
+	switch {
+	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
+		return ErrNotDirectory
+	case st.Uid != uid && st.Uid != 0:
+		return ErrUntrustedDir
+	case st.Mode&0o022 != 0 && !(stickyOK && st.Mode&unix.S_ISVTX != 0):
+		return ErrUntrustedDir
+	}
+	return nil
+}
+
+// dir is a held, verified directory.
+type dir struct {
+	fd    int
+	level int // components below "/"
+	st    unix.Stat_t
+}
+
+func (d *dir) verify(uid uint32, stickyOK bool) error {
+	if err := checkDir(&d.st, uid, stickyOK); err != nil {
+		return fmt.Errorf("%w (level %d below /)", err, d.level)
+	}
+	return nil
+}
+
+func openDir(parent int, name string, level int, uid uint32) (*dir, error) {
+	fd, err := openAt(parent, name, unix.O_PATH|unix.O_DIRECTORY)
+	if err != nil {
+		return nil, err
+	}
+	d := &dir{fd: fd, level: level}
+	if err := unix.Fstat(fd, &d.st); err != nil {
+		_ = unix.Close(fd)
+		return nil, ErrOpen
+	}
+	if err := d.verify(uid, true); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	return d, nil
+}
+
+// walk opens "/" and then each name relative to the previous descriptor, so a
+// path replaced after verification is not followed. It returns the deepest
+// directory reached; with allowMissing it stops at the first absent name.
+func walk(names []string, uid uint32, allowMissing bool) (*dir, error) {
+	cur, err := openDir(unix.AT_FDCWD, "/", 0, uid)
+	if err != nil {
+		return nil, err
+	}
+	for i, name := range names {
+		next, err := openDir(cur.fd, name, i+1, uid)
+		if allowMissing && errors.Is(err, ErrNotFound) {
+			break
+		}
+		_ = unix.Close(cur.fd)
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+		afterDir(name)
+	}
+	return cur, nil
 }
 
 func check(st *unix.Stat_t, uid uint32) error {
@@ -56,9 +130,28 @@ func check(st *unix.Stat_t, uid uint32) error {
 }
 
 // Read returns the content of a regular, safely owned file of at most max
-// bytes. The checks apply to the opened descriptor, not to the path.
+// bytes in a trusted directory chain. The file checks apply to the descriptor
+// that is read.
 func Read(path string, max int64) ([]byte, error) {
-	fd, err := open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)
+	parts, err := components(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) == 0 || strings.HasSuffix(path, "/") || strings.HasSuffix(path, "/.") {
+		return nil, ErrNotRegular
+	}
+	uid := uint32(os.Geteuid())
+	parent, err := walk(parts[:len(parts)-1], uid, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(parent.fd) }()
+	// The directory holding the file may not be shared, sticky or not.
+	if err := parent.verify(uid, false); err != nil {
+		return nil, err
+	}
+
+	fd, err := openAt(parent.fd, parts[len(parts)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +162,7 @@ func Read(path string, max int64) ([]byte, error) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, ErrOpen
 	}
-	if err := check(&st, uint32(os.Geteuid())); err != nil {
+	if err := check(&st, uid); err != nil {
 		return nil, err
 	}
 	if st.Size > max {
@@ -86,20 +179,19 @@ func Read(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 
-// CheckNoSymlinks verifies that the existing part of path has no symbolic link.
-func CheckNoSymlinks(path string) error {
-	abs, err := filepath.Abs(path)
+// CheckOutputPath verifies the existing part of a directory path. It is a
+// point-in-time check; holding the descriptor for writing is M1-E work.
+func CheckOutputPath(path string) error {
+	parts, err := components(path)
 	if err != nil {
-		return ErrOpen
+		return err
 	}
-	for {
-		fd, err := open(abs, unix.O_PATH)
-		if err == nil {
-			return unix.Close(fd)
-		}
-		if !errors.Is(err, ErrNotFound) || abs == filepath.Dir(abs) {
-			return err
-		}
-		abs = filepath.Dir(abs)
+	uid := uint32(os.Geteuid())
+	last, err := walk(parts, uid, true)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = unix.Close(last.fd) }()
+	// Reports, or the missing directories for them, will be created here.
+	return last.verify(uid, false)
 }
