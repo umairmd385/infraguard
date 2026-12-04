@@ -1,0 +1,27 @@
+# Invalid: two records with one id
+version: 1
+grants:
+  - id: GR-2026-001
+    activity: baseline
+    network: private
+    assets: [app.corp.example]
+    cidrs: [10.1.0.0/24]
+    activities: [private-baseline]
+    not_before: 2026-12-01T00:00:00Z
+    not_after: 2027-02-28T00:00:00Z
+    approved_by: "Example Approver, role"
+    reference: TICKET-123
+    document: approvals/TICKET-123.txt
+    document_sha256: 90298d34ef49a04512003d486bb6d7be2cebd8143c53faae8871d531dd9b8be6
+  - id: GR-2026-001
+    activity: baseline
+    network: private
+    assets: [app.corp.example]
+    cidrs: [10.1.0.0/24]
+    activities: [private-baseline]
+    not_before: 2026-12-01T00:00:00Z
+    not_after: 2027-02-28T00:00:00Z
+    approved_by: "Example Approver, role"
+    reference: TICKET-123
+    document: approvals/TICKET-123.txt
+    document_sha256: 90298d34ef49a04512003d486bb6d7be2cebd8143c53faae8871d531dd9b8be6

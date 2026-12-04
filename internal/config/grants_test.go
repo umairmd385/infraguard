@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -171,4 +173,29 @@ func FuzzParseGrants(f *testing.F) {
 			seen[g.ID] = true
 		}
 	})
+}
+
+// The shipped example parses and every shipped invalid fixture is refused.
+func TestGrantExampleAndFixtures(t *testing.T) {
+	data, err := os.ReadFile("../../configs/private-baseline/grants.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseGrants(data); err != nil {
+		t.Fatalf("example: %v", err)
+	}
+	files, err := filepath.Glob("testdata/invalid-grants/*.yaml")
+	if err != nil || len(files) != 8 {
+		t.Fatalf("fixtures: %d, %v", len(files), err)
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e *Error
+		if _, err := ParseGrants(data); !errors.As(err, &e) || e.Kind != Invalid {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }

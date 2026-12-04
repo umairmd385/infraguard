@@ -1,0 +1,8 @@
+# Example only: documentation names and private addresses.
+version: 1
+project: {name: example-private, environment: staging}
+scope:
+  domains: [app.corp.example]
+  cidrs: [10.1.0.0/28]
+assessment: {activity: baseline, network: private, modules: [dns, tls, http]}
+authorization: {grants_file: grants.yaml, grant_id: GR-2026-001}

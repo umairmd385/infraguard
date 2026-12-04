@@ -67,3 +67,32 @@ authorization decision reads the inventory: an entry marked `authorized` permits
 and one marked `excluded`, `expired` or `revoked` blocks nothing. To exclude an asset, use
 `scope.exclude_domains` or `exclude_cidrs` or remove it from scope; to revoke or expire
 permission, change the grant. Both are watched during a run (ADR-0006).
+
+## Implementation at M1-B
+Only `baseline` can be authorized; active, passive, repository, cloud and Kubernetes
+authorization are not implemented. Control verification (TXT) is **not performed**.
+
+**Lifecycle.**
+```
+config.Load (read once, digest)
+  -> authz.Authorize: public: scope only | private: grants file, one grant, document
+       -> Snapshot (immutable, private fields, run ID, digests, wall and monotonic origin)
+  -> authz.NewGuard: re-check -> context
+       Check() before each operation and before using its result
+       Watch(): every second and at expiry
+       cancel causes: expired | changed | clock | cancelled | internal | parent
+       a cancelled guard never recovers; a new run is needed
+```
+**Snapshot methods** answer scope questions only. They do not consult time: a caller must
+also hold a live Guard. `ScopePermitsDestination` is not the full destination policy
+(netguard, M1-C). In-process code is not a security boundary (ADR-0011).
+
+**Failures.** Invalid grants file content: exit 2. Authorization not established (file
+missing or unsafe, unknown id, not yet valid, expired, revoked, not covering scope,
+document missing or altered): exit 3. One grant is considered, never merged; each run CIDR
+must lie inside one grant CIDR; every scope domain must be listed.
+
+**Grant fields.** `not_before` and `not_after`: `YYYY-MM-DDTHH:MM:SSZ`, quoted or not.
+`cidrs` required; `assets` may be empty. `ports` forbidden for baseline, a list of integers
+for active. `verification_token` only for active public. Example:
+[configs/private-baseline](../configs/private-baseline/).

@@ -1,6 +1,7 @@
 # InfraGuard (working name)
 
-Status: **pre-release, milestone M1-A.** It validates configuration and checks the host.
+Status: **pre-release, milestone M1-B (awaiting review).** It validates configuration and
+grants, plans offline and checks the host.
 **It performs no assessment and has no network or program-execution capability.**
 
 ```bash
@@ -25,6 +26,15 @@ install -D -m 600 configs/example.yaml "$HOME/infraguard-config/example.yaml"
 ```bash
 ./bin/infraguard validate --config "$HOME/infraguard-config/example.yaml"
 ```
+
+Print an offline plan:
+
+```bash
+./bin/infraguard plan --config "$HOME/infraguard-config/example.yaml"
+```
+
+A private network needs a grant: see [configs/private-baseline](configs/private-baseline/)
+(example values only) and [AUTHORIZATION-MODEL](docs/AUTHORIZATION-MODEL.md).
 
 Exit codes in this build: 0 ok, 1 internal error, 2 invalid configuration or usage,
 3 authorization not established, 6 host requirement unmet.

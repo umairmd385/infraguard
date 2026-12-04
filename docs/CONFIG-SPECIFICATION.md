@@ -52,6 +52,7 @@ secrets: {shodan_api_key_env: ""}
 | Everything else | Optional; the value shown above is the default |
 
 - Explicit `null` is rejected everywhere.
+- The YAML timestamp type is accepted only for grant `not_before` and `not_after`.
 - An empty list means "none", never "all". `modules: []` is an error.
 - At least one in-scope item suited to the activity.
 - Unknown keys, modules, activities, providers, formats and enum values are errors.

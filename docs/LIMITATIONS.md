@@ -30,6 +30,16 @@ Status: design stage; nothing is verified by execution.
 - A failure to write diagnostics alone is not reported separately.
 - arm64 runtime and CI results are unqualified until evidence exists.
 
+## M1-B
+- Only baseline authorization exists. No live domain-control verification.
+- Authorization is checked when `Check` or the watcher runs; a file changed and restored
+  between two checks is not detected.
+- Each check re-reads the files (document up to 10 MiB); cost under load is unmeasured.
+- No component yet performs operations: cancellation is tested with stand-in work only.
+- The public destination refusals are coarse until M1-C.
+- A suspended host is treated as a clock anomaly.
+- A clock already wrong when the run starts is not detected.
+
 ## Not yet decided or proven
 - Sandbox mechanism and whether it can be made reliable unprivileged. **Largest risk**:
   M3 and M4 may not be achievable as designed.

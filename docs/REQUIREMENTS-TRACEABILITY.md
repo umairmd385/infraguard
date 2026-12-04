@@ -98,3 +98,20 @@ are unit, integration, sandbox and CLI tests to be written at the named gate.
 | M1A-M01 | `TestRedactMultiwordAndStructuredSecrets`, `TestSecretAcrossTruncationBoundaryIsRedacted`, `TestOwnDiagnosticsSurviveRedaction` |
 | M1A-M02 | `TestUsageErrorsPrecedeStartupRefusals` |
 | M1A-M03 | `TestDoctorStatesProbeScope` |
+
+## M1-B
+| Requirement | Code | Tests |
+|---|---|---|
+| S01, AT-01 | `authz.Authorize`, `Snapshot` | `TestAuthorizationRefusals`, `TestZeroAndNilSnapshotsDenyEverything` |
+| S02, exact matching | `Snapshot.AllowsName` | `TestScopeIsExactAndExclusionsWin`, `FuzzAllowsName` |
+| Exclusion precedence | `authorize.go`, `snapshot.go` | `TestAuthorizeAppliesExclusionsItself`, `TestScopeIsExactAndExclusionsWin` |
+| S14, AT-04 | snapshot-only targets | `TestScopeIsExactAndExclusionsWin`, `TestPlanCoversScopeAndNothingElse`, `TestSnapshotCannotBeMutated` |
+| Grant schema | `config.ParseGrants` | `TestParseGrants*`, `TestGrantExampleAndFixtures`, `FuzzParseGrants` |
+| AT-02 | window, revocation | `TestAuthorizationRefusals`, `TestExpiryBoundary`, `TestBoundaryStartIsValid` |
+| AT-03 (M1-B part), N21 | `Guard` | `TestAnyFileChangeCancels`, `TestExpiryInterruptsWithoutACheck`, `TestWatch*` |
+| N22 | clock abstraction | `TestClockRollbackCancels`, `TestSmallRollbackCannotExtendExpiry`, `TestForwardJumpAndBeforeStartCancel` |
+| N36 | no inventory input | `TestInventoryHasNoEffect` |
+| Isolation | per-run guard | `TestConcurrentRunsDoNotShareAuthorization` |
+| Cancellation interface | `Guard.Cancel`, parent context | `TestCancelInterfaces`, `TestCancelledGuardStaysCancelled` |
+| F01 `plan`, `validate` | `planner`, `cli` | `TestPlan*`, `TestValidateAndPlanReportAuthorizationAccurately` |
+| ADR-0012 on grants and documents | `safefile` reuse | `TestAuthorizationRefusals` (unsafe, symlink, untrusted directory) |

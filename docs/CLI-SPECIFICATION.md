@@ -47,4 +47,8 @@ immediately, leaving no `report.json`.
 Fatal runtime errors cannot be recovered and may still exit 2, so CI must also require
 `report.json`. `go run` does not preserve exit codes; test the built binary.
 
+**M1-B.** `validate` and `plan` verify grants offline and print what was not verified:
+domain control, destination addresses, resolver, reachability. `plan` lists planned check
+names; none is implemented before M2. Neither resolves a name.
+
 Stdout carries requested output; diagnostics go to stderr; both pass through redaction.
