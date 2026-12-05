@@ -508,16 +508,23 @@ func Inspect(root, runID string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	dir := base + "/" + runID + "/"
-	if _, err := os.Lstat(dir); err != nil {
+	dir := base + "/" + runID
+	// Held once and used for every read below (report, ledger, every
+	// evidence file): two independent safefile.Read calls each re-walk and
+	// re-verify from "/" on their own, so they give no guarantee of seeing
+	// the same directory instance if it were replaced in between. One
+	// OpenDir plus ReadAt against it does (M1E-M03).
+	dirfd, err := safefile.OpenDir(dir)
+	if err != nil {
 		return Result{}, safefile.ErrNotFound
 	}
+	defer func() { _ = unix.Close(dirfd) }()
 	no := func(reason string) (Result, error) { return Result{Reason: reason}, nil }
-	body, err := safefile.Read(dir+reportName, findings.MaxReport)
+	body, err := safefile.ReadAt(dirfd, reportName, findings.MaxReport)
 	if err != nil {
 		return no("no readable report")
 	}
-	ledger, err := safefile.Read(dir+auditName, audit.MaxSize)
+	ledger, err := safefile.ReadAt(dirfd, auditName, audit.MaxSize)
 	if err != nil {
 		return no("no readable audit ledger")
 	}
@@ -541,14 +548,15 @@ func Inspect(root, runID string) (Result, error) {
 	if rep.RunID != runID || head.Seq < 1 || head.Seq > len(log.Hashes) || log.Hashes[head.Seq-1] != head.Hash {
 		return no("report does not belong to this audit ledger")
 	}
-	if !evidenceIntact(dir, ledger) {
+	if !evidenceIntact(dirfd, ledger) {
 		return no("an evidence file is missing or altered")
 	}
 	return Result{Published: true, Digest: digest, Report: &rep}, nil
 }
 
-// evidenceIntact checks every file the verified ledger recorded.
-func evidenceIntact(dir string, ledger []byte) bool {
+// evidenceIntact checks every file the verified ledger recorded, against
+// the same held directory descriptor the report and ledger were read from.
+func evidenceIntact(dirfd int, ledger []byte) bool {
 	br := bufio.NewReader(bytes.NewReader(ledger))
 	for {
 		line, err := br.ReadBytes('\n')
@@ -570,7 +578,7 @@ func evidenceIntact(dir string, ledger []byte) bool {
 		if _, err := fmt.Sscanf(name, "evidence-%06d.json", &n); err != nil || name != fmt.Sprintf("evidence-%06d.json", n) {
 			return false
 		}
-		body, err := safefile.Read(dir+name, 2*findings.MaxEvidence)
+		body, err := safefile.ReadAt(dirfd, name, 2*findings.MaxEvidence)
 		if err != nil {
 			return false
 		}

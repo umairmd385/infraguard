@@ -40,6 +40,36 @@ func TestReadRegularFile(t *testing.T) {
 	}
 }
 
+// A descriptor from OpenDir stays bound to the directory instance it
+// verified, not to the path: replacing the path afterward (a classic TOCTOU
+// move) must not redirect a later ReadAt through it. Two independent Read
+// calls give no such guarantee against each other; this is the property
+// Inspect relies on to read a report, a ledger and every evidence file as
+// one consistent set rather than three separately-walked snapshots
+// (M1E-M03).
+func TestOpenDirStaysBoundAfterThePathIsReplaced(t *testing.T) {
+	d := tempDir(t)
+	write(t, filepath.Join(d, "report.json"), "original", 0o600)
+
+	fd, err := OpenDir(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+
+	// Swap the directory at the same path for an entirely different one,
+	// after the fd was already opened and verified.
+	moved := d + ".orig"
+	must(t, os.Rename(d, moved))
+	must(t, os.Mkdir(d, 0o700))
+	write(t, filepath.Join(d, "report.json"), "replacement", 0o600)
+
+	got, err := ReadAt(fd, "report.json", 100)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("ReadAt followed the path replacement: got %q, %v, want %q", got, err, "original")
+	}
+}
+
 func TestReadRejectsUnsafeInputs(t *testing.T) { // AT-14
 	d := tempDir(t)
 	good := write(t, filepath.Join(d, "good"), "abc", 0o600)

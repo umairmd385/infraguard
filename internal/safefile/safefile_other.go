@@ -7,3 +7,9 @@ func Read(string, int64) ([]byte, error) { return nil, ErrUnsupported }
 
 // CheckOutputPath refuses on unsupported platforms.
 func CheckOutputPath(string) error { return ErrUnsupported }
+
+// OpenDir refuses on unsupported platforms.
+func OpenDir(string) (int, error) { return -1, ErrUnsupported }
+
+// ReadAt refuses on unsupported platforms.
+func ReadAt(int, string, int64) ([]byte, error) { return nil, ErrUnsupported }

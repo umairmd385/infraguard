@@ -150,8 +150,41 @@ func Read(path string, max int64) ([]byte, error) {
 	if err := parent.verify(uid, false); err != nil {
 		return nil, err
 	}
+	return ReadAt(parent.fd, parts[len(parts)-1], max)
+}
 
-	fd, err := openAt(parent.fd, parts[len(parts)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)
+// OpenDir walks and verifies path the same way Read does, and returns the
+// held directory descriptor instead of closing it. A caller that needs
+// several files out of the same directory (M1E-M03: Inspect reading a
+// report, an audit ledger and every evidence file) should hold one fd via
+// OpenDir and read each file with ReadAt against it, rather than calling
+// Read per file: each Read independently re-walks and re-verifies from "/",
+// so two Read calls for "the same" directory give no guarantee they saw the
+// same directory instance if it was replaced between them. One OpenDir
+// plus repeated ReadAt calls does. The caller must close the returned fd.
+func OpenDir(path string) (int, error) {
+	parts, err := components(path)
+	if err != nil {
+		return -1, err
+	}
+	uid := uint32(os.Geteuid())
+	d, err := walk(parts, uid, false)
+	if err != nil {
+		return -1, err
+	}
+	if err := d.verify(uid, false); err != nil {
+		_ = unix.Close(d.fd)
+		return -1, err
+	}
+	return d.fd, nil
+}
+
+// ReadAt is Read's per-file logic, applied to a file by name relative to an
+// already-held, already-verified directory descriptor (from OpenDir),
+// instead of walking a path from "/" again.
+func ReadAt(dirfd int, name string, max int64) ([]byte, error) {
+	uid := uint32(os.Geteuid())
+	fd, err := openAt(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)
 	if err != nil {
 		return nil, err
 	}
