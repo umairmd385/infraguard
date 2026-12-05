@@ -450,6 +450,13 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		return abandon(err)
 	}
 	crash("partial-synced")
+	// Charged now, not only once Publish fully succeeds: the report's bytes
+	// are already durably on disk as the partial file, so every budget
+	// check from here on (the two trailing audit appends included) must
+	// see them. A path that still fails after this point (abandon) already
+	// kills the run permanently, so charging slightly ahead of full success
+	// has no other effect (M1E-H03).
+	r.written += int64(len(body))
 
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
@@ -484,7 +491,6 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	}
 	crash("ended")
 	r.published = true
-	r.written += int64(len(body))
 	return digest, nil
 }
 
@@ -552,6 +558,15 @@ func Inspect(root, runID string) (Result, error) {
 	head := rep.AuditHead
 	if rep.RunID != runID || head.Seq < 1 || head.Seq > len(log.Hashes) || log.Hashes[head.Seq-1] != head.Hash {
 		return no("report does not belong to this audit ledger")
+	}
+	// AuditHead must be exactly the record immediately preceding this
+	// report's own publication announcement, not merely some earlier valid
+	// position in the chain: Publish captures it under the run's lock right
+	// before appending report-publishing, so legitimately it is always
+	// PublishedAt-1. Enforcing that here makes the binding exact rather
+	// than implicit (M1E-H04).
+	if head.Seq != log.PublishedAt-1 {
+		return no("report's audit head is not the record immediately preceding its own publication")
 	}
 	if !evidenceIntact(dirfd, ledger) {
 		return no("an evidence file is missing or altered")

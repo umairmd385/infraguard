@@ -765,6 +765,67 @@ func TestShortWriteFailureStopsAllFurtherGrowth(t *testing.T) {
 	}
 }
 
+// A report whose AuditHead points to some other valid-but-not-immediately-
+// preceding ledger position must be refused: the binding is to the exact
+// record before this report's own publication, not merely any earlier
+// valid one (M1E-H04). This specifically exercises the new exact-adjacency
+// check: the substituted seq/hash pair is a genuinely valid position in
+// the same verified chain, so the pre-existing "exists somewhere" check
+// alone would accept it.
+func TestAuditHeadMustBeExactlyThePrecedingRecord(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	must(t, r.Audit("authorization", map[string]string{"asset": "a.example", "decision": "allowed"}))
+	_, err := r.Publish(report(id('a')))
+	must(t, err)
+	must(t, r.Close())
+
+	ledger, err := os.ReadFile(root + "/" + id('a') + "/" + auditName)
+	must(t, err)
+	var earlier struct {
+		Seq  int    `json:"seq"`
+		Hash string `json:"hash"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(ledger)), "\n") {
+		must(t, json.Unmarshal([]byte(line), &earlier))
+		if earlier.Seq == 1 { // run-start: a real, earlier, valid position
+			break
+		}
+	}
+
+	body, err := os.ReadFile(root + "/" + id('a') + "/" + reportName)
+	must(t, err)
+	var raw map[string]any
+	must(t, json.Unmarshal(body, &raw))
+	raw["audit_head"] = map[string]any{"seq": earlier.Seq, "hash": earlier.Hash}
+	tampered, err := json.Marshal(raw)
+	must(t, err)
+	must(t, os.WriteFile(root+"/"+id('a')+"/"+reportName, tampered, 0o600))
+
+	res, err := Inspect(root, id('a'))
+	must(t, err)
+	if res.Succeeded() || res.Reason == "" {
+		t.Fatalf("audit head pointing at a real but non-adjacent chain position was accepted: %+v", res)
+	}
+}
+
+// The report's own bytes must be charged against the disk budget before
+// the publication-related audit appends (report-publishing, run-end) are
+// checked against it, not only once Publish fully returns (M1E-H03).
+func TestReportBytesAreChargedBeforeTrailingAuditAppends(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	rep := report(id('a'))
+	body, err := json.Marshal(rep)
+	must(t, err)
+	// Leave only enough room for the report body itself, none for the two
+	// trailing audit records that must follow it.
+	r.limits.disk = r.diskUsed() + int64(len(body))
+	if _, err := r.Publish(rep); !errors.Is(err, ErrBudget) {
+		t.Fatalf("got %v, want ErrBudget: trailing audit growth should have been refused once the report's own bytes were charged", err)
+	}
+}
+
 func TestOrdinaryAuditAppendRespectsTheDiskBudget(t *testing.T) {
 	root := rootDir(t)
 	r := create(t, root, id('a'))
