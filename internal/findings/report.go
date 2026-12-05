@@ -111,9 +111,19 @@ func (r Report) Validate() error {
 		return ErrReport
 	}
 	for k, v := range r.Digests {
-		if k == "" || (v != "" && !sha256Hex.MatchString(v)) {
+		if k == "" || !sha256Hex.MatchString(v) {
 			return ErrReport
 		}
+	}
+	// The configuration digest is universally required (FINDINGS-SCHEMA: the
+	// report envelope carries "config, grant and document digests"); every
+	// run has a config, so authz.Snapshot.Digests always includes it. The
+	// grant digest is conditional (only private/grant-bearing runs apply
+	// one; see authz.applyGrant) and which document digests a specific
+	// authorized run requires is plan-dependent — both are left to M1-D,
+	// which has visibility into the run's authorized type and plan.
+	if _, ok := r.Digests["config"]; !ok {
+		return ErrReport
 	}
 	if r.AuditHead.Seq < 0 || (r.AuditHead.Seq > 0 && !sha256Hex.MatchString(r.AuditHead.Hash)) ||
 		(r.AuditHead.Seq == 0 && r.AuditHead.Hash != "") {

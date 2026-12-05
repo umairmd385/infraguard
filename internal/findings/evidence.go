@@ -138,8 +138,16 @@ func (e Evidence) Verify() error {
 	if !ok || len(e.Data) == 0 || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
 		return ErrEvidence
 	}
-	for k := range e.Data {
+	for k, v := range e.Data {
 		if !slices.Contains(allowed, k) {
+			return ErrEvidence
+		}
+		// clean is idempotent on content that already passed through it:
+		// a value clean() would still change was never actually
+		// sanitized, whatever digest was computed over it. This is the
+		// same check NewEvidence's own output already satisfies, applied
+		// again at the persistence boundary rather than trusted on faith.
+		if !e.Truncated && clean(v) != v {
 			return ErrEvidence
 		}
 	}
@@ -152,6 +160,12 @@ func (e Evidence) Verify() error {
 	if e.Type == "http_header" {
 		name := strings.ToLower(strings.TrimSpace(e.Data["name"]))
 		if slices.Contains(refusedHeaders, name) {
+			return ErrEvidence
+		}
+		// A header name NewEvidence would have redacted must still carry
+		// its redaction marker, not the live value: redaction is not
+		// optional just because a caller built the record by hand.
+		if secretHeader.MatchString(name) && e.Data["value"] != "[REDACTED]" {
 			return ErrEvidence
 		}
 	}

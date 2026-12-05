@@ -77,8 +77,9 @@ func report(runID string) findings.Report {
 		SchemaVersion: findings.SchemaVersion, ToolVersion: "test", RunID: runID,
 		Activity: "baseline", Network: "public",
 		Modules: []string{"dns"}, NotAssessed: []string{"email", "tls", "http"},
-		Policy: findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
-		Start:  now(), End: now(),
+		Policy:  findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
+		Digests: map[string]string{"config": strings.Repeat("0", 64)},
+		Start:   now(), End: now(),
 		Execution: "complete", Outcome: "no_findings",
 		Coverage: findings.Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
 		Checks:   []findings.Check{{ID: "dns.resolution", Version: "1", Target: "a.example", State: findings.Pass, Mandatory: true}},
@@ -739,6 +740,31 @@ func TestReservationAccountingReleasedOnConfirmedRemoval(t *testing.T) {
 // evidence and report writes: it must not be able to grow storage past the
 // configured limit just because only AddEvidence/Publish had an explicit
 // pre-check (M1E-H03-A).
+// A short write can leave bytes on disk that r.written never advances past
+// (M1E-H03-C): the counter only advances on a confirmed-complete write. This
+// proves the actual mitigation — the run fails closed on the very first
+// short write and nothing can grow the directory any further afterward, so
+// the unaccounted remainder cannot accumulate across repeated operations.
+func TestShortWriteFailureStopsAllFurtherGrowth(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	inject(t, "write", "evidence-000001.json", true) // short write, not a clean failure
+	if err := r.AddEvidence(evidence(t, "x")); err == nil {
+		t.Fatal("short write on evidence was not reported as a failure")
+	}
+	// From here the run must be permanently dead: no further operation may
+	// add even one more byte, however small, regardless of type.
+	if err := r.Audit("handle", map[string]string{"asset": "a.example"}); err == nil {
+		t.Error("Audit succeeded after a short-write failure")
+	}
+	if err := r.AddEvidence(evidence(t, "y")); err == nil {
+		t.Error("AddEvidence succeeded after a short-write failure")
+	}
+	if _, err := r.Publish(report(id('a'))); err == nil {
+		t.Error("Publish succeeded after a short-write failure")
+	}
+}
+
 func TestOrdinaryAuditAppendRespectsTheDiskBudget(t *testing.T) {
 	root := rootDir(t)
 	r := create(t, root, id('a'))

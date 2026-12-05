@@ -181,9 +181,15 @@ func TestLimitKeepsRoomForTheFinalRecords(t *testing.T) { // RESOURCE-LIMITS
 	if !errors.Is(err, ErrFull) || f.Len() > 4096-1500 {
 		t.Fatalf("err=%v size=%d", err, f.Len())
 	}
-	for _, typ := range []string{"report-publishing", "run-end"} {
-		if err := l.Append(typ, map[string]string{"sha256": strings.Repeat("1", 64)}); err != nil {
-			t.Fatalf("%s: %v", typ, err)
+	for _, rec := range []struct {
+		typ  string
+		data map[string]string
+	}{
+		{"report-publishing", map[string]string{"sha256": strings.Repeat("1", 64)}},
+		{"run-end", map[string]string{"sha256": strings.Repeat("1", 64), "execution": "complete"}},
+	} {
+		if err := l.Append(rec.typ, rec.data); err != nil {
+			t.Fatalf("%s: %v", rec.typ, err)
 		}
 	}
 	if _, err := Verify(strings.NewReader(f.String())); err != nil || f.Len() > 4096 {

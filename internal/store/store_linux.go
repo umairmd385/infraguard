@@ -69,6 +69,17 @@ type Run struct {
 // evidence and report bytes (r.written), and the terminal-space reservation
 // while it is still held. One effective budget (r.limits.disk) spans all of
 // it; nothing here may be charged against a separate, uncounted allowance.
+//
+// A short or partial write (M1E-H03-C) can leave bytes physically on disk
+// that r.written/the ledger's own size counter never advances past, since
+// the counters only advance on confirmed-successful completion. This is
+// bounded, not eliminated: writeAll/syncOrFail/the ledger's write() all
+// treat any such failure as permanent (r.fail / l.err), and B02's fail-closed
+// Audit plus the pre-write budget checks here mean no further growth can
+// follow a short write — the unaccounted remainder is capped at one
+// in-flight write (at most MaxLine for a ledger record, MaxEvidence/one
+// report body otherwise), not an accumulating gap. See
+// TestShortWriteFailureStopsAllFurtherGrowth.
 func (r *Run) diskUsed() int64 {
 	used := r.written + r.ledger.Size()
 	if r.reserved {
@@ -522,6 +533,9 @@ func Inspect(root, runID string) (Result, error) {
 	rep, err := findings.Decode(body)
 	if err != nil {
 		return no("report is invalid or of an unsupported version")
+	}
+	if log.Execution != rep.Execution {
+		return no("audit ledger's terminal execution state disagrees with the report")
 	}
 	head := rep.AuditHead
 	if rep.RunID != runID || head.Seq < 1 || head.Seq > len(log.Hashes) || log.Hashes[head.Seq-1] != head.Hash {

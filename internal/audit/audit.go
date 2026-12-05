@@ -42,6 +42,11 @@ var (
 		"subprocess", "cancellation", "evidence", "error", "report-publishing", "run-end"}
 	// These may use the reserved space.
 	terminal = []string{"cancellation", "report-publishing", "run-end"}
+	// executionStates mirrors findings.Report's Execution vocabulary
+	// (complete, incomplete, aborted): the audit package does not import
+	// findings, to keep the ledger's own dependency graph minimal, but a
+	// run-end record's "execution" value must still be one of them.
+	executionStates = []string{"complete", "incomplete", "aborted"}
 	key      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	runIDs   = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	genesis  = strings.Repeat("0", 64)
@@ -199,6 +204,7 @@ type Summary struct {
 	Hashes    []string // by sequence number, from 1
 	Published string   // report digest announced before publication
 	Ended     bool     // run-end follows, with the same digest
+	Execution string   // the run-end's own recorded execution state
 }
 
 // Verify reads a whole ledger and checks its form, order and chain.
@@ -243,10 +249,16 @@ func Verify(in io.Reader) (Summary, error) {
 			// match the announced publication is a lifecycle violation, not
 			// merely an unended run: reject the whole ledger rather than
 			// silently reporting Ended=false and continuing to parse past it.
-			if s.Published == "" || r.Data["sha256"] != s.Published {
+			// Its execution field is captured so the caller can bind it
+			// against the published report's own Execution: the ledger and
+			// the report must agree on how the run ended, not merely both
+			// independently verify.
+			if s.Published == "" || r.Data["sha256"] != s.Published ||
+				!slices.Contains(executionStates, r.Data["execution"]) {
 				return Summary{}, ErrTampered
 			}
 			s.Ended = true
+			s.Execution = r.Data["execution"]
 		}
 		s.Records, s.Head, prev = r.Seq, r.Hash, r.Hash
 		s.Hashes = append(s.Hashes, r.Hash)
