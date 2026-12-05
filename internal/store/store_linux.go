@@ -212,7 +212,11 @@ func (r *Run) append(typ string, data map[string]string) error {
 	return r.fail(ErrWrite)
 }
 
-// Audit durably records an event.
+// Audit durably records an ordinary operational event. It fails closed once
+// the run has suffered a permanent persistence failure or been cancelled: a
+// successful call here must never be read as permission to continue a run
+// that has already stopped. Terminal failure evidence is recorded separately
+// by Publish, never through this method.
 func (r *Run) Audit(typ string, data map[string]string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -221,6 +225,10 @@ func (r *Run) Audit(typ string, data map[string]string) error {
 		return ErrClosed
 	case r.published:
 		return ErrPublished
+	case r.err != nil:
+		return r.err
+	case r.ctx.Err() != nil:
+		return context.Cause(r.ctx)
 	case typ == "report-publishing" || typ == "run-end" || typ == "evidence":
 		return audit.ErrRecord // written only by this package
 	}
@@ -338,6 +346,18 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	if err := rep.Validate(); err != nil {
 		return "", err
 	}
+	// Standalone evidence (r.evidenced, persisted as separate files) and
+	// evidence embedded in findings share one approved 32 MiB-per-run
+	// ceiling (RESOURCE-LIMITS); each has its own independent budget
+	// upstream (AddEvidence, Collector.Add), but only here are both visible
+	// together, so the aggregate is enforced at this single choke point.
+	embedded := int64(0)
+	for _, f := range rep.Findings {
+		embedded += int64(f.EvidenceSize())
+	}
+	if r.evidenced+embedded > findings.MaxEvidenceTotal {
+		return "", findings.ErrReport
+	}
 	body, err := json.Marshal(rep)
 	if err != nil {
 		return "", findings.ErrReport
@@ -347,7 +367,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		if err := rep.Validate(); err != nil {
 			return "", err
 		}
-		if body, err = json.Marshal(rep); err != nil || int64(len(body)) > findings.MaxReport {
+		if body, err = json.Marshal(rep); err != nil || int64(len(body)) > r.limits.report {
 			return "", findings.ErrReport
 		}
 	}
@@ -385,6 +405,18 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
+	// Commit point: once report-publishing is durably appended, the run is
+	// announced and cancellation afterward cannot retract it. A complete
+	// report must not cross this point if the run failed or was cancelled
+	// while serialization, writing or syncing the partial file was under way.
+	if rep.Execution == "complete" {
+		if r.err != nil {
+			return abandon(r.err)
+		}
+		if r.parent.Err() != nil {
+			return abandon(ErrNotComplete)
+		}
+	}
 	if err := r.append("report-publishing", map[string]string{"sha256": digest}); err != nil {
 		return abandon(err)
 	}
@@ -466,7 +498,7 @@ func Inspect(root, runID string) (Result, error) {
 	if !evidenceIntact(dir, ledger) {
 		return no("an evidence file is missing or altered")
 	}
-	return Result{Complete: true, Digest: digest, Report: &rep}, nil
+	return Result{Published: true, Digest: digest, Report: &rep}, nil
 }
 
 // evidenceIntact checks every file the verified ledger recorded.

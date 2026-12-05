@@ -105,9 +105,9 @@ func TestQualifyResourceLimits(t *testing.T) {
 		(after.TotalAlloc-before.TotalAlloc)>>20)
 	start = time.Now()
 	res := inspect(t, root, id('a'))
-	t.Logf("inspect: complete=%v in %s; process peak RSS %s", res.Complete, time.Since(start), peakRSS())
-	if !res.Complete || res.Succeeded() || info.Size() > findings.MaxReport || r.written > MaxDisk {
-		t.Fatalf("complete=%v reason=%q", res.Complete, res.Reason)
+	t.Logf("inspect: complete=%v in %s; process peak RSS %s", res.Published, time.Since(start), peakRSS())
+	if !res.Published || res.Succeeded() || info.Size() > findings.MaxReport || r.written > MaxDisk {
+		t.Fatalf("complete=%v reason=%q", res.Published, res.Reason)
 	}
 }
 

@@ -63,6 +63,32 @@ func TestEvidenceCaptureIsAllowlisted(t *testing.T) {
 	}
 }
 
+// A correctly hashed Evidence built by hand, outside NewEvidence, or a
+// captured Evidence whose mutable Data map was altered afterward and
+// rehashed to match, must still fail Verify: a matching digest only proves
+// internal consistency, not that the content passed through the capture and
+// redaction contract (M1E-B01).
+func TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify(t *testing.T) {
+	ok, err := NewEvidence("http_header", map[string]string{"name": "Server", "value": "nginx"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	disallowedField := ok
+	disallowedField.Data = map[string]string{"name": "Server", "value": "nginx", "body": "leak"}
+	disallowedField.SHA256 = disallowedField.digest()
+	if err := disallowedField.Verify(); !errors.Is(err, ErrEvidence) {
+		t.Errorf("disallowed field: got %v, want ErrEvidence", err)
+	}
+
+	refusedHeader := ok
+	refusedHeader.Data = map[string]string{"name": "authorization", "value": "Bearer x"}
+	refusedHeader.SHA256 = refusedHeader.digest()
+	if err := refusedHeader.Verify(); !errors.Is(err, ErrEvidence) {
+		t.Errorf("refused header: got %v, want ErrEvidence", err)
+	}
+}
+
 func TestSecretsNeverSurviveCapture(t *testing.T) { // AT-17
 	const s = "SEEDSECRET123"
 	for _, data := range []map[string]string{

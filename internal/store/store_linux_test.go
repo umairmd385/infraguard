@@ -100,7 +100,7 @@ func inspect(t *testing.T, root, runID string) Result {
 
 func incomplete(t *testing.T, root, runID, label string) {
 	t.Helper()
-	if res := inspect(t, root, runID); res.Complete || res.Succeeded() || res.Reason == "" {
+	if res := inspect(t, root, runID); res.Published || res.Succeeded() || res.Reason == "" {
 		t.Errorf("%s: reported as complete: %+v", label, res)
 	}
 }
@@ -141,7 +141,7 @@ func TestPublishedRunIsCompleteAndPrivate(t *testing.T) {
 		}
 	}
 	res := inspect(t, root, id('a'))
-	if !res.Complete || !res.Succeeded() || res.Digest != digest || res.Report.AuditHead.Seq == 0 {
+	if !res.Published || !res.Succeeded() || res.Digest != digest || res.Report.AuditHead.Seq == 0 {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -160,7 +160,7 @@ func TestAbortedReportIsCompleteButNotSuccess(t *testing.T) {
 	must(t, r.Audit("cancellation", map[string]string{"cause": "signal"}))
 	_, err = r.Publish(aborted(id('a')))
 	must(t, err)
-	if res := inspect(t, root, id('a')); !res.Complete || res.Succeeded() {
+	if res := inspect(t, root, id('a')); !res.Published || res.Succeeded() {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -515,7 +515,7 @@ func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
 	_, err = r.Publish(big)
 	must(t, err)
 	res := inspect(t, root, id('c'))
-	if !res.Complete || res.Succeeded() || res.Report.Execution != "incomplete" ||
+	if !res.Published || res.Succeeded() || res.Report.Execution != "incomplete" ||
 		res.Report.Coverage.Status != "insufficient" || len(res.Report.Checks) != 0 {
 		t.Fatalf("%+v", res.Report)
 	}
@@ -539,7 +539,7 @@ func TestAuditFullStopsTheRunButAllowsAnIncompleteReport(t *testing.T) {
 	}
 	_, err = r.Publish(aborted(id('a')))
 	must(t, err)
-	if res := inspect(t, root, id('a')); !res.Complete || res.Succeeded() {
+	if res := inspect(t, root, id('a')); !res.Published || res.Succeeded() {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -620,7 +620,7 @@ func TestKilledProcessNeverLooksComplete(t *testing.T) {
 		res := inspect(t, root, id('a'))
 		// Only after the end record is durable may it count.
 		if res.Succeeded() != (stage == "ended") {
-			t.Errorf("killed at %s: complete=%v reason=%q", stage, res.Complete, res.Reason)
+			t.Errorf("killed at %s: complete=%v reason=%q", stage, res.Published, res.Reason)
 		}
 	}
 }

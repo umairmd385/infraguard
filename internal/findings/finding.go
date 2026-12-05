@@ -205,6 +205,11 @@ func (f Finding) evidenceSize() int {
 	return n
 }
 
+// EvidenceSize is the encoded size of a finding's embedded evidence data, so
+// that a report's aggregate evidence budget (standalone files plus embedded
+// evidence; RESOURCE-LIMITS) can be accounted for from outside this package.
+func (f Finding) EvidenceSize() int { return f.evidenceSize() }
+
 // Collector gathers findings within the limits and counts the rest.
 type Collector struct {
 	list     []Finding

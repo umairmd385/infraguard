@@ -84,7 +84,11 @@ None open. Approved by the owner 2026-12-04:
 - Process crashes were tested by killing a process; **power loss and device caching were not
   tested**. Disk-full and fsync errors are injected, apart from a file-size-limit write error.
 - Reports are not encrypted; removal is not secure erasure.
-- The reserved space can be taken by other processes once released.
+- The filesystem check accepts the magic value shared by ext2, ext3 and ext4; only ext4 has
+  actually been crash-qualified (process-kill tests). Running on ext2 or ext3 is accepted but
+  **not** independently qualified.
+- The reserved space is a best-effort mechanism, not a guarantee: once released for the final
+  writes, another process on the same filesystem can consume it before those writes land.
 - A renamed report root keeps receiving the run's files; nothing is redirected.
 - Leftover incomplete run directories are never removed automatically.
 - Writing evidence costs several fsyncs per item (about 5 ms each here).

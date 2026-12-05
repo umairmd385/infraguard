@@ -45,17 +45,25 @@ var (
 
 var runIDs = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// Result is what a run directory can be shown to contain.
+// Result is what a run directory can be shown to contain. Publication
+// completeness and assessment completeness are distinct concepts: a run can
+// be fully, verifiably published while describing an aborted or incomplete
+// assessment. Use Succeeded, not Published, to ask whether the assessment
+// itself ran to completion.
 type Result struct {
-	// Complete: a report was published, matches the audit ledger, and every
-	// recorded evidence file is intact. It says nothing about the run's success.
-	Complete bool
-	Reason   string // why not
-	Digest   string
-	Report   *findings.Report
+	// Published: a report was published, matches the audit ledger, and every
+	// recorded evidence file is intact. It says nothing about the run's
+	// success or whether the assessment it describes completed.
+	Published bool
+	Reason    string // why not
+	Digest    string
+	Report    *findings.Report
 }
 
-// Succeeded is true only for a verified report of a complete execution.
+// Succeeded is true only for a verified, published report whose assessment
+// execution itself completed (Report.Execution == "complete"). A verified
+// published report of an aborted or incomplete run is Published but not
+// Succeeded.
 func (r Result) Succeeded() bool {
-	return r.Complete && r.Report != nil && r.Report.Execution == "complete"
+	return r.Published && r.Report != nil && r.Report.Execution == "complete"
 }

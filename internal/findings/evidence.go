@@ -117,10 +117,26 @@ func (e Evidence) digest() string {
 	return hex.EncodeToString(h[:])
 }
 
-// Verify checks that the record is within bounds and matches its hash.
+// Verify checks that the record is within bounds, matches its hash, and still
+// obeys the capture contract enforced by NewEvidence: a correct digest proves
+// only that Data matches what was hashed, not that Data passed through
+// allowlisting and header redaction. A caller holding a mutated Evidence with
+// a freshly recomputed SHA256 must still be refused here.
 func (e Evidence) Verify() error {
-	if _, ok := evidenceFields[e.Type]; !ok || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
+	allowed, ok := evidenceFields[e.Type]
+	if !ok || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
 		return ErrEvidence
+	}
+	for k := range e.Data {
+		if !slices.Contains(allowed, k) {
+			return ErrEvidence
+		}
+	}
+	if e.Type == "http_header" {
+		name := strings.ToLower(strings.TrimSpace(e.Data["name"]))
+		if slices.Contains(refusedHeaders, name) {
+			return ErrEvidence
+		}
 	}
 	return nil
 }

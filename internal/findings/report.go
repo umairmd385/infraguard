@@ -25,6 +25,16 @@ var (
 	runID         = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	modules       = []string{"dns", "email", "tls", "http"}
 	notApplicable = []string{"no_mx", "no_https_listener_declared", "asset_kind"}
+	sha256Hex     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+	// Closed vocabularies (M1E-H02): the same sets CONFIG and AUTHZ accept,
+	// flattened. Which activity/network pairings are mutually valid is a
+	// planning-time concern decided before a run starts (CONFIG, AUTHZ) and
+	// is not re-derived here.
+	activities = []string{"passive", "baseline", "active", "repository"}
+	networks   = []string{"public", "private", "provider", "offline"}
+	failOns    = []string{"never", "low", "medium", "high", "critical", "info"}
+	minConfs   = []string{"low", "medium", "high"}
 )
 
 // Check is one planned check and how it ended.
@@ -89,9 +99,22 @@ func conclusive(s State) bool { return s == Pass || s == Fail || s == Warning }
 // Deciding the summary is the supervisor's work (M1-D).
 func (r Report) Validate() error {
 	if !runID.MatchString(r.RunID) || r.SchemaVersion != SchemaVersion || r.ToolVersion == "" ||
-		r.Activity == "" || r.Network == "" || r.Start.IsZero() || r.End.Before(r.Start) ||
+		!slices.Contains(activities, r.Activity) || !slices.Contains(networks, r.Network) ||
+		r.Start.IsZero() || r.End.Before(r.Start) ||
 		len(r.Checks) > maxChecks || len(r.Findings) > MaxFindings ||
-		r.Omitted.Findings < 0 || r.Omitted.Evidence < 0 {
+		r.Omitted.Findings < 0 || r.Omitted.Evidence < 0 ||
+		!slices.Contains(failOns, r.Policy.FailOn) || !slices.Contains(minConfs, r.Policy.FailOnMinConfidence) ||
+		r.Policy.MinConclusiveRatio < 0 || r.Policy.MinConclusiveRatio > 1 ||
+		math.IsNaN(r.Policy.MinConclusiveRatio) {
+		return ErrReport
+	}
+	for k, v := range r.Digests {
+		if k == "" || (v != "" && !sha256Hex.MatchString(v)) {
+			return ErrReport
+		}
+	}
+	if r.AuditHead.Seq < 0 || (r.AuditHead.Seq > 0 && !sha256Hex.MatchString(r.AuditHead.Hash)) ||
+		(r.AuditHead.Seq == 0 && r.AuditHead.Hash != "") {
 		return ErrReport
 	}
 	// Every baseline module is accounted for, assessed or not.
@@ -190,7 +213,7 @@ func (r Report) Validate() error {
 			return ErrReport
 		}
 	case "undetermined":
-		if len(r.Findings) > 0 {
+		if len(r.Findings) > 0 || r.Omitted.Findings > 0 {
 			return ErrReport
 		}
 	default:

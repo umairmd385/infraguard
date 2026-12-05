@@ -194,6 +194,34 @@ func TestLimitKeepsRoomForTheFinalRecords(t *testing.T) { // RESOURCE-LIMITS
 	}
 }
 
+// A run-end whose digest does not match the announced publication is a
+// lifecycle violation: the whole ledger must be rejected, not merely
+// reported as unended while later records are still parsed (M1E-H04).
+func TestMismatchedRunEndDigestIsTampered(t *testing.T) {
+	f, l := ledger(t)
+	if err := l.Append("report-publishing", map[string]string{"sha256": strings.Repeat("1", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append("run-end", map[string]string{"execution": "complete", "sha256": strings.Repeat("2", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(strings.NewReader(f.String())); !errors.Is(err, ErrTampered) {
+		t.Fatalf("mismatched run-end digest: got %v, want ErrTampered", err)
+	}
+}
+
+// A run-end with no prior report-publishing record is equally a lifecycle
+// violation, not merely an unended run.
+func TestRunEndWithoutPublicationIsTampered(t *testing.T) {
+	f, l := ledger(t)
+	if err := l.Append("run-end", map[string]string{"execution": "aborted", "sha256": strings.Repeat("1", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(strings.NewReader(f.String())); !errors.Is(err, ErrTampered) {
+		t.Fatalf("run-end without publication: got %v, want ErrTampered", err)
+	}
+}
+
 func FuzzVerify(f *testing.F) {
 	f.Add("")
 	f.Add("{}\n")

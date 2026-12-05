@@ -230,7 +230,15 @@ func Verify(in io.Reader) (Summary, error) {
 			}
 			s.Published = r.Data["sha256"]
 		case "run-end":
-			s.Ended = s.Published != "" && r.Data["sha256"] == s.Published
+			// A run-end record is always terminal (enforced above via
+			// s.Ended on the next iteration). One whose digest does not
+			// match the announced publication is a lifecycle violation, not
+			// merely an unended run: reject the whole ledger rather than
+			// silently reporting Ended=false and continuing to parse past it.
+			if s.Published == "" || r.Data["sha256"] != s.Published {
+				return Summary{}, ErrTampered
+			}
+			s.Ended = true
 		}
 		s.Records, s.Head, prev = r.Seq, r.Hash, r.Hash
 		s.Hashes = append(s.Hashes, r.Hash)
