@@ -670,9 +670,48 @@ func TestReservationReleaseFailureDoesNotBlockPublication(t *testing.T) {
 	if _, err := r.Publish(report(id('a'))); err != nil {
 		t.Fatalf("publish failed despite reservation-release being best-effort: %v", err)
 	}
+	// An uncertain unlink failure must keep the reservation charged against
+	// the budget: release accounting is a safety property, not merely a
+	// bookkeeping detail freed on every best-effort attempt (M1E-H03-B).
+	if !r.reserved {
+		t.Error("reservation accounting released despite an unlink failure that was not ENOENT")
+	}
 	must(t, r.Close())
 	if res := inspect(t, root, id('a')); !res.Succeeded() {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// A successful unlink, or one that finds the reservation already gone,
+// correctly releases the accounting (the other half of M1E-H03-B).
+func TestReservationAccountingReleasedOnConfirmedRemoval(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	old := unlinkAt
+	t.Cleanup(func() { unlinkAt = old })
+	unlinkAt = func(dirfd int, name string) error { return unix.ENOENT }
+	if _, err := r.Publish(report(id('a'))); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+	if r.reserved {
+		t.Error("reservation accounting retained despite a confirmed-absent (ENOENT) unlink result")
+	}
+	must(t, r.Close())
+}
+
+// An ordinary audit append must respect the same aggregate disk budget as
+// evidence and report writes: it must not be able to grow storage past the
+// configured limit just because only AddEvidence/Publish had an explicit
+// pre-check (M1E-H03-A).
+func TestOrdinaryAuditAppendRespectsTheDiskBudget(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	r.limits.disk = r.diskUsed() // already at budget: no more room at all
+	if err := r.Audit("handle", map[string]string{"asset": "a.example"}); !errors.Is(err, ErrBudget) {
+		t.Fatalf("got %v, want ErrBudget", err)
+	}
+	if err := r.Err(); !errors.Is(err, ErrBudget) {
+		t.Fatalf("run not marked failed: %v", err)
 	}
 }
 

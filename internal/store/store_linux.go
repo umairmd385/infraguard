@@ -219,8 +219,16 @@ func (r *Run) fail(err error) error {
 }
 
 // append records an event; any failure other than a malformed record stops the
-// run. The caller holds the lock.
+// run. The caller holds the lock. audit.MaxLine is a conservative bound on
+// one encoded record: using it here, before the write, keeps every audit
+// append inside the same aggregate disk budget that AddEvidence and Publish
+// already enforce for their own writes, rather than only catching an
+// overrun once the ledger package's own (separate, per-ledger-file) limit is
+// hit.
 func (r *Run) append(typ string, data map[string]string) error {
+	if r.diskUsed()+audit.MaxLine > r.limits.disk {
+		return r.fail(ErrBudget)
+	}
 	err := r.ledger.Append(typ, data)
 	if err == nil || errors.Is(err, audit.ErrRecord) {
 		return err
@@ -396,9 +404,13 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	if !sameEntry(r.root, r.id, r.dir, 0) || !sameEntry(r.dir, auditName, r.audit, 1) {
 		return "", r.fail(ErrReplaced)
 	}
-	// Free the reserved space for the final writes.
-	_ = unlinkAt(int(r.dir.Fd()), reserveName)
-	r.reserved = false
+	// Free the reserved space for the final writes. Accounting (r.reserved)
+	// is only cleared once removal is confirmed, successful or the file was
+	// already gone; an uncertain failure keeps the allocation charged
+	// against the budget, since it may still occupy the disk.
+	if err := unlinkAt(int(r.dir.Fd()), reserveName); err == nil || errors.Is(err, unix.ENOENT) {
+		r.reserved = false
+	}
 
 	f, err := createFile(r.dir, partialName)
 	if err != nil {
