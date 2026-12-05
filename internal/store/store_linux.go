@@ -263,12 +263,17 @@ func (r *Run) Audit(typ string, data map[string]string) error {
 		return ErrClosed
 	case r.published:
 		return ErrPublished
+	case typ == "report-publishing" || typ == "run-end" || typ == "evidence":
+		return audit.ErrRecord // written only by this package
+	case typ == "cancellation":
+		// The one ordinary type allowed to describe why the run stopped,
+		// even after it has: this is the controlled terminal failure
+		// recording the fail-closed guard below must not also block, or a
+		// cancelled run could never durably record its own cancellation.
 	case r.err != nil:
 		return r.err
 	case r.ctx.Err() != nil:
 		return context.Cause(r.ctx)
-	case typ == "report-publishing" || typ == "run-end" || typ == "evidence":
-		return audit.ErrRecord // written only by this package
 	}
 	return r.append(typ, data)
 }
