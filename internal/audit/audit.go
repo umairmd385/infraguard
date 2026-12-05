@@ -47,9 +47,9 @@ var (
 	// findings, to keep the ledger's own dependency graph minimal, but a
 	// run-end record's "execution" value must still be one of them.
 	executionStates = []string{"complete", "incomplete", "aborted"}
-	key      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	runIDs   = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	genesis  = strings.Repeat("0", 64)
+	key             = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	runIDs          = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	genesis         = strings.Repeat("0", 64)
 )
 
 type record struct {
