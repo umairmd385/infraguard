@@ -1,0 +1,62 @@
+name: qualify
+on:
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Duration per fuzz target (e.g. 3m, 10m)"
+        default: "3m"
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+jobs:
+  qualify:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+
+      - name: Record environment
+        run: |
+          uname -a
+          go version
+          df -hT / || df -h /
+          stat -f -c 'root fstype=%T' / || true
+
+      - name: Full build, vet, race suite
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Repeated storage and authorization tests (flake/race surfacing)
+        run: go test -race -count=20 ./internal/store/... ./internal/authz/...
+
+      - name: Opt-in real-filesystem, crash-kill and cross-process qualification
+        run: |
+          INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
+            go test -race ./internal/store/... -v -timeout 30m
+
+      - name: govulncheck (pinned, matching ci.yml)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Full fuzz campaigns (all six targets)
+        run: |
+          set -e
+          FUZZTIME="${{ inputs.fuzztime || '3m' }}"
+          go test ./internal/audit    -run '^$' -fuzz '^FuzzVerify$'       -fuzztime "$FUZZTIME"
+          go test ./internal/findings -run '^$' -fuzz '^FuzzDecode$'       -fuzztime "$FUZZTIME"
+          go test ./internal/hostname -run '^$' -fuzz '^FuzzCanonical$'   -fuzztime "$FUZZTIME"
+          go test ./internal/config   -run '^$' -fuzz '^FuzzParse$'        -fuzztime "$FUZZTIME"
+          go test ./internal/config   -run '^$' -fuzz '^FuzzParseGrants$' -fuzztime "$FUZZTIME"
+          go test ./internal/authz    -run '^$' -fuzz '^FuzzAllowsName$'  -fuzztime "$FUZZTIME"
