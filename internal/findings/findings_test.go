@@ -312,6 +312,32 @@ func TestReportInvariants(t *testing.T) { // S20, ADR-0008
 // silently with "last one wins": that would let an attacker-controlled
 // duplicate disagree with the field everything else (Validate included)
 // reasoned about (M1E-H02).
+// A fuzzer found that duplicateOrAliasedKey's recursion, unbounded by depth
+// or total work, let an adversarial input (either very deeply nested or
+// very wide but shallow — both trivially within MaxReport's size cap) hang
+// Decode for many seconds instead of rejecting it quickly. Both shapes must
+// resolve well inside a short timeout (M1E-H02).
+func TestDecodeResolvesQuicklyOnAdversarialShapes(t *testing.T) {
+	cases := map[string]string{
+		"deeply nested": `{"digests":` + strings.Repeat("[", 2000000) + strings.Repeat("]", 2000000) + `}`,
+		"very wide":     `{"digests":{` + strings.Repeat(`"k":"v",`, 500000) + `"k":"v"}}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = Decode([]byte(body))
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Decode did not return within 5s")
+			}
+		})
+	}
+}
+
 func TestDecodeRefusesDuplicateJSONKeys(t *testing.T) {
 	r := valid(t)
 	data, err := json.Marshal(r)

@@ -264,11 +264,50 @@ func structFields(rt reflect.Type) map[string]reflect.Type {
 // Evidence's Data) are intentionally checked for exact duplicates only:
 // they are not struct fields and folding their case would change what they
 // mean, which the schema never asked for.
-func duplicateOrAliasedKey(data []byte, rt reflect.Type) bool {
+// maxWalkDepth bounds duplicateOrAliasedKey's recursion itself (stack
+// safety); maxWalkTokens bounds its total work regardless of shape (time
+// safety). A legitimate Report is a few levels deep and a few thousand
+// tokens at most. Both limits exist because a fuzzer found that recursion
+// depth alone is not enough: even bailing out of recursion still has to
+// consume the rest of an adversarial value, which for a sufficiently large
+// flat-but-deep input is itself slow enough to look hung. Once the token
+// budget is spent, walkAbort unwinds every pending frame immediately via
+// panic/recover, local to this one function, rather than trying to finish
+// consuming a value whose size was itself the attack. json.Unmarshal still
+// runs separately afterward with its own (much faster, non-recursive at
+// this scale) handling, so bailing out here never silently accepts
+// something that would otherwise have failed later.
+const (
+	maxWalkDepth  = 64
+	maxWalkTokens = 20000
+)
+
+type walkAbort struct{}
+
+func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(walkAbort); !ok {
+				panic(r)
+			}
+			dup = false
+		}
+	}()
 	dec := json.NewDecoder(bytes.NewReader(data))
-	var walk func(reflect.Type) bool
-	walk = func(rt reflect.Type) bool {
-		tok, err := dec.Token()
+	tokens := 0
+	next := func() (json.Token, error) {
+		tokens++
+		if tokens > maxWalkTokens {
+			panic(walkAbort{})
+		}
+		return dec.Token()
+	}
+	var walk func(reflect.Type, int) bool
+	walk = func(rt reflect.Type, depth int) bool {
+		if depth > maxWalkDepth {
+			panic(walkAbort{})
+		}
+		tok, err := next()
 		if err != nil {
 			return false
 		}
@@ -292,7 +331,7 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) bool {
 			}
 			seen := map[string]bool{}
 			for dec.More() {
-				keyTok, err := dec.Token()
+				keyTok, err := next()
 				if err != nil {
 					return false
 				}
@@ -311,26 +350,26 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) bool {
 				} else {
 					childType = mapElem
 				}
-				if walk(childType) {
+				if walk(childType, depth+1) {
 					return true
 				}
 			}
-			dec.Token() // consume '}'
+			_, _ = next() // consume '}'
 		case '[':
 			var elem reflect.Type
 			if rt != nil && (rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array) {
 				elem = rt.Elem()
 			}
 			for dec.More() {
-				if walk(elem) {
+				if walk(elem, depth+1) {
 					return true
 				}
 			}
-			dec.Token() // consume ']'
+			_, _ = next() // consume ']'
 		}
 		return false
 	}
-	return walk(rt)
+	return walk(rt, 0)
 }
 
 // Decode reads and validates a report. Unknown major versions are refused;
