@@ -72,7 +72,12 @@ func TestQualifyResourceLimits(t *testing.T) {
 			State: findings.Warning, Severity: "low", Confidence: "low",
 			Title: strings.Repeat("t ", 100), Impact: strings.Repeat("i ", 1500),
 			Remediation: findings.Remediation{General: strings.Repeat("r ", 1500)},
-			Evidence:    items,
+			// Not items: standalone evidence capture is already exercised
+			// above (4000 files), and embedding the same evidence on every
+			// one of up to MaxFindings findings on top of that would, since
+			// M1E-H03, correctly exceed the single aggregate 32 MiB
+			// evidence budget rather than silently relying on what used to
+			// be two independent 32 MiB allowances.
 		})
 		if err != nil {
 			t.Fatal(err)
