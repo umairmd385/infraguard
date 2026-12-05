@@ -89,6 +89,30 @@ func TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify(t *testing.T) {
 	}
 }
 
+// Evidence missing its identifying field, or carrying no data at all, is
+// not usable evidence however it was built — a correct digest over empty
+// or unidentified content does not make it meaningful (M1E-B01).
+func TestVerifyRequiresIdentifyingDataField(t *testing.T) {
+	ok, err := NewEvidence("http_header", map[string]string{"name": "Server", "value": "nginx"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	empty := ok
+	empty.Data = map[string]string{}
+	empty.SHA256 = empty.digest()
+	if err := empty.Verify(); !errors.Is(err, ErrEvidence) {
+		t.Errorf("empty data: got %v, want ErrEvidence", err)
+	}
+
+	noName := ok
+	noName.Data = map[string]string{"name": "", "value": "nginx"}
+	noName.SHA256 = noName.digest()
+	if err := noName.Verify(); !errors.Is(err, ErrEvidence) {
+		t.Errorf("blank identifying field: got %v, want ErrEvidence", err)
+	}
+}
+
 func TestSecretsNeverSurviveCapture(t *testing.T) { // AT-17
 	const s = "SEEDSECRET123"
 	for _, data := range []map[string]string{
@@ -303,10 +327,25 @@ func TestDecodeRefusesDuplicateJSONKeys(t *testing.T) {
 			`"run_id":"`+r.RunID+`","run_id":"`+r.RunID+`"`, 1),
 		"nested duplicate": strings.Replace(s, `"status":"`+r.Coverage.Status+`"`,
 			`"status":"`+r.Coverage.Status+`","status":"`+r.Coverage.Status+`"`, 1),
+		"case-variant alias of a known struct field": strings.Replace(s, `"run_id":"`+r.RunID+`"`,
+			`"run_id":"`+r.RunID+`","Run_Id":"`+r.RunID+`"`, 1),
+		"case-variant alias of a nested struct field": strings.Replace(s, `"status":"`+r.Coverage.Status+`"`,
+			`"status":"`+r.Coverage.Status+`","Status":"`+r.Coverage.Status+`"`, 1),
 	} {
 		if _, err := Decode([]byte(mutated)); !errors.Is(err, ErrReport) {
 			t.Errorf("%s: got %v, want ErrReport", name, err)
 		}
+	}
+	// A free-form map (Digests) is checked for exact duplicates only: its
+	// keys are not struct fields, and case-folding them would change their
+	// meaning, which the schema never asked for (M1E-H02).
+	caseVariantMapKey := strings.Replace(s, `"config":"`+r.Digests["config"]+`"`,
+		`"config":"`+r.Digests["config"]+`","Config":"`+r.Digests["config"]+`"`, 1)
+	if caseVariantMapKey == s {
+		t.Fatal("fixture has no config digest entry to mutate")
+	}
+	if _, err := Decode([]byte(caseVariantMapKey)); err != nil {
+		t.Errorf("case-variant map key wrongly rejected as a struct-field alias: %v", err)
 	}
 }
 

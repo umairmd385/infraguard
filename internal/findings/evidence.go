@@ -35,6 +35,17 @@ var evidenceFields = map[string][]string{
 	"tls_result":        {"version", "result"},
 }
 
+// requiredIdentifying is the one field, per evidence type, that identifies
+// what the observation is about; evidence missing it is not usable even if
+// everything else about it checks out.
+var requiredIdentifying = map[string]string{
+	"dns_record":        "name",
+	"http_header":       "name",
+	"cookie_attributes": "name",
+	"certificate":       "sha256",
+	"tls_result":        "version",
+}
+
 var (
 	refusedHeaders = []string{"authorization", "proxy-authorization", "cookie", "set-cookie"}
 	// Headers whose whole value is treated as secret.
@@ -124,13 +135,19 @@ func (e Evidence) digest() string {
 // a freshly recomputed SHA256 must still be refused here.
 func (e Evidence) Verify() error {
 	allowed, ok := evidenceFields[e.Type]
-	if !ok || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
+	if !ok || len(e.Data) == 0 || size(e.Data) > MaxEvidence || e.SHA256 != e.digest() {
 		return ErrEvidence
 	}
 	for k := range e.Data {
 		if !slices.Contains(allowed, k) {
 			return ErrEvidence
 		}
+	}
+	// A record missing the field that identifies what it is about is not
+	// usable evidence, however it was built: an empty or absent identifying
+	// field can still have a correct digest.
+	if id, ok := requiredIdentifying[e.Type]; ok && strings.TrimSpace(e.Data[id]) == "" {
+		return ErrEvidence
 	}
 	if e.Type == "http_header" {
 		name := strings.ToLower(strings.TrimSpace(e.Data["name"]))
