@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
@@ -222,11 +223,57 @@ func (r Report) Validate() error {
 	return nil
 }
 
+// duplicateKey reports whether any JSON object in data repeats a key at the
+// same nesting level. encoding/json silently keeps the last occurrence,
+// which would let an attacker-controlled duplicate field disagree with the
+// one everything else (including Validate) reasoned about.
+func duplicateKey(data []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var walk func() bool // true if a duplicate was found
+	walk = func() bool {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				seen := map[string]bool{}
+				for dec.More() {
+					keyTok, err := dec.Token()
+					if err != nil {
+						return false
+					}
+					key, _ := keyTok.(string)
+					if seen[key] {
+						return true
+					}
+					seen[key] = true
+					if walk() {
+						return true
+					}
+				}
+				dec.Token() // consume '}'
+			case '[':
+				for dec.More() {
+					if walk() {
+						return true
+					}
+				}
+				dec.Token() // consume ']'
+			}
+		}
+		return false
+	}
+	return walk()
+}
+
 // Decode reads and validates a report. Unknown major versions are refused;
 // unknown fields of a newer minor version are ignored.
 func Decode(data []byte) (Report, error) {
 	var r Report
-	if len(data) > MaxReport || json.Unmarshal(data, &r) != nil {
+	if len(data) > MaxReport || duplicateKey(data) || json.Unmarshal(data, &r) != nil {
 		return Report{}, ErrReport
 	}
 	major, _, ok := strings.Cut(r.SchemaVersion, ".")

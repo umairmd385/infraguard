@@ -657,6 +657,88 @@ func TestNoSecondPublicationAfterAnnouncing(t *testing.T) {
 	}
 }
 
+// A failure to release the terminal-space reservation is best-effort
+// (LIMITATIONS): it must never fail the run or block publication, since the
+// reservation is advisory. It must also not be double-charged against the
+// disk budget once it is believed released (M1E-M02).
+func TestReservationReleaseFailureDoesNotBlockPublication(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	old := unlinkAt
+	t.Cleanup(func() { unlinkAt = old })
+	unlinkAt = func(dirfd int, name string) error { return unix.EIO }
+	if _, err := r.Publish(report(id('a'))); err != nil {
+		t.Fatalf("publish failed despite reservation-release being best-effort: %v", err)
+	}
+	must(t, r.Close())
+	if res := inspect(t, root, id('a')); !res.Succeeded() {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// Independent OS processes, not goroutines, creating runs under the same
+// root never corrupt or redirect each other's run directory, even when
+// started concurrently (M1E-M03): each run's own exclusive directory
+// creation (Create) is the actual isolation boundary, and this exercises it
+// across real process boundaries rather than within one address space.
+func TestConcurrentOSProcessesDoNotCorruptEachOthersRun(t *testing.T) {
+	if os.Getenv("INFRAGUARD_CROSS_PROCESS") != "1" {
+		t.Skip("set INFRAGUARD_CROSS_PROCESS=1 to run cross-process isolation (spawns real child processes)")
+	}
+	root := rootDir(t)
+	const n = 4
+	var wg sync.WaitGroup
+	results := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			cmd := exec.Command(os.Args[0], "-test.run=TestCrossProcessHelper")
+			cmd.Env = append(os.Environ(), "INFRAGUARD_CROSS_PROCESS_HELPER=1",
+				"INFRAGUARD_CROSS_PROCESS_ROOT="+root, "INFRAGUARD_CROSS_PROCESS_RUNID="+id('a'))
+			results[i] = cmd.Run()
+		}(i)
+	}
+	wg.Wait()
+	ok, exists := 0, 0
+	for _, err := range results {
+		switch {
+		case err == nil:
+			ok++
+		case errors.As(err, new(*exec.ExitError)):
+			exists++ // lost the exclusive-create race to another process
+		default:
+			t.Fatalf("unexpected helper failure: %v", err)
+		}
+	}
+	if ok != 1 || ok+exists != n {
+		t.Fatalf("exactly one process should create+publish the run; got ok=%d other=%d", ok, exists)
+	}
+	if res := inspect(t, root, id('a')); !res.Succeeded() {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// TestCrossProcessHelper is not a real test: it is re-executed as a child
+// process by TestConcurrentOSProcessesDoNotCorruptEachOthersRun. It must
+// itself be skipped under `go test` unless invoked that way, or it would
+// race the other tests in this file over directories it does not control.
+func TestCrossProcessHelper(t *testing.T) {
+	if os.Getenv("INFRAGUARD_CROSS_PROCESS_HELPER") != "1" {
+		t.Skip("helper process only")
+	}
+	root := os.Getenv("INFRAGUARD_CROSS_PROCESS_ROOT")
+	runID := os.Getenv("INFRAGUARD_CROSS_PROCESS_RUNID")
+	r, err := Create(context.Background(), root, runID, now)
+	if err != nil {
+		os.Exit(1) // lost the race for the run directory: expected for n-1 processes
+	}
+	if _, err := r.Publish(report(runID)); err != nil {
+		os.Exit(1)
+	}
+	_ = r.Close()
+}
+
 // A renamed report root does not redirect a run: it keeps writing where it
 // started, and nothing appears at the new path.
 func TestReplacedReportRootDoesNotRedirect(t *testing.T) { // AT-13

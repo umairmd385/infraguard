@@ -176,6 +176,14 @@ func (l *Ledger) Err() error {
 	return l.err
 }
 
+// Size is the ledger's current durable byte size, so a caller can account
+// for it against a budget that spans more than this one file.
+func (l *Ledger) Size() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return int64(l.size)
+}
+
 // Head is the last durable sequence number and hash.
 func (l *Ledger) Head() (int, string) {
 	l.mu.Lock()

@@ -284,6 +284,32 @@ func TestReportInvariants(t *testing.T) { // S20, ADR-0008
 	}
 }
 
+// A duplicate JSON key, at the top level or nested, must never be decoded
+// silently with "last one wins": that would let an attacker-controlled
+// duplicate disagree with the field everything else (Validate included)
+// reasoned about (M1E-H02).
+func TestDecodeRefusesDuplicateJSONKeys(t *testing.T) {
+	r := valid(t)
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Decode(data); err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	for name, mutated := range map[string]string{
+		"top-level duplicate": strings.Replace(s, `"run_id":"`+r.RunID+`"`,
+			`"run_id":"`+r.RunID+`","run_id":"`+r.RunID+`"`, 1),
+		"nested duplicate": strings.Replace(s, `"status":"`+r.Coverage.Status+`"`,
+			`"status":"`+r.Coverage.Status+`","status":"`+r.Coverage.Status+`"`, 1),
+	} {
+		if _, err := Decode([]byte(mutated)); !errors.Is(err, ErrReport) {
+			t.Errorf("%s: got %v, want ErrReport", name, err)
+		}
+	}
+}
+
 func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
 	r := valid(t)
 	data, err := json.Marshal(r)

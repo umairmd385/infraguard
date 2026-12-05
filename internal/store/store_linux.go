@@ -36,6 +36,10 @@ var (
 	renameNoReplace = func(dirfd int, from, to string) error {
 		return unix.Renameat2(dirfd, from, dirfd, to, unix.RENAME_NOREPLACE)
 	}
+	// unlinkAt removes the terminal-space reservation. Replaced by tests to
+	// simulate a release failure: it is always best-effort (LIMITATIONS), so
+	// its error is intentionally not checked by callers.
+	unlinkAt = func(dirfd int, name string) error { return unix.Unlinkat(dirfd, name, 0) }
 	// crash is called between publication steps so tests can kill the process.
 	crash = func(string) {}
 )
@@ -57,6 +61,20 @@ type Run struct {
 	count, omitted     int
 	announced          bool // a digest is on record: no second publication
 	published, closed  bool
+	reserved           bool // the .reserve file still holds its allocation
+}
+
+// diskUsed is everything the run has durably committed to its directory so
+// far: the audit ledger (tracked by the ledger itself, not r.written),
+// evidence and report bytes (r.written), and the terminal-space reservation
+// while it is still held. One effective budget (r.limits.disk) spans all of
+// it; nothing here may be charged against a separate, uncounted allowance.
+func (r *Run) diskUsed() int64 {
+	used := r.written + r.ledger.Size()
+	if r.reserved {
+		used += reserveSize
+	}
+	return used
 }
 
 func writeAll(f *os.File, p []byte) error {
@@ -155,6 +173,7 @@ func Create(parent context.Context, root, runID string, now func() time.Time) (_
 	if allocErr != nil {
 		return nil, ErrSpace
 	}
+	r.reserved = true
 	if r.audit, err = createFile(r.dir, auditName); err != nil {
 		return nil, err
 	}
@@ -259,7 +278,7 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		r.omitted++
 		return ErrEvidenceLimit
 	}
-	if r.written+size > r.limits.disk {
+	if r.diskUsed()+size > r.limits.disk {
 		return r.fail(ErrBudget)
 	}
 	name := fmt.Sprintf("evidence-%06d.json", r.count+1)
@@ -371,14 +390,15 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 			return "", findings.ErrReport
 		}
 	}
-	if r.written+int64(len(body)) > r.limits.disk {
+	if r.diskUsed()+int64(len(body)) > r.limits.disk {
 		return "", r.fail(ErrBudget)
 	}
 	if !sameEntry(r.root, r.id, r.dir, 0) || !sameEntry(r.dir, auditName, r.audit, 1) {
 		return "", r.fail(ErrReplaced)
 	}
 	// Free the reserved space for the final writes.
-	_ = unix.Unlinkat(int(r.dir.Fd()), reserveName, 0)
+	_ = unlinkAt(int(r.dir.Fd()), reserveName)
+	r.reserved = false
 
 	f, err := createFile(r.dir, partialName)
 	if err != nil {
@@ -449,7 +469,7 @@ func (r *Run) Close() error {
 		return nil
 	}
 	r.closed = true
-	_ = unix.Unlinkat(int(r.dir.Fd()), reserveName, 0)
+	_ = unlinkAt(int(r.dir.Fd()), reserveName)
 	r.cancel(ErrClosed)
 	r.release()
 	return nil
