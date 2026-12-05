@@ -625,6 +625,42 @@ func TestKilledProcessNeverLooksComplete(t *testing.T) {
 	}
 }
 
+// Pins down the exact publication commit point (M1E-B03) by cancelling the
+// parent context, deterministically, at each existing fault-injection
+// stage. Cancellation strictly before the commit point (through
+// "partial-synced") must prevent a complete report from counting;
+// cancellation at or after it ("announced" onward — the point where
+// report-publishing is already durably appended) must not retroactively
+// undo an already-committed publication. This is the logical cutoff the
+// B03 recheck in Publish enforces, made explicit and tested per stage
+// rather than asserted only in a comment.
+func TestCancellationAtEachPublicationStagePinsTheCommitPoint(t *testing.T) {
+	committed := map[string]bool{"announced": true, "renamed": true, "directory-synced": true, "ended": true}
+	for _, stage := range stages {
+		root := rootDir(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		old := crash
+		crash = func(at string) {
+			if at == stage {
+				cancel()
+			}
+		}
+		r, err := Create(ctx, root, id('a'), now) // "created" fires here
+		must(t, err)
+		_, pubErr := r.Publish(report(id('a')))
+		crash = old
+		wantCommitted := committed[stage]
+		if wantCommitted != (pubErr == nil) {
+			t.Errorf("stage %s: Publish error=%v, want committed=%v", stage, pubErr, wantCommitted)
+		}
+		_ = r.Close()
+		res := inspect(t, root, id('a'))
+		if res.Succeeded() != wantCommitted {
+			t.Errorf("stage %s: Succeeded=%v reason=%q, want committed=%v", stage, res.Succeeded(), res.Reason, wantCommitted)
+		}
+	}
+}
+
 func TestRealWriteFailureFromFileSizeLimit(t *testing.T) { // AT-16
 	root := rootDir(t)
 	out, err := child(t, "file-size-limit", root)
