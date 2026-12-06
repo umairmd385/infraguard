@@ -33,6 +33,38 @@ jobs:
           df -hT / || df -h /
           stat -f -c 'root fstype=%T' / || true
 
+      - name: Create and confirm the ext4 qualification directory
+        run: |
+          set -euo pipefail
+          # t.TempDir() resolves under $TMPDIR, so every later Go test in this
+          # job must use the directory verified here, not a different one it
+          # might otherwise pick on its own. `stat -f -c %T` reports a magic
+          # number shared by ext2/ext3/ext4, so it cannot tell them apart;
+          # `findmnt -o FSTYPE` reads the mount table instead and does.
+          QUALIFICATION_DIR="$(mktemp -d "${TMPDIR:-/tmp}/infraguard-qual.XXXXXX")"
+          FSTYPE="$(findmnt -T "$QUALIFICATION_DIR" -n -o FSTYPE)"
+
+          echo "qualification directory: $QUALIFICATION_DIR"
+          echo "filesystem: $FSTYPE"
+          findmnt -T "$QUALIFICATION_DIR" -o TARGET,SOURCE,FSTYPE,OPTIONS
+          stat -f "$QUALIFICATION_DIR"
+          df -Th "$QUALIFICATION_DIR"
+          df -i "$QUALIFICATION_DIR"
+          uname -a
+          uname -m
+
+          if [ "$FSTYPE" != "ext4" ]; then
+            echo "::error::Qualification directory is $FSTYPE, not ext4 — real-filesystem results below would not be ext4-qualified"
+            exit 1
+          fi
+
+          # Every later step in this job inherits TMPDIR, so t.TempDir() in
+          # the opt-in real-filesystem/crash-kill/cross-process tests below
+          # actually writes under the directory just verified above, instead
+          # of trusting that the runner's default /tmp is the same mount.
+          echo "TMPDIR=$QUALIFICATION_DIR" >> "$GITHUB_ENV"
+          echo "INFRAGUARD_QUALIFIED_FSTYPE=$FSTYPE" >> "$GITHUB_ENV"
+
       - name: Full build, vet, race suite
         run: |
           go build ./...
@@ -49,6 +81,9 @@ jobs:
 
       - name: govulncheck (pinned, matching ci.yml)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Mutation qualification
+        run: bash scripts/qualification/run-mutations.sh
 
       - name: Full fuzz campaigns (all six targets)
         run: |

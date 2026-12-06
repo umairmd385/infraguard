@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "candidate_description": "Each mutation names a file and the exact source snippet it expects to find. The runner refuses to apply a mutation if that snippet does not appear in the file exactly once, so manifest entries drift out of sync with the source loudly instead of silently.",
+  "mutations": [
+    {
+      "id": "M1E-H02-DEPTH",
+      "milestone": "M1-E-R1",
+      "invariant": "JSON nesting limit: duplicateOrAliasedKey must bound recursion depth",
+      "file": "internal/findings/report.go",
+      "original": "\t\tif depth > maxWalkDepth {\n\t\t\tpanic(walkAbort{})\n\t\t}",
+      "mutated": "\t\tif false {\n\t\t\tpanic(walkAbort{})\n\t\t}",
+      "detecting_test": "TestDuplicateKeyDepthBoundary",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a duplicate key placed past maxWalkDepth, which the depth cap exists to leave undetected (to avoid recursing further and risking stack overflow), is now found and incorrectly reported as a duplicate"
+    },
+    {
+      "id": "M1E-H02-TOKENS",
+      "milestone": "M1-E-R1",
+      "invariant": "JSON total-work limit: duplicateOrAliasedKey must bound tokens examined",
+      "file": "internal/findings/report.go",
+      "original": "\t\tif tokens > maxWalkTokens {\n\t\t\tpanic(walkAbort{})\n\t\t}",
+      "mutated": "\t\tif false {\n\t\t\tpanic(walkAbort{})\n\t\t}",
+      "detecting_test": "TestDuplicateKeyTokenBudgetBoundary",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a duplicate key reachable only after exceeding maxWalkTokens is now found, instead of being left undetected by the token budget as intended"
+    },
+    {
+      "id": "M1E-H02-DUPDETECT",
+      "milestone": "M1-E-R1",
+      "invariant": "Duplicate/aliased JSON key detection must actually flag a repeated key",
+      "file": "internal/findings/report.go",
+      "original": "\t\t\t\tif seen[dupKey] {\n\t\t\t\t\treturn true\n\t\t\t\t}",
+      "mutated": "\t\t\t\tif false {\n\t\t\t\t\treturn true\n\t\t\t\t}",
+      "detecting_test": "TestDecodeRefusesDuplicateJSONKeys",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a report with a duplicate or case-aliased key is silently accepted"
+    },
+    {
+      "id": "M1E-H03-BYTEBUDGET",
+      "milestone": "M1-E-R1",
+      "invariant": "Publish must charge the report's own bytes to r.written before the trailing audit-budget-checked appends, not only on full success",
+      "file": "internal/store/store_linux.go",
+      "original": "\tcrash(\"partial-synced\")\n\t// Charged now, not only once Publish fully succeeds: the report's bytes\n\t// are already durably on disk as the partial file, so every budget\n\t// check from here on (the two trailing audit appends included) must\n\t// see them. A path that still fails after this point (abandon) already\n\t// kills the run permanently, so charging slightly ahead of full success\n\t// has no other effect (M1E-H03).\n\tr.written += int64(len(body))",
+      "mutated": "\tcrash(\"partial-synced\")",
+      "detecting_test": "TestReportBytesAreChargedBeforeTrailingAuditAppends",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "the two trailing audit appends after partial-sync are checked against a budget that does not yet include the report body, letting the run exceed its real disk accounting"
+    },
+    {
+      "id": "M1E-H04-AUDITHEAD",
+      "milestone": "M1-E-R1",
+      "invariant": "Inspect must require a report's AuditHead to be exactly PublishedAt-1, not merely any earlier valid chain position",
+      "file": "internal/store/store_linux.go",
+      "original": "\tif head.Seq != log.PublishedAt-1 {\n\t\treturn no(\"report's audit head is not the record immediately preceding its own publication\")\n\t}",
+      "mutated": "\tif false {\n\t\treturn no(\"report's audit head is not the record immediately preceding its own publication\")\n\t}",
+      "detecting_test": "TestAuditHeadMustBeExactlyThePrecedingRecord",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "a report bound to a non-adjacent earlier chain position is accepted as published"
+    },
+    {
+      "id": "M1E-B02-CANCELGUARD",
+      "milestone": "M1-E-R1",
+      "invariant": "A cancelled or failed run must still be able to durably record its own \"cancellation\" record; the fail-closed guard must not also block that one ordinary type",
+      "file": "internal/store/store_linux.go",
+      "original": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase typ == \"cancellation\":\n\t\t// The one ordinary type allowed to describe why the run stopped,\n\t\t// even after it has: this is the controlled terminal failure\n\t\t// recording the fail-closed guard below must not also block, or a\n\t\t// cancelled run could never durably record its own cancellation.\n\tcase r.err != nil:",
+      "mutated": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase r.err != nil:",
+      "detecting_test": "TestAbortedReportIsCompleteButNotSuccess",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "recording why a run was cancelled fails with the run's own stored error instead of succeeding"
+    }
+  ]
+}
