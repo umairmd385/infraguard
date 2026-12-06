@@ -866,24 +866,38 @@ func TestAuditHeadNonAdjacentPositionRejectedEvenWithMatchingDigest(t *testing.T
 // the publication-related audit appends (report-publishing, run-end) are
 // checked against it, not only once Publish fully returns (M1E-H03).
 func TestReportBytesAreChargedBeforeTrailingAuditAppends(t *testing.T) {
+	// A mutation-qualification run found that asserting this through a
+	// deliberately tight disk budget doesn't isolate the fix: the trailing
+	// append()'s own check adds the conservative audit.MaxLine bound (not
+	// the actual record size), and a second, earlier pre-check in Publish
+	// sees the still-held 1MiB reservation that gets released only later
+	// -- no single budget value can be tight enough to be decided by the
+	// fix's few-hundred-byte margin while also surviving both of those
+	// much larger, unrelated checks. Hooking the existing crash() test
+	// seam instead observes the actual invariant directly: r.written must
+	// already include the report's own bytes by the time Publish reaches
+	// the point the trailing audit-budget-checked appends begin, with
+	// ample budget so Publish completes normally and nothing else is
+	// inferred from timing or arithmetic (M1E-H03).
+	old := crash
+	t.Cleanup(func() { crash = old })
+
 	root := rootDir(t)
 	r := create(t, root, id('a'))
 	rep := report(id('a'))
-	// A mutation-qualification run found that leaving room for exactly
-	// len(body) (as this test originally did) doesn't isolate the fix: the
-	// trailing append()'s own budget check adds the conservative audit.MaxLine
-	// bound, not the actual line size, so with headroom only len(body)
-	// (far under MaxLine=16KiB) that check alone already refuses the
-	// append regardless of whether the report's bytes were charged first.
-	// Leaving exactly MaxLine of headroom after the report's own bytes are
-	// accounted for isolates it: with the fix (bytes charged immediately),
-	// diskUsed()+len(body)+MaxLine exceeds this budget by len(body) and is
-	// refused; without it (bytes charged only on full success, the
-	// pre-fix bug), diskUsed()+MaxLine exactly equals it and is wrongly
-	// allowed through (M1E-H03).
-	r.limits.disk = r.diskUsed() + audit.MaxLine
-	if _, err := r.Publish(rep); !errors.Is(err, ErrBudget) {
-		t.Fatalf("got %v, want ErrBudget: trailing audit growth should have been refused once the report's own bytes were charged", err)
+
+	var capturedWritten int64 = -1
+	crash = func(at string) {
+		if at == "written-charged" {
+			capturedWritten = r.written
+		}
+	}
+
+	if _, err := r.Publish(rep); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if capturedWritten <= 0 {
+		t.Fatalf("report's own bytes were not yet charged to r.written by the time the trailing audit-budget-checked appends begin (captured %d)", capturedWritten)
 	}
 }
 

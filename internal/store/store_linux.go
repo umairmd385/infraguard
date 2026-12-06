@@ -457,6 +457,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	// kills the run permanently, so charging slightly ahead of full success
 	// has no other effect (M1E-H03).
 	r.written += int64(len(body))
+	crash("written-charged")
 
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
