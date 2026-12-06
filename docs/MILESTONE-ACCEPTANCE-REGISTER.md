@@ -80,25 +80,67 @@ confirmation** rather than inventing it.
 
 ## M1-E-R1 — implementation
 
-**Status: PENDING. Not accepted.**
+**Status: PENDING. Not accepted.** (Qualification evidence below is new
+since this register's previous revision; independent review and owner
+acceptance have still not happened.)
 
-- `docs/M0-REVIEW-TRACKER.md` contains no entry recording independent
-  review or owner acceptance of M1-E or M1-E-R1. `docs/M1-E-REPORT.md`'s
-  header ("Awaiting independent source-level review") is therefore still
-  current, not superseded.
-- Work since that report (commits `4b76d85` through `b0975b6` on
-  `remediation/m1-e-r1`, PR #1, as of this register's own last edit) has
-  not been independently reviewed. **This range is the candidate as of
-  this register's own last edit, not a permanently fixed candidate** —
-  update it, and the rest of this section, to name the final qualification
-  candidate once one exists, rather than leaving `b0975b6` referenced
-  after further commits land.
-- Mutation qualification (`scripts/qualification/`) is new tooling as of
-  this register and has not completed a full Linux run; see
-  `docs/DEFECT-JSON-RECURSION-DOS.md` for a known open coverage gap.
-- ext4 filesystem qualification precision has been corrected in
-  `.github/workflows/qualify.yml` but not yet re-run and confirmed on
-  GitHub-hosted Linux runners.
+- **Final qualification candidate: `4334ab1`**, `remediation/m1-e-r1`, PR
+  #1 (draft). This candidate includes a merge of `origin/main`
+  (`2d615b1`, resolving the `qualify.yml` add/add conflict — see below),
+  the authz watcher-test race fix (`7f6d18e`), and the 8-mutation
+  catalogue (`4334ab1`).
+- **Full qualification run, both architectures, green**:
+  [run 47639203086](https://github.com/umairmd385/infraguard/actions/runs/47639203086)
+  (`ubuntu-24.04` 25m15s, `ubuntu-24.04-arm` 27m16s). Covers: build/vet,
+  `-race` unit suite; repeated storage/authorization tests
+  (`-count=20 -race`); opt-in real-filesystem, crash-kill and
+  cross-process qualification; pinned `govulncheck`; mutation
+  qualification (8/8 `CAUGHT`); all 6 full fuzz campaigns; qualification
+  evidence preserved as a CI artifact.
+- **ext4 confirmed**, not inferred: `.github/workflows/qualify.yml`'s
+  `findmnt -o FSTYPE` check against a dedicated `TMPDIR` passed on both
+  runners in the run above (`INFRAGUARD_QUALIFIED_FSTYPE: ext4` in the
+  job logs).
+- **Mutation qualification**: 8 mutations, all `CAUGHT` on real Linux —
+  M1E-H02-DEPTH, M1E-H02-TOKENS, M1E-H02-DUPDETECT, M1E-H03-BYTEBUDGET,
+  M1E-H04-AUDITHEAD, M1E-B02-CANCELGUARD, M1E-B01-FIELDALLOWLIST,
+  M1E-B03-COMMITPOINT. This is an initial catalogue, not full coverage of
+  every M1-A/M1-B/M1-E invariant (B02's original fail-closed check beyond
+  the cancellation exception, H01, M01 beyond the ext4 check itself, and
+  M02/M03 beyond what the full suite's own real-filesystem/cross-process
+  steps already exercise are not separately mutation-tested).
+- **JSON recursion DoS (M1E-H02) closed**: see
+  `docs/DEFECT-JSON-RECURSION-DOS.md` — both mutations it previously
+  flagged as open coverage gaps are now `CAUGHT` via deterministic
+  boundary tests (`TestDuplicateKeyDepthBoundary`,
+  `TestDuplicateKeyTokenBudgetBoundary`), not the timeout-based test that
+  could not isolate them.
+- **Authorization lifecycle hang investigated and closed**: a real,
+  rare (1-in-~300) hang in `internal/authz`'s
+  `TestWatchCancelsAndNeverSleepsPastExpiry`, found during this
+  milestone's qualification, was reproduced in isolation
+  ([run 47638170545](https://github.com/umairmd385/infraguard/actions/runs/47638170545)),
+  root-caused to a test-synchronization gap (the test advanced its fake
+  clock right after sending a tick, with no guarantee the watcher's
+  `Check()` for that tick had finished reading it, occasionally racing
+  it into seeing an already-expired clock mid-flight), and fixed in
+  `7f6d18e`. **Disposition: test-only defect; production authorization
+  behavior is unaffected** — the watcher ending the run on what it reads
+  as an expired clock is the correct, intended security behavior, not a
+  bug. Verified with 3000 repeated repetitions, zero failures
+  ([run 47638708159](https://github.com/umairmd385/infraguard/actions/runs/47638708159)),
+  and confirmed again inside the full qualification run above.
+- **`qualify.yml` / `main` integration conflict resolved**: `main`'s only
+  divergent commit (`d851bb1`) was byte-identical to `e7ec037`, the very
+  first version of this file on this branch, before any of this
+  session's fixes; `remediation/m1-e-r1`'s version is a strict superset,
+  so nothing from `main` needed preserving beyond what was already
+  improved here. Resolved with a normal, history-preserving merge
+  (`2d615b1`), not a rebase.
+- No independent-review archives from earlier InfraGuard development
+  cycles exist on this machine (confirmed via a full filesystem search);
+  historical mutation-count claims from earlier milestones remain
+  self-reported, not independently recoverable here.
 - **This register does not and cannot grant acceptance.** M1-E-R1 remains
   pending independent review and explicit owner acceptance, exactly as
   the restrictions already in force for this branch require (PR #1 stays
