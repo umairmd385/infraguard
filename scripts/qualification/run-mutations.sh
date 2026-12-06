@@ -26,6 +26,7 @@
 #   TIMEOUT                build or test exceeded its time limit (not qualified)
 #   SOURCE_MISMATCH        original snippet absent or not unique (not qualified)
 #   BASELINE_FAILED        detecting test already failed before any mutation (not qualified)
+#   INFRA_ERROR            go test exited nonzero but not via the named test reporting FAIL (not qualified)
 #
 # Mandatory for M1-E-R1 qualification: every mutation must be CAUGHT.
 # Every other status counts as a qualification failure; none is silently
@@ -46,6 +47,16 @@ test_actually_ran() {
     return 1
   fi
   grep -qF "=== RUN   $name" "$log"
+}
+
+# True if the given go-test log shows the named test itself failing (a real
+# assertion failure), as opposed to the process exiting nonzero for an
+# unrelated reason (the test binary panicking outside the test, a crashed
+# go test harness, an OOM kill, etc.) -- a nonzero exit alone does not prove
+# the intended regression is what caused it.
+test_failed_as_expected() {
+  local log="$1" name="$2"
+  grep -qF -- "--- FAIL: $name" "$log"
 }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -135,6 +146,9 @@ PYEOF
       elif [ "$test_rc" -eq 0 ]; then
         echo "SURVIVED: detecting test $test_name still passed with the mutation applied"
         status="SURVIVED"
+      elif ! test_failed_as_expected "$evidence_dir/$id.test.log" "$test_name"; then
+        echo "INFRA_ERROR: go test exited nonzero but $test_name itself did not report FAIL (see $evidence_dir/$id.test.log) -- likely an unrelated crash, not the intended regression"
+        status="INFRA_ERROR"
       else
         echo "CAUGHT: detecting test $test_name failed as expected"
         status="CAUGHT"

@@ -3,7 +3,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,6 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"example.invalid/infraguard/internal/audit"
 	"example.invalid/infraguard/internal/findings"
 )
 
@@ -809,6 +813,55 @@ func TestAuditHeadMustBeExactlyThePrecedingRecord(t *testing.T) {
 	}
 }
 
+// memFile is a minimal in-memory audit.File (io.Writer + Sync), for
+// building a ledger directly instead of going through a real Run.
+type memFile struct{ bytes.Buffer }
+
+func (m *memFile) Sync() error { return nil }
+
+// A mutation-qualification run (M1E-H04-AUDITHEAD) found that the test
+// above does not actually isolate the AuditHead check it targets: tampering
+// an already-published report's bytes changes its digest, so Inspect's
+// earlier digest check ("audit ledger does not record the end of this
+// publication") rejects it first -- the AuditHead check at issue is never
+// reached, with or without the fix. This builds a ledger and report
+// directly, instead of tampering a published one, so the report's digest
+// genuinely matches what the ledger announces and the AuditHead check is
+// exercised on its own: a report whose AuditHead points at a real,
+// hash-valid, but non-adjacent earlier position in the same chain (here,
+// run-start instead of the authorization record immediately preceding
+// report-publishing) must still be rejected (M1E-H04).
+func TestAuditHeadNonAdjacentPositionRejectedEvenWithMatchingDigest(t *testing.T) {
+	var f memFile
+	ledger, err := audit.New(&f, id('a'), os.Geteuid(), now)
+	must(t, err)
+	runStartSeq, runStartHash := ledger.Head()
+
+	must(t, ledger.Append("authorization", map[string]string{"asset": "a.example", "decision": "allowed"}))
+
+	rep := report(id('a'))
+	rep.AuditHead = findings.AuditHead{Seq: runStartSeq, Hash: runStartHash}
+	body, err := json.Marshal(rep)
+	must(t, err)
+	sum := sha256.Sum256(body)
+	digest := hex.EncodeToString(sum[:])
+
+	must(t, ledger.Append("report-publishing", map[string]string{"sha256": digest}))
+	must(t, ledger.Append("run-end", map[string]string{"sha256": digest, "execution": rep.Execution}))
+
+	root := rootDir(t)
+	runDir := filepath.Join(root, id('a'))
+	must(t, os.MkdirAll(runDir, 0o700))
+	must(t, os.WriteFile(filepath.Join(runDir, reportName), body, 0o600))
+	must(t, os.WriteFile(filepath.Join(runDir, auditName), f.Bytes(), 0o600))
+
+	res, err := Inspect(root, id('a'))
+	must(t, err)
+	if res.Succeeded() || res.Reason == "" {
+		t.Fatalf("report whose AuditHead points at an earlier real chain position (not PublishedAt-1), with a digest that genuinely matches the ledger's own announcement, was accepted: %+v", res)
+	}
+}
+
 // The report's own bytes must be charged against the disk budget before
 // the publication-related audit appends (report-publishing, run-end) are
 // checked against it, not only once Publish fully returns (M1E-H03).
@@ -816,11 +869,19 @@ func TestReportBytesAreChargedBeforeTrailingAuditAppends(t *testing.T) {
 	root := rootDir(t)
 	r := create(t, root, id('a'))
 	rep := report(id('a'))
-	body, err := json.Marshal(rep)
-	must(t, err)
-	// Leave only enough room for the report body itself, none for the two
-	// trailing audit records that must follow it.
-	r.limits.disk = r.diskUsed() + int64(len(body))
+	// A mutation-qualification run found that leaving room for exactly
+	// len(body) (as this test originally did) doesn't isolate the fix: the
+	// trailing append()'s own budget check adds the conservative audit.MaxLine
+	// bound, not the actual line size, so with headroom only len(body)
+	// (far under MaxLine=16KiB) that check alone already refuses the
+	// append regardless of whether the report's bytes were charged first.
+	// Leaving exactly MaxLine of headroom after the report's own bytes are
+	// accounted for isolates it: with the fix (bytes charged immediately),
+	// diskUsed()+len(body)+MaxLine exceeds this budget by len(body) and is
+	// refused; without it (bytes charged only on full success, the
+	// pre-fix bug), diskUsed()+MaxLine exactly equals it and is wrongly
+	// allowed through (M1E-H03).
+	r.limits.disk = r.diskUsed() + audit.MaxLine
 	if _, err := r.Publish(rep); !errors.Is(err, ErrBudget) {
 		t.Fatalf("got %v, want ErrBudget: trailing audit growth should have been refused once the report's own bytes were charged", err)
 	}

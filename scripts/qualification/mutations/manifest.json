@@ -53,7 +53,7 @@
       "file": "internal/store/store_linux.go",
       "original": "\tif head.Seq != log.PublishedAt-1 {\n\t\treturn no(\"report's audit head is not the record immediately preceding its own publication\")\n\t}",
       "mutated": "\tif false {\n\t\treturn no(\"report's audit head is not the record immediately preceding its own publication\")\n\t}",
-      "detecting_test": "TestAuditHeadMustBeExactlyThePrecedingRecord",
+      "detecting_test": "TestAuditHeadNonAdjacentPositionRejectedEvenWithMatchingDigest",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a report bound to a non-adjacent earlier chain position is accepted as published"
     },
