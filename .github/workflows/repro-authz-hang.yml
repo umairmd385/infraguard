@@ -1,0 +1,39 @@
+name: repro-authz-hang
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Repetitions of the targeted test"
+        default: "200"
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+
+      - name: Targeted repeated run with goroutine dump on hang
+        run: |
+          set +e
+          COUNT="${{ inputs.count || '200' }}"
+          go test -race -count="$COUNT" -timeout 3m -v \
+            -run '^TestWatchCancelsAndNeverSleepsPastExpiry$' \
+            ./internal/authz 2>&1 | tee repro.log
+          rc=$?
+          echo "exit code: $rc"
+          exit "$rc"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: authz-hang-repro
+          path: repro.log
+          retention-days: 14
