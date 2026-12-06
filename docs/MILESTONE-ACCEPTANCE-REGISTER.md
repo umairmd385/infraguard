@@ -80,11 +80,18 @@ confirmation** rather than inventing it.
 
 ## M1-E-R1 — implementation
 
-**Status: PENDING. Not accepted.** (Qualification evidence below is new
-since this register's previous revision; independent review and owner
-acceptance have still not happened.)
+**Status: SUPERSEDED by M1-E-R2 below.** (Qualification evidence in this
+section is historical: it describes `4334ab1`, not the current candidate.)
 
-- **Final qualification candidate: `4334ab1`**, `remediation/m1-e-r1`, PR
+- **Note on the qualified-code vs. documentation commit distinction an
+  independent review asked to be made explicit**: the qualification run
+  cited below tested `4334ab1`, the code candidate. `9ecb1cb`, cited as
+  "final" in an earlier revision of this section, added only this
+  register's own prose on top of `4334ab1` — no source, test or workflow
+  changes. The two should never have been conflated as one "final
+  candidate"; `4334ab1` was, and remains, the actual qualified code for
+  everything described below it.
+- **Qualification candidate: `4334ab1`**, `remediation/m1-e-r1`, PR
   #1 (draft). This candidate includes a merge of `origin/main`
   (`2d615b1`, resolving the `qualify.yml` add/add conflict — see below),
   the authz watcher-test race fix (`7f6d18e`), and the 8-mutation
@@ -145,6 +152,90 @@ acceptance have still not happened.)
   pending independent review and explicit owner acceptance, exactly as
   the restrictions already in force for this branch require (PR #1 stays
   a draft; it is not to be merged; M1-C is not to be started).
+
+## M1-E-R2 — focused remediation
+
+**Status: PENDING. Not accepted.**
+
+An independent source-level review of candidate `4334ab1` found two
+blocking defects passing CI and mutation testing had not caught, plus five
+secondary findings. This section records their disposition.
+
+### Blocking findings
+
+- **B01-R2 — evidence sanitization bypass.** `Evidence.Verify` exempted
+  truncated evidence from its general sanitization re-check entirely;
+  `Truncated` is caller-writable, so a hand-built record claiming
+  truncation, with a matching digest, skipped sanitization regardless of
+  actual content. **Fixed**: `NewEvidence` now re-cleans a value after
+  truncating it, so truncated output is clean by construction; `Verify`'s
+  exemption is removed entirely — no special case is needed once that
+  holds. Regression: the unsafe-truncated case added to
+  `TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify`. Mutation:
+  `M1E-B01-R2-SANITIZATION`.
+- **B02-R2 — JSON validation fails open on resource exhaustion.**
+  `duplicateOrAliasedKey` aborting on its depth/token budget was treated
+  by `Decode` as "no duplicate found," falling through to
+  `json.Unmarshal`'s silent last-write-wins handling — resource
+  exhaustion was being read as successful validation. The qualification
+  suite's own documented largest legitimate report (`maxChecks` = 30,000
+  checks, ~15.8 MB) already exceeded the original 20,000-token budget,
+  so simply failing closed on exhaustion without raising it would have
+  broken that report. **Fixed**: `duplicateOrAliasedKey` now returns an
+  explicit `incomplete` outcome, which `Decode` rejects exactly like an
+  actual duplicate; `maxWalkTokens` raised from 20,000 to 4,000,000,
+  derived from and documented against the 30,000-check/2,000-finding
+  report (see `docs/DEFECT-JSON-RECURSION-DOS.md`). Regression:
+  `TestDecodeFailsClosedOnValidationBudgetExhaustion` (fails closed) and
+  `TestDecodeAcceptsMaximumSizedLegitimateReport` (end-to-end
+  compatibility with the maximum documented report size). Mutation:
+  `M1E-B02-R2-FAILCLOSED`.
+
+### Secondary findings
+
+- **R2-H01 — cancellation cutoff precision.** Reviewed: `Publish`'s
+  pre-announcement check and the durable `report-publishing` append are
+  two separate statements, not one atomic operation, so a cancellation
+  landing in the narrow window between them would not be caught by this
+  check. Not fixed: closing this fully would require restructuring how
+  cancellation interacts with `r.mu` well beyond this check's scope, for
+  a window on the order of nanoseconds. Documented here as a known,
+  accepted limitation rather than fixed with a disproportionate,
+  untested concurrency change.
+- **R2-H02 — partial-write disk accounting.** Reviewed; not independently
+  re-verified beyond R2-H03 and the existing reservation/budget
+  regression tests below M1-E-R1. No source change made.
+- **R2-H03 — evidence writes after cancellation.** `AddEvidence`'s
+  fail-closed switch checked `r.closed`, `r.published` and `r.err`, but
+  not `r.ctx.Err()` — `Audit` already checked all four. An already
+  -cancelled run (cancelled via its parent context, which does not
+  necessarily set `r.err`) could still accept ordinary evidence writes.
+  **Fixed**: added the same `r.ctx.Err()` case `Audit` already has.
+  Regression: `TestAddEvidenceRefusesAfterCancellation`.
+- **R2-M01 — audit lifecycle between announcement and completion.**
+  Investigated, **not reproducible**: `Publish` holds `r.mu.Lock()` for
+  its entire body, from the pre-announcement check through `run-end`, so
+  no scheduling window exists for a concurrent `Audit` call to interleave
+  between the announcement and run-end records — the mutex already fully
+  serializes this. No source change made.
+- **R2-M02 — omission counter overflow.** `r.omitted` is a plain `int`
+  (64-bit on this project's exclusively amd64/arm64 targets), incremented
+  without bound once the evidence limit is reached; overflowing it would
+  need roughly 9.2×10^18 calls, far beyond any realistic resource budget.
+  **Hardened anyway** with a cheap, low-risk saturating increment
+  (`if r.omitted < math.MaxInt`), since the fix costs almost nothing even
+  though the practical risk is negligible.
+- **R2-M03 — documentation accuracy.** Fixed: the qualified-code vs.
+  documentation-commit distinction is now explicit in the M1-E-R1 section
+  above; `docs/DEFECT-JSON-RECURSION-DOS.md`'s superseded "known coverage
+  gap" section (describing the depth/token mutations as open, when they
+  had already been closed by a different mechanism than it proposed) is
+  corrected, and the B02-R2 fix is documented there too.
+
+### This register does not and cannot grant acceptance
+
+M1-E-R2 remains pending independent review and explicit owner acceptance.
+PR #1 stays a draft; it is not to be merged; M1-C is not to be started.
 
 ## How to keep this current
 

@@ -14,6 +14,28 @@
       "expected_failure_mode": "a hand-built Evidence with a disallowed field, rehashed to match, is accepted as valid"
     },
     {
+      "id": "M1E-B01-R2-SANITIZATION",
+      "milestone": "M1-E-R1",
+      "invariant": "Evidence.Verify's sanitization re-check must apply unconditionally, with no Truncated exemption",
+      "file": "internal/findings/evidence.go",
+      "original": "\t\tif clean(v) != v {\n\t\t\treturn ErrEvidence\n\t\t}",
+      "mutated": "\t\tif !e.Truncated && clean(v) != v {\n\t\t\treturn ErrEvidence\n\t\t}",
+      "detecting_test": "TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a hand-built Evidence marked Truncated, carrying content clean() would still change, with a matching digest, is accepted as valid"
+    },
+    {
+      "id": "M1E-B02-R2-FAILCLOSED",
+      "milestone": "M1-E-R1",
+      "invariant": "Decode must fail closed when duplicateOrAliasedKey's validation could not finish, not treat an aborted scan as \"no duplicate\"",
+      "file": "internal/findings/report.go",
+      "original": "\tif len(data) > MaxReport || dup || incomplete || json.Unmarshal(data, &r) != nil {",
+      "mutated": "\tif len(data) > MaxReport || dup || false || json.Unmarshal(data, &r) != nil {",
+      "detecting_test": "TestDecodeFailsClosedOnValidationBudgetExhaustion",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a document whose duplicate-key scan could not finish (token budget exhausted) is decoded anyway, via json.Unmarshal's own silent last-write-wins handling"
+    },
+    {
       "id": "M1E-B03-COMMITPOINT",
       "milestone": "M1-E-R1",
       "invariant": "Publish must re-check failure/cancellation immediately before the report-publishing commit record for a complete report",

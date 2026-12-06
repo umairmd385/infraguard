@@ -110,27 +110,52 @@ Mutation-qualification run against candidate `b0975b6` (this repository,
 | `M1E-H02-TOKENS` | the `tokens > maxWalkTokens` check | **SURVIVED** | The existing "very wide" case (500,000 pairs) decodes fast enough even unbounded that it does not approach the 5s timeout; the test does not exercise an input large enough to prove the token cap matters. |
 | `M1E-H02-DUPDETECT` | the `seen[dupKey]` duplicate check itself | **CAUGHT** | `TestDecodeRefusesDuplicateJSONKeys` fails as expected. |
 
-## Known coverage gap (not yet closed)
+## Coverage gap (closed)
+
+*Superseded note, kept for history: this section originally described the
+depth and token caps' mutation coverage as open. Both are now closed, by a
+different mechanism than first proposed below — not the out-of-process
+stack-overflow subprocess originally suggested.*
 
 The depth cap's documented purpose is **stack-overflow safety**, a fatal,
 unrecoverable Go runtime crash (`fatal error: stack overflow`) — not
 something `recover()` can catch, and not something a wall-clock timeout test
-can distinguish from "finished correctly." The current regression test can
-therefore structurally never prove the depth cap matters on its own: any
-input large enough to actually overflow the stack without the depth cap
-would also crash the test binary itself if run in-process.
+can distinguish from "finished correctly." A timeout-based regression test
+can therefore never prove the depth cap matters on its own.
 
-Correctly closing this requires an out-of-process test (a subprocess that is
-*expected* to crash with `fatal error: stack overflow` when the cap is
-removed), following the same pattern as the existing `IG_CRASH_STAGE`
-crash-kill harness in `internal/store/store_linux_test.go`. This is
-documented here as open follow-up work, not fabricated as closed — recorded
-per owner instruction: "do not weaken any qualification step" and "do not
-fabricate evidence."
+This was closed not by building the out-of-process subprocess harness this
+section originally proposed, but by replacing the timeout-based test
+entirely: `TestDuplicateKeyDepthBoundary` and
+`TestDuplicateKeyTokenBudgetBoundary` call `duplicateOrAliasedKey` directly
+with a literal duplicate key placed exactly at, one below, or one past each
+cap, and assert on whether it is found — a deterministic, boundary-exact
+check needing no crash and no timeout. Both mutations (`M1E-H02-DEPTH`,
+`M1E-H02-TOKENS`) are `CAUGHT` on real Linux CI.
 
-Similarly, proving the token cap's necessity would require a "wide" input
-close to the 64 MiB `MaxReport` cap (not 500,000 pairs) to actually approach
-the timeout when unbounded; this has not been attempted here.
+## Fail-open on validation-budget exhaustion (M1E-B02-R2, closed)
+
+An independent review of the M1-E-R1 candidate found a more serious gap in
+this same code: when `duplicateOrAliasedKey` aborts (either budget
+exhausted), the original code treated that as "no duplicate found" and let
+`Decode` fall through to `json.Unmarshal`, which does not independently
+establish duplicate-key uniqueness — it silently applies "last write wins."
+Resource exhaustion was therefore being interpreted as successful
+validation, not as validation that could not finish.
+
+Fixed by giving `duplicateOrAliasedKey` a second return value,
+`incomplete`, set whenever the walk aborts for either reason, and having
+`Decode` reject the document (`ErrReport`) when `incomplete` is true — the
+same as it already does for an actual duplicate. See
+`TestDecodeFailsClosedOnValidationBudgetExhaustion` and mutation
+`M1E-B02-R2-FAILCLOSED`.
+
+This required raising `maxWalkTokens` from 20,000 to 4,000,000: the
+original budget was smaller than the token count of the qualification
+suite's own documented largest legitimate report (`maxChecks` = 30,000
+checks, serializing to roughly 15.8 MB), so that report would always have
+aborted and always been rejected once validation-incomplete correctly
+became a rejection. See `TestDecodeAcceptsMaximumSizedLegitimateReport` for
+end-to-end confirmation that a `maxChecks`-sized report still decodes.
 
 ## Post-fix fuzz results
 
