@@ -85,12 +85,18 @@ func NewEvidence(typ string, data map[string]string, at time.Time) (Evidence, er
 			e.Data["value"] = "[REDACTED]"
 		}
 	}
-	// Shorten the longest value until the record fits, and say so.
+	// Shorten the longest value until the record fits, and say so. Cutting
+	// bytes off the end of an already-clean value can still leave something
+	// clean() would further change (a control-character sequence split in
+	// half, a now-truncated URL whose query string clean() would otherwise
+	// have stripped as a whole): re-cleaning the cut value keeps truncated
+	// output held to the exact same standard as everything else, so Verify
+	// needs no separate case for it (M1E-B01-R2).
 	for size(e.Data) > MaxEvidence {
 		longest := slices.MaxFunc(slices.Sorted(maps.Keys(e.Data)), func(a, b string) int {
 			return len(e.Data[a]) - len(e.Data[b])
 		})
-		e.Data[longest] = cut(e.Data[longest], len(e.Data[longest])/2)
+		e.Data[longest] = clean(cut(e.Data[longest], len(e.Data[longest])/2))
 		e.Truncated = true
 	}
 	e.SHA256 = e.digest()
@@ -145,9 +151,14 @@ func (e Evidence) Verify() error {
 		// clean is idempotent on content that already passed through it:
 		// a value clean() would still change was never actually
 		// sanitized, whatever digest was computed over it. This is the
-		// same check NewEvidence's own output already satisfies, applied
-		// again at the persistence boundary rather than trusted on faith.
-		if !e.Truncated && clean(v) != v {
+		// same check NewEvidence's own output already satisfies -- for
+		// truncated fields too, since NewEvidence re-cleans a value after
+		// cutting it -- applied again at the persistence boundary rather
+		// than trusted on faith. No exemption for Truncated: that field
+		// is caller-writable, and exempting it from this check let a
+		// hand-built record with a matching digest skip sanitization
+		// entirely by simply claiming to be truncated (M1E-B01-R2).
+		if clean(v) != v {
 			return ErrEvidence
 		}
 	}

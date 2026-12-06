@@ -89,6 +89,19 @@ func TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify(t *testing.T) {
 	if err := refusedHeader.Verify(); !errors.Is(err, ErrEvidence) {
 		t.Errorf("refused header: got %v, want ErrEvidence", err)
 	}
+
+	// Truncated must never exempt a record from sanitization: it is a
+	// caller-writable field like any other, not proof the content was
+	// ever cleaned. A record claiming to be truncated, carrying content
+	// clean() would still change, with a digest recomputed to match, must
+	// still fail (M1E-B01-R2).
+	unsafeTruncated := ok
+	unsafeTruncated.Data = map[string]string{"name": "Server", "value": "nginx\x01leak"}
+	unsafeTruncated.Truncated = true
+	unsafeTruncated.SHA256 = unsafeTruncated.digest()
+	if err := unsafeTruncated.Verify(); !errors.Is(err, ErrEvidence) {
+		t.Errorf("unsafe truncated: got %v, want ErrEvidence", err)
+	}
 }
 
 // Evidence missing its identifying field, or carrying no data at all, is
@@ -350,6 +363,13 @@ func TestDecodeResolvesQuicklyOnAdversarialShapes(t *testing.T) {
 // at depth=maxWalkDepth, the last depth still processed normally), because
 // walk(rt, 0) processes the top-level Report object itself before the
 // first wrapper level is even reached.
+// dupOnly discards duplicateOrAliasedKey's incomplete flag for tests that
+// only assert on whether a duplicate was found, not on completeness.
+func dupOnly(data []byte, rt reflect.Type) bool {
+	dup, _ := duplicateOrAliasedKey(data, rt)
+	return dup
+}
+
 func nestedObjectWithDuplicateAt(levels int) string {
 	var open, closeB strings.Builder
 	for i := 0; i < levels-1; i++ {
@@ -391,7 +411,7 @@ func TestDuplicateKeyDepthBoundary(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			data := nestedObjectWithDuplicateAt(c.depth)
-			if got := duplicateOrAliasedKey([]byte(data), rt); got != c.wantDup {
+			if got := dupOnly([]byte(data), rt); got != c.wantDup {
 				t.Fatalf("depth %d: duplicateOrAliasedKey() = %v, want %v", c.depth, got, c.wantDup)
 			}
 		})
@@ -422,13 +442,13 @@ func TestDuplicateKeyDepthBoundaryArraysAndMixed(t *testing.T) {
 		// innermost position here is "[{duplicate}]" (array wrapping an
 		// object), two walk frames, versus the object helper's one.
 		data := nestedArrayWithDuplicateAt(maxWalkDepth - 2)
-		if !duplicateOrAliasedKey([]byte(data), rt) {
+		if !dupOnly([]byte(data), rt) {
 			t.Fatal("expected duplicate at the depth cap to be detected")
 		}
 	})
 	t.Run("arrays: past the cap is not detected", func(t *testing.T) {
 		data := nestedArrayWithDuplicateAt(maxWalkDepth - 1)
-		if duplicateOrAliasedKey([]byte(data), rt) {
+		if dupOnly([]byte(data), rt) {
 			t.Fatal("expected duplicate past the depth cap to not be detected")
 		}
 	})
@@ -448,13 +468,13 @@ func TestDuplicateKeyDepthBoundaryArraysAndMixed(t *testing.T) {
 	}
 	t.Run("mixed nesting: at the cap is detected", func(t *testing.T) {
 		data := mixed(maxWalkDepth-1, `{"a":1,"a":2}`)
-		if !duplicateOrAliasedKey([]byte(data), rt) {
+		if !dupOnly([]byte(data), rt) {
 			t.Fatal("expected duplicate at the depth cap to be detected")
 		}
 	})
 	t.Run("mixed nesting: past the cap is not detected", func(t *testing.T) {
 		data := mixed(maxWalkDepth, `{"a":1,"a":2}`)
-		if duplicateOrAliasedKey([]byte(data), rt) {
+		if dupOnly([]byte(data), rt) {
 			t.Fatal("expected duplicate past the depth cap to not be detected")
 		}
 	})
@@ -490,7 +510,7 @@ func TestDuplicateKeyTokenBudgetBoundary(t *testing.T) {
 
 	t.Run("well below the budget: duplicate detected", func(t *testing.T) {
 		data := buildFlatObject(10, "dup")
-		if !duplicateOrAliasedKey([]byte(data), rt) {
+		if !dupOnly([]byte(data), rt) {
 			t.Fatal("expected a duplicate well within the token budget to be detected")
 		}
 	})
@@ -499,7 +519,7 @@ func TestDuplicateKeyTokenBudgetBoundary(t *testing.T) {
 		// (plus the object's own opening delims), so the duplicate pair
 		// appended after them is never reached while the budget is active.
 		data := buildFlatObject(maxWalkTokens/2+100, "dup")
-		if duplicateOrAliasedKey([]byte(data), rt) {
+		if dupOnly([]byte(data), rt) {
 			t.Fatal("expected a duplicate reachable only past the token budget to not be detected")
 		}
 	})
@@ -669,6 +689,67 @@ func dedupe(in []Check) []Check {
 		}
 	}
 	return out
+}
+
+// A mutation-qualification and independent-review finding (M1E-B02-R2):
+// Decode must fail closed when duplicateOrAliasedKey's own validation
+// could not finish, not fall through to json.Unmarshal's silent "last
+// write wins" on a duplicate key or map entry. This exercises the public
+// Decode() API end to end, not just the internal scanner, with an input
+// shallow and narrow enough to never trip the depth cap, so only the
+// token budget is in play.
+func TestDecodeFailsClosedOnValidationBudgetExhaustion(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"digests":{`)
+	// Each "k<i>":"v" pair costs two tokens; maxWalkTokens/2+100 pairs
+	// alone already exceeds the budget before "config" is even reached,
+	// the same sizing TestDuplicateKeyTokenBudgetBoundary uses.
+	for i := 0; i < maxWalkTokens/2+100; i++ {
+		b.WriteString(`"k`)
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString(`":"v",`)
+	}
+	b.WriteString(`"config":"` + strings.Repeat("0", 64) + `"}}`)
+	if _, err := Decode([]byte(b.String())); !errors.Is(err, ErrReport) {
+		t.Fatalf("got %v, want ErrReport: a document whose duplicate-key scan could not finish must not be decoded", err)
+	}
+}
+
+// End-to-end Decode() compatibility with the documented largest legitimate
+// report (maxChecks checks, matching the qualification suite's resource
+// -limit test): this must still pass now that maxWalkTokens is large
+// enough to let its scan finish, not merely stay below MaxReport's byte
+// cap (M1E-B02-R2).
+func TestDecodeAcceptsMaximumSizedLegitimateReport(t *testing.T) {
+	r := valid(t)
+	r.Findings = nil
+	r.Outcome = "no_findings"
+	r.Checks = make([]Check, 0, maxChecks)
+	for i := 0; i < maxChecks; i++ {
+		r.Checks = append(r.Checks, Check{
+			ID: "bulk.check", Version: "1",
+			Target: "host" + strconv.Itoa(i) + ".example.com",
+			State:  Pass, Mandatory: true,
+		})
+	}
+	r.Coverage = Coverage{Status: "sufficient", Conclusive: maxChecks, Applicable: maxChecks, Ratio: 1}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	body, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > MaxReport {
+		t.Fatalf("test report is %d bytes, over MaxReport (%d) -- adjust the test, not the limit", len(body), MaxReport)
+	}
+	decoded, err := Decode(body)
+	if err != nil {
+		t.Fatalf("Decode of a %d-byte, %d-check legitimate report: %v", len(body), maxChecks, err)
+	}
+	if len(decoded.Checks) != maxChecks {
+		t.Fatalf("got %d checks back, want %d", len(decoded.Checks), maxChecks)
+	}
 }
 
 // The execution rule on its own: every other figure here is consistent.
