@@ -901,6 +901,23 @@ func TestReportBytesAreChargedBeforeTrailingAuditAppends(t *testing.T) {
 	}
 }
 
+// A cancelled run must not accept ordinary evidence writes, the same as it
+// already refuses ordinary Audit calls: cancelling the parent context (as
+// an external caller would, through the context passed to Create) cancels
+// r.ctx without necessarily setting r.err, which AddEvidence's switch did
+// not check (M1E-R2-H03).
+func TestAddEvidenceRefusesAfterCancellation(t *testing.T) {
+	root := rootDir(t)
+	parent, cancel := context.WithCancel(context.Background())
+	r, err := Create(parent, root, id('a'), now)
+	must(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	cancel()
+	if err := r.AddEvidence(evidence(t, "x")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
+
 func TestOrdinaryAuditAppendRespectsTheDiskBudget(t *testing.T) {
 	root := rootDir(t)
 	r := create(t, root, id('a'))

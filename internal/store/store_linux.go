@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 	"time"
@@ -289,6 +290,12 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		return ErrPublished
 	case r.err != nil:
 		return r.err
+	case r.ctx.Err() != nil:
+		// Cancel() cancels r.ctx without necessarily setting r.err (that
+		// is reserved for a permanent persistence failure, via fail());
+		// an already-cancelled run must not accept ordinary evidence
+		// writes either, the same as Audit already refuses them (M1E-R2-H03).
+		return context.Cause(r.ctx)
 	}
 	if err := e.Verify(); err != nil {
 		return err
@@ -299,7 +306,14 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 	}
 	size := int64(len(body))
 	if r.evidenced+size > r.limits.evidence || r.count >= maxEvidence {
-		r.omitted++
+		// Saturating, not wrapping: once the limit is reached, every
+		// further call keeps incrementing this with no other bound, so
+		// an overflow back to a negative or small count must never
+		// silently make rep.Omitted.Evidence < r.omitted's report
+		// -consistency check in Publish pass when it should not (M1E-R2-M02).
+		if r.omitted < math.MaxInt {
+			r.omitted++
+		}
 		return ErrEvidenceLimit
 	}
 	if r.diskUsed()+size > r.limits.disk {
