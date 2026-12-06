@@ -95,3 +95,12 @@ jobs:
           go test ./internal/config   -run '^$' -fuzz '^FuzzParse$'        -fuzztime "$FUZZTIME"
           go test ./internal/config   -run '^$' -fuzz '^FuzzParseGrants$' -fuzztime "$FUZZTIME"
           go test ./internal/authz    -run '^$' -fuzz '^FuzzAllowsName$'  -fuzztime "$FUZZTIME"
+
+      - name: Preserve qualification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2, verified via `git ls-remote --tags` against actions/upload-artifact
+        with:
+          name: qualification-evidence-${{ matrix.runner }}
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 90
