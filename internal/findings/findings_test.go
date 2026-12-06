@@ -699,18 +699,28 @@ func dedupe(in []Check) []Check {
 // shallow and narrow enough to never trip the depth cap, so only the
 // token budget is in play.
 func TestDecodeFailsClosedOnValidationBudgetExhaustion(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(`{"digests":{`)
-	// Each "k<i>":"v" pair costs two tokens; maxWalkTokens/2+100 pairs
-	// alone already exceeds the budget before "config" is even reached,
-	// the same sizing TestDuplicateKeyTokenBudgetBoundary uses.
-	for i := 0; i < maxWalkTokens/2+100; i++ {
-		b.WriteString(`"k`)
-		b.WriteString(strconv.Itoa(i))
-		b.WriteString(`":"v",`)
+	// Built from an otherwise fully valid, decodable report: if this
+	// failed for some unrelated reason (a missing field, say), the
+	// mutation this test exists to catch -- Decode ignoring an aborted,
+	// incomplete scan -- would be masked, the same way an earlier
+	// version of this test using a bare, schema-incomplete fragment was.
+	body, err := json.Marshal(valid(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	b.WriteString(`"config":"` + strings.Repeat("0", 64) + `"}}`)
-	if _, err := Decode([]byte(b.String())); !errors.Is(err, ErrReport) {
+	var padding strings.Builder
+	// Each "k<i>":"v" pair costs two tokens; maxWalkTokens/2+100 pairs
+	// alone already exceeds the budget before the rest of the document
+	// is reached, the same sizing TestDuplicateKeyTokenBudgetBoundary
+	// uses. Injected right after "digests":{ so the result stays valid
+	// JSON Unmarshal can still decode into a Report.
+	for i := 0; i < maxWalkTokens/2+100; i++ {
+		padding.WriteString(`"k`)
+		padding.WriteString(strconv.Itoa(i))
+		padding.WriteString(`":"v",`)
+	}
+	data := strings.Replace(string(body), `"digests":{`, `"digests":{`+padding.String(), 1)
+	if _, err := Decode([]byte(data)); !errors.Is(err, ErrReport) {
 		t.Fatalf("got %v, want ErrReport: a document whose duplicate-key scan could not finish must not be decoded", err)
 	}
 }
