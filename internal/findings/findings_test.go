@@ -700,26 +700,29 @@ func dedupe(in []Check) []Check {
 // token budget is in play.
 func TestDecodeFailsClosedOnValidationBudgetExhaustion(t *testing.T) {
 	// Built from an otherwise fully valid, decodable report: if this
-	// failed for some unrelated reason (a missing field, say), the
-	// mutation this test exists to catch -- Decode ignoring an aborted,
-	// incomplete scan -- would be masked, the same way an earlier
-	// version of this test using a bare, schema-incomplete fragment was.
+	// failed for some unrelated reason, the mutation this test exists to
+	// catch -- Decode ignoring an aborted, incomplete scan -- would be
+	// masked. Two earlier versions of this test hit exactly that trap:
+	// one used a bare, schema-incomplete fragment (always rejected by
+	// the schema-version check); the other padded Digests with
+	// non-hex values (always rejected by Validate's digest-format
+	// check, regardless of the mutation). An unknown top-level field is
+	// used instead: duplicateOrAliasedKey still walks into it (forcing
+	// the depth-cap abort, hence incomplete), but json.Unmarshal and
+	// Validate both ignore a field the Report struct doesn't declare,
+	// so nothing else in Decode can reject this document on its own.
 	body, err := json.Marshal(valid(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var padding strings.Builder
-	// Each "k<i>":"v" pair costs two tokens; maxWalkTokens/2+100 pairs
-	// alone already exceeds the budget before the rest of the document
-	// is reached, the same sizing TestDuplicateKeyTokenBudgetBoundary
-	// uses. Injected right after "digests":{ so the result stays valid
-	// JSON Unmarshal can still decode into a Report.
-	for i := 0; i < maxWalkTokens/2+100; i++ {
-		padding.WriteString(`"k`)
-		padding.WriteString(strconv.Itoa(i))
-		padding.WriteString(`":"v",`)
+	var nest strings.Builder
+	for i := 0; i < maxWalkDepth+10; i++ {
+		nest.WriteString(`[`)
 	}
-	data := strings.Replace(string(body), `"digests":{`, `"digests":{`+padding.String(), 1)
+	for i := 0; i < maxWalkDepth+10; i++ {
+		nest.WriteString(`]`)
+	}
+	data := strings.Replace(string(body), `{"schema_version"`, `{"_padding":`+nest.String()+`,"schema_version"`, 1)
 	if _, err := Decode([]byte(data)); !errors.Is(err, ErrReport) {
 		t.Fatalf("got %v, want ErrReport: a document whose duplicate-key scan could not finish must not be decoded", err)
 	}
