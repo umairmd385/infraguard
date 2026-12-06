@@ -266,31 +266,53 @@ func structFields(rt reflect.Type) map[string]reflect.Type {
 // mean, which the schema never asked for.
 // maxWalkDepth bounds duplicateOrAliasedKey's recursion itself (stack
 // safety); maxWalkTokens bounds its total work regardless of shape (time
-// safety). A legitimate Report is a few levels deep and a few thousand
-// tokens at most. Both limits exist because a fuzzer found that recursion
-// depth alone is not enough: even bailing out of recursion still has to
-// consume the rest of an adversarial value, which for a sufficiently large
-// flat-but-deep input is itself slow enough to look hung. Once the token
+// safety). Both limits exist because a fuzzer found that recursion depth
+// alone is not enough: even bailing out of recursion still has to consume
+// the rest of an adversarial value, which for a sufficiently large
+// flat-but-deep input is itself slow enough to look hung. Once either
 // budget is spent, walkAbort unwinds every pending frame immediately via
 // panic/recover, local to this one function, rather than trying to finish
-// consuming a value whose size was itself the attack. json.Unmarshal still
-// runs separately afterward with its own (much faster, non-recursive at
-// this scale) handling, so bailing out here never silently accepts
-// something that would otherwise have failed later.
+// consuming a value whose size was itself the attack.
+//
+// An abort does not mean "no duplicate found": it means validation did not
+// finish, and Decode (M1E-B02-R2) must fail closed on that, the same as on
+// an actual duplicate -- json.Unmarshal's own silent "last write wins" on a
+// duplicate key or map entry is not a substitute for this check, so letting
+// an abort fall through to Unmarshal would accept exactly what this
+// function exists to catch.
+//
+// maxWalkTokens must therefore comfortably cover the documented largest
+// legitimate report, not just a "typical" one, or that report would always
+// abort and always be rejected. The qualification suite's resource-limit
+// test publishes and inspects a real report with maxChecks (30,000) checks
+// and 2,000 findings, serializing to roughly 15.8 MB; at a conservative
+// ceiling of 32 tokens per check or finding (each has only a handful of
+// scalar fields, so this already has a wide margin), that is under
+// 1,100,000 tokens. maxWalkTokens is set well above that, with headroom for
+// nested evidence, while a single flat token-counting pass over even
+// several million tokens remains a fast, linear, non-recursive scan (the
+// kind of input the original fix's "much faster, non-recursive at this
+// scale" json.Unmarshal reasoning actually describes) -- not the recursive
+// hang the depth cap exists to prevent.
 const (
 	maxWalkDepth  = 64
-	maxWalkTokens = 20000
+	maxWalkTokens = 4000000
 )
 
 type walkAbort struct{}
 
-func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool) {
+// duplicateOrAliasedKey reports whether data contains a duplicate or
+// case-aliased key, and whether that could be established at all: an
+// aborted walk (depth or token budget exhausted) always returns
+// incomplete=true, regardless of dup, and must be treated as a validation
+// failure, not as "no duplicate" (M1E-B02-R2).
+func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(walkAbort); !ok {
 				panic(r)
 			}
-			dup = false
+			dup, incomplete = false, true
 		}
 	}()
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -369,14 +391,20 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool) {
 		}
 		return false
 	}
-	return walk(rt, 0)
+	return walk(rt, 0), false
 }
 
 // Decode reads and validates a report. Unknown major versions are refused;
 // unknown fields of a newer minor version are ignored.
 func Decode(data []byte) (Report, error) {
 	var r Report
-	if len(data) > MaxReport || duplicateOrAliasedKey(data, reflect.TypeOf(r)) || json.Unmarshal(data, &r) != nil {
+	dup, incomplete := duplicateOrAliasedKey(data, reflect.TypeOf(r))
+	// incomplete means the duplicate-key scan itself could not finish within
+	// its depth/token budget, not that it found nothing: accepting that as
+	// "no duplicate" would let exactly the adversarial shape the budget
+	// exists to bound through unvalidated, via json.Unmarshal's own silent
+	// last-write-wins handling of a duplicate key or map entry (M1E-B02-R2).
+	if len(data) > MaxReport || dup || incomplete || json.Unmarshal(data, &r) != nil {
 		return Report{}, ErrReport
 	}
 	major, _, ok := strings.Cut(r.SchemaVersion, ".")
