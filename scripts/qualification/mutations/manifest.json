@@ -30,7 +30,7 @@
       "invariant": "Decode must fail closed when duplicateOrAliasedKey's validation could not finish, not treat an aborted scan as \"no duplicate\"",
       "file": "internal/findings/report.go",
       "original": "\tif len(data) > MaxReport || dup || incomplete || json.Unmarshal(data, &r) != nil {",
-      "mutated": "\tif len(data) > MaxReport || dup || false || json.Unmarshal(data, &r) != nil {",
+      "mutated": "\tif len(data) > MaxReport || dup || (incomplete && false) || json.Unmarshal(data, &r) != nil {",
       "detecting_test": "TestDecodeFailsClosedOnValidationBudgetExhaustion",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "a document whose duplicate-key scan could not finish (token budget exhausted) is decoded anyway, via json.Unmarshal's own silent last-write-wins handling"
