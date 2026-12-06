@@ -3,6 +3,8 @@ package findings
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +338,171 @@ func TestDecodeResolvesQuicklyOnAdversarialShapes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// nestedObjectWithDuplicateAt builds a JSON document whose "digests" field
+// wraps `levels` nested single-key objects, with a literal duplicate key
+// ("a" appearing twice) inside the innermost one. walk's depth parameter for
+// that innermost object equals `levels` (the top-level Report object is
+// walked at depth 0; each nested wrapper level below "digests" adds one).
+// levels is empirically one less than the innermost object's walk depth
+// (confirmed by probing: levels=maxWalkDepth-1 lands the duplicate exactly
+// at depth=maxWalkDepth, the last depth still processed normally), because
+// walk(rt, 0) processes the top-level Report object itself before the
+// first wrapper level is even reached.
+func nestedObjectWithDuplicateAt(levels int) string {
+	var open, closeB strings.Builder
+	for i := 0; i < levels-1; i++ {
+		open.WriteString(`{"w":`)
+		closeB.WriteString(`}`)
+	}
+	return `{"digests":` + open.String() + `{"a":1,"a":2}` + closeB.String() + `}`
+}
+
+// A deterministic, boundary-exact alternative to a timeout: this directly
+// exercises duplicateOrAliasedKey's depth cap (maxWalkDepth=64) by placing
+// an actual duplicate key at a controlled nesting depth, instead of
+// inferring the cap's effect from how long Decode takes. The input stays a
+// few hundred tokens regardless of depth, far under maxWalkTokens, so the
+// token budget cannot mask the depth cap's behavior either way (M1E-H02).
+//
+// By design (documented where duplicateOrAliasedKey aborts): a duplicate
+// beyond the depth cap is not proven, not flagged as invalid — walking
+// farther than maxWalkDepth risks the stack-overflow the cap exists to
+// prevent, so the scanner gives up detection there rather than continuing.
+// That is the actual security boundary this test proves: at and below the
+// cap, every duplicate is found; past it, none are — by design, not by
+// accident. Removing the depth check collapses that boundary: the
+// duplicate at depth 65 would then be found too, which is exactly what the
+// M1E-H02-DEPTH mutation flips, independent of the token budget.
+func TestDuplicateKeyDepthBoundary(t *testing.T) {
+	rt := reflect.TypeOf(Report{})
+	cases := []struct {
+		name    string
+		depth   int
+		wantDup bool
+	}{
+		{"well below the cap", 10, true},
+		{"one below the cap", maxWalkDepth - 2, true},
+		{"exactly at the cap", maxWalkDepth - 1, true},
+		{"one past the cap", maxWalkDepth, false},
+		{"well past the cap", maxWalkDepth + 9, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			data := nestedObjectWithDuplicateAt(c.depth)
+			if got := duplicateOrAliasedKey([]byte(data), rt); got != c.wantDup {
+				t.Fatalf("depth %d: duplicateOrAliasedKey() = %v, want %v", c.depth, got, c.wantDup)
+			}
+		})
+	}
+}
+
+// nestedArrayWithDuplicateAt is the array-nesting counterpart to
+// nestedObjectWithDuplicateAt: `levels` nested one-element arrays, with an
+// object containing a literal duplicate key at the innermost position.
+func nestedArrayWithDuplicateAt(levels int) string {
+	var open, closeB strings.Builder
+	for i := 0; i < levels-1; i++ {
+		open.WriteString(`[`)
+		closeB.WriteString(`]`)
+	}
+	return `{"digests":` + open.String() + `[{"a":1,"a":2}]` + closeB.String() + `}`
+}
+
+// Same boundary as TestDuplicateKeyDepthBoundary, through array nesting
+// instead of object nesting, and through mixed nesting (alternating object
+// and array wrapper levels), since the depth cap applies to walk's
+// recursion regardless of which JSON container type is doing the nesting.
+func TestDuplicateKeyDepthBoundaryArraysAndMixed(t *testing.T) {
+	rt := reflect.TypeOf(Report{})
+
+	t.Run("arrays: at the cap is detected", func(t *testing.T) {
+		// One level deeper per `levels` than the object helper: the
+		// innermost position here is "[{duplicate}]" (array wrapping an
+		// object), two walk frames, versus the object helper's one.
+		data := nestedArrayWithDuplicateAt(maxWalkDepth - 2)
+		if !duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected duplicate at the depth cap to be detected")
+		}
+	})
+	t.Run("arrays: past the cap is not detected", func(t *testing.T) {
+		data := nestedArrayWithDuplicateAt(maxWalkDepth - 1)
+		if duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected duplicate past the depth cap to not be detected")
+		}
+	})
+
+	mixed := func(levels int, dup string) string {
+		var open, closeB strings.Builder
+		for i := 0; i < levels-1; i++ {
+			if i%2 == 0 {
+				open.WriteString(`{"w":`)
+				closeB.WriteString(`}`)
+			} else {
+				open.WriteString(`[`)
+				closeB.WriteString(`]`)
+			}
+		}
+		return `{"digests":` + open.String() + dup + closeB.String() + `}`
+	}
+	t.Run("mixed nesting: at the cap is detected", func(t *testing.T) {
+		data := mixed(maxWalkDepth-1, `{"a":1,"a":2}`)
+		if !duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected duplicate at the depth cap to be detected")
+		}
+	})
+	t.Run("mixed nesting: past the cap is not detected", func(t *testing.T) {
+		data := mixed(maxWalkDepth, `{"a":1,"a":2}`)
+		if duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected duplicate past the depth cap to not be detected")
+		}
+	})
+}
+
+// A deterministic, boundary-exact alternative to a timeout for the token
+// budget (maxWalkTokens=20000): a single flat object (depth well under the
+// cap) with enough unique keys ahead of a literal duplicate that reaching
+// the duplicate costs more than maxWalkTokens tokens. Each "k":v pair costs
+// two tokens (key, value), so maxWalkTokens/2 pairs comfortably exceeds the
+// budget before the final, duplicated pair is reached (M1E-H02).
+//
+// Note on scope, per the relationship the owner asked to be documented if
+// the token boundary cannot be tested exactly in isolation: MaxReport (64
+// MiB) does not make this boundary unreachable — a flat object with
+// ~maxWalkTokens/2 short keys is a few hundred KB, far under that cap — so
+// no separate "controlled test budget" constant is needed here; the real
+// production constants are exercised directly in both directions.
+func TestDuplicateKeyTokenBudgetBoundary(t *testing.T) {
+	rt := reflect.TypeOf(Report{})
+
+	buildFlatObject := func(uniquePairs int, dupKey string) string {
+		var b strings.Builder
+		b.WriteString(`{"digests":{`)
+		for i := 0; i < uniquePairs; i++ {
+			b.WriteString(`"k`)
+			b.WriteString(strconv.Itoa(i))
+			b.WriteString(`":"v",`)
+		}
+		b.WriteString(`"` + dupKey + `":1,"` + dupKey + `":2}}`)
+		return b.String()
+	}
+
+	t.Run("well below the budget: duplicate detected", func(t *testing.T) {
+		data := buildFlatObject(10, "dup")
+		if !duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected a duplicate well within the token budget to be detected")
+		}
+	})
+	t.Run("duplicate reachable only past the budget: not detected", func(t *testing.T) {
+		// maxWalkTokens/2 unique pairs alone already spend the whole budget
+		// (plus the object's own opening delims), so the duplicate pair
+		// appended after them is never reached while the budget is active.
+		data := buildFlatObject(maxWalkTokens/2+100, "dup")
+		if duplicateOrAliasedKey([]byte(data), rt) {
+			t.Fatal("expected a duplicate reachable only past the token budget to not be detected")
+		}
+	})
 }
 
 func TestDecodeRefusesDuplicateJSONKeys(t *testing.T) {
