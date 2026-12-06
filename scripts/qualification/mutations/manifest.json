@@ -3,6 +3,17 @@
   "candidate_description": "Each mutation names a file and the exact source snippet it expects to find. The runner refuses to apply a mutation if that snippet does not appear in the file exactly once, so manifest entries drift out of sync with the source loudly instead of silently.",
   "mutations": [
     {
+      "id": "M1E-B01-FIELDALLOWLIST",
+      "milestone": "M1-E-R1",
+      "invariant": "Evidence.Verify must re-enforce the per-type field allowlist at the persistence boundary, not trust a matching digest alone",
+      "file": "internal/findings/evidence.go",
+      "original": "\tfor k, v := range e.Data {\n\t\tif !slices.Contains(allowed, k) {\n\t\t\treturn ErrEvidence\n\t\t}",
+      "mutated": "\tfor k, v := range e.Data {\n\t\tif len(k)+len(allowed) < 0 {\n\t\t\treturn ErrEvidence\n\t\t}",
+      "detecting_test": "TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a hand-built Evidence with a disallowed field, rehashed to match, is accepted as valid"
+    },
+    {
       "id": "M1E-H02-DEPTH",
       "milestone": "M1-E-R1",
       "invariant": "JSON nesting limit: duplicateOrAliasedKey must bound recursion depth",
