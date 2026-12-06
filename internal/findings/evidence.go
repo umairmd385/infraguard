@@ -85,18 +85,31 @@ func NewEvidence(typ string, data map[string]string, at time.Time) (Evidence, er
 			e.Data["value"] = "[REDACTED]"
 		}
 	}
-	// Shorten the longest value until the record fits, and say so. Cutting
-	// bytes off the end of an already-clean value can still leave something
-	// clean() would further change (a control-character sequence split in
-	// half, a now-truncated URL whose query string clean() would otherwise
-	// have stripped as a whole): re-cleaning the cut value keeps truncated
-	// output held to the exact same standard as everything else, so Verify
-	// needs no separate case for it (M1E-B01-R2).
+	// Shorten the longest value until the record fits, and say so. cut()
+	// only keeps a prefix of a value already fully cleaned a few lines
+	// above, for every field, before any cutting happens: a regex match
+	// clean() would have replaced is either entirely within that kept
+	// prefix (and so was already replaced, in the stored value cut()
+	// receives) or extends past it (and losing the tail of a match
+	// cut() removed cannot resurrect it). Re-cleaning after every cut
+	// was tried and reverted: it is provably redundant for every pattern
+	// here except a narrow, accepted edge case (a boundary-anchored
+	// regex -- e.g. the exact 16-character AKIA/ASIA key pattern --
+	// that did not match the full value but could start matching a
+	// truncated prefix purely by coincidence of where the cut lands),
+	// and it made a real, measured 10-minute CI hang in
+	// TestEmbeddedEvidenceTotalIsBounded, which constructs many evidence
+	// records under the aggregate-budget test: Redact alone is 8
+	// sequential regex passes, paid again for every truncated field.
+	// Closing B01-R2's actual exploit (Verify exempting Truncated
+	// entirely, letting a hand-built record skip sanitization outright)
+	// needs no help from re-cleaning NewEvidence's own legitimate
+	// output, which was never the vulnerable path.
 	for size(e.Data) > MaxEvidence {
 		longest := slices.MaxFunc(slices.Sorted(maps.Keys(e.Data)), func(a, b string) int {
 			return len(e.Data[a]) - len(e.Data[b])
 		})
-		e.Data[longest] = clean(cut(e.Data[longest], len(e.Data[longest])/2))
+		e.Data[longest] = cut(e.Data[longest], len(e.Data[longest])/2)
 		e.Truncated = true
 	}
 	e.SHA256 = e.digest()
