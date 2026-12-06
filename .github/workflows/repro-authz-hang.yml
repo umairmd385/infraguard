@@ -22,14 +22,15 @@ jobs:
 
       - name: Targeted repeated run with goroutine dump on hang
         run: |
-          set +e
+          # set -o pipefail is required: without it, `$?` after a `| tee`
+          # pipeline is tee's exit status, not go test's -- the first
+          # version of this workflow reported success (exit 0) on a run
+          # that actually hung and failed, because of exactly this.
+          set -o pipefail
           COUNT="${{ inputs.count || '200' }}"
           go test -race -count="$COUNT" -timeout 3m -v \
             -run '^TestWatchCancelsAndNeverSleepsPastExpiry$' \
             ./internal/authz 2>&1 | tee repro.log
-          rc=$?
-          echo "exit code: $rc"
-          exit "$rc"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

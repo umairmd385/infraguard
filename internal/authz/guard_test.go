@@ -146,7 +146,26 @@ func TestWatchCancelsAndNeverSleepsPastExpiry(t *testing.T) {
 	f, c, g := guarded(t)
 	finished := make(chan struct{})
 	go func() { g.Watch(); close(finished) }()
+	// Root cause of a rare, real hang this test found under -race on CI
+	// (reproduced in isolation: 1 failure in ~300 runs): sending a tick only
+	// synchronizes the channel hand-off, not completion of the watcher's
+	// subsequent Check() call, which reads the clock live. Advancing the
+	// clock by nearly an hour right after sending tick 1, with no guarantee
+	// Check() for tick 1 has already finished reading it, could make that
+	// same Check() see the clock as already past expiry mid-flight -- the
+	// run then correctly (by design) ends and Watch() exits for good,
+	// before ever looping back to wait for a second tick. The unguarded
+	// second send below then blocks forever: nothing is listening anymore,
+	// and nothing here checks `finished` until after both sends. This is a
+	// test-synchronization gap, not a production defect -- production is
+	// doing exactly what it should when it reads an expired clock. waitFor
+	// blocks until the watcher has looped back and called clock.After()
+	// again, which only happens once the previous iteration's Check() (and
+	// therefore its clock read) has completed, so it closes this window the
+	// same way the comment below already does before the third tick.
+	c.waitFor(t, 1)
 	c.tick <- c.Wall() // one healthy tick
+	c.waitFor(t, 2)
 	c.advance(time.Hour - 200*time.Millisecond)
 	c.tick <- c.Wall()
 	// Edit only once the watcher is waiting again, or its previous check races
