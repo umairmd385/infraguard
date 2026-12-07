@@ -85,35 +85,46 @@ func NewEvidence(typ string, data map[string]string, at time.Time) (Evidence, er
 			e.Data["value"] = "[REDACTED]"
 		}
 	}
-	// Shorten the longest value until the record fits, and say so. cut()
-	// only keeps a prefix of a value already fully cleaned a few lines
-	// above, for every field, before any cutting happens: a regex match
-	// clean() would have replaced is either entirely within that kept
-	// prefix (and so was already replaced, in the stored value cut()
-	// receives) or extends past it (and losing the tail of a match
-	// cut() removed cannot resurrect it). Re-cleaning after every cut
-	// was tried and reverted: it is provably redundant for every pattern
-	// here except a narrow, accepted edge case (a boundary-anchored
-	// regex -- e.g. the exact 16-character AKIA/ASIA key pattern --
-	// that did not match the full value but could start matching a
-	// truncated prefix purely by coincidence of where the cut lands),
-	// and it made a real, measured 10-minute CI hang in
-	// TestEmbeddedEvidenceTotalIsBounded, which constructs many evidence
-	// records under the aggregate-budget test: Redact alone is 8
-	// sequential regex passes, paid again for every truncated field.
-	// Closing B01-R2's actual exploit (Verify exempting Truncated
-	// entirely, letting a hand-built record skip sanitization outright)
-	// needs no help from re-cleaning NewEvidence's own legitimate
-	// output, which was never the vulnerable path.
-	for size(e.Data) > MaxEvidence {
-		longest := slices.MaxFunc(slices.Sorted(maps.Keys(e.Data)), func(a, b string) int {
-			return len(e.Data[a]) - len(e.Data[b])
-		})
-		e.Data[longest] = cut(e.Data[longest], len(e.Data[longest])/2)
-		e.Truncated = true
+	if err := e.fit(); err != nil {
+		return Evidence{}, err
 	}
 	e.SHA256 = e.digest()
+	// What is returned is exactly what Verify accepts; anything Verify would
+	// refuse (a missing identifying field, say) is refused here instead.
+	if err := e.Verify(); err != nil {
+		return Evidence{}, err
+	}
 	return e, nil
+}
+
+// maxFitRounds bounds fit. Each round that does not finish either halves a
+// value or applies a redaction that a cut exposed, and both settle quickly.
+const maxFitRounds = 32
+
+// fit shortens the longest values until the record is within MaxEvidence, then
+// cleans again. A cut can land inside a redaction marker, or leave a prefix
+// that a pattern now matches, so a cut value is not necessarily clean. Cleaning
+// runs once per round, after all halving, not after every halving.
+func (e *Evidence) fit() error {
+	for range maxFitRounds {
+		for size(e.Data) > MaxEvidence {
+			longest := slices.MaxFunc(slices.Sorted(maps.Keys(e.Data)), func(a, b string) int {
+				return len(e.Data[a]) - len(e.Data[b])
+			})
+			e.Data[longest] = cut(e.Data[longest], len(e.Data[longest])/2)
+			e.Truncated = true
+		}
+		stable := true
+		for k, v := range e.Data {
+			if c := clean(v); c != v {
+				e.Data[k], stable = c, false
+			}
+		}
+		if stable && size(e.Data) <= MaxEvidence {
+			return nil
+		}
+	}
+	return ErrEvidence
 }
 
 func clean(v string) string {

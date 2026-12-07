@@ -75,12 +75,11 @@ type Run struct {
 // that r.written/the ledger's own size counter never advances past, since
 // the counters only advance on confirmed-successful completion. This is
 // bounded, not eliminated: writeAll/syncOrFail/the ledger's write() all
-// treat any such failure as permanent (r.fail / l.err), and B02's fail-closed
-// Audit plus the pre-write budget checks here mean no further growth can
-// follow a short write — the unaccounted remainder is capped at one
-// in-flight write (at most MaxLine for a ledger record, MaxEvidence/one
-// report body otherwise), not an accumulating gap. See
-// TestShortWriteFailureStopsAllFurtherGrowth.
+// treat any such failure as permanent (r.fail / l.err), so no more evidence
+// or ordinary records follow. An incomplete or aborted report may still be
+// published, and is budgeted. The unaccounted remainder is that one write.
+// See TestShortWriteFailureStopsAllFurtherGrowth and
+// TestShortWriteLeavesOnlyOneWriteUnaccounted.
 func (r *Run) diskUsed() int64 {
 	used := r.written + r.ledger.Size()
 	if r.reserved {
@@ -428,6 +427,11 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 			return "", findings.ErrReport
 		}
 	}
+	// Never write what the reader would refuse: Decode applies bounds that
+	// Validate does not, and Inspect uses Decode.
+	if _, err := findings.Decode(body); err != nil {
+		return "", findings.ErrReport
+	}
 	if r.diskUsed()+int64(len(body)) > r.limits.disk {
 		return "", r.fail(ErrBudget)
 	}
@@ -487,6 +491,8 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 			return abandon(ErrNotComplete)
 		}
 	}
+	// A cancellation from here on does not retract the report.
+	crash("cutoff")
 	if err := r.append("report-publishing", map[string]string{"sha256": digest}); err != nil {
 		return abandon(err)
 	}

@@ -111,6 +111,39 @@
       "detecting_test": "TestAbortedReportIsCompleteButNotSuccess",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "recording why a run was cancelled fails with the run's own stored error instead of succeeding"
+    },
+    {
+      "id": "M1E-C1-RECLEAN",
+      "milestone": "M1-E-R2",
+      "invariant": "A value shortened to fit must be cleaned again so that NewEvidence output always verifies",
+      "file": "internal/findings/evidence.go",
+      "original": "\t\t\t\te.Data[k], stable = c, false",
+      "mutated": "\t\t\t\t_, _ = k, c",
+      "detecting_test": "TestTruncationAtEveryOffsetStillVerifies",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "legitimate truncated evidence is refused when a cut splits a redaction marker"
+    },
+    {
+      "id": "M1E-C1-VERIFY-AT-CONSTRUCTION",
+      "milestone": "M1-E-R2",
+      "invariant": "NewEvidence must refuse what Verify would refuse",
+      "file": "internal/findings/evidence.go",
+      "original": "\tif err := e.Verify(); err != nil {\n\t\treturn Evidence{}, err\n\t}\n\treturn e, nil",
+      "mutated": "\treturn e, nil",
+      "detecting_test": "TestNewEvidenceRefusesWhatVerifyWouldRefuse",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a record without its identifying field is constructed and later refused"
+    },
+    {
+      "id": "M1E-C3-DECODE-GATE",
+      "milestone": "M1-E-R2",
+      "invariant": "Publish must not write a report its own decoder rejects",
+      "file": "internal/store/store_linux.go",
+      "original": "if _, err := findings.Decode(body); err != nil {",
+      "mutated": "if _, err := findings.Decode(body); err != nil && len(body) == 0 {",
+      "detecting_test": "TestPublishRefusesWhatDecodeWouldReject",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "a report is published that Inspect cannot read"
     }
   ]
 }

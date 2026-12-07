@@ -91,7 +91,7 @@ jobs:
       - name: Mutation qualification
         run: bash scripts/qualification/run-mutations.sh
 
-      - name: Full fuzz campaigns (all six targets)
+      - name: Full fuzz campaigns (all seven targets)
         run: |
           set -e
           FUZZTIME="${{ inputs.fuzztime || '3m' }}"
@@ -101,6 +101,7 @@ jobs:
           go test ./internal/config   -run '^$' -fuzz '^FuzzParse$'        -fuzztime "$FUZZTIME"
           go test ./internal/config   -run '^$' -fuzz '^FuzzParseGrants$' -fuzztime "$FUZZTIME"
           go test ./internal/authz    -run '^$' -fuzz '^FuzzAllowsName$'  -fuzztime "$FUZZTIME"
+          go test ./internal/findings -run '^$' -fuzz '^FuzzNewEvidenceVerifies$' -fuzztime "$FUZZTIME"
 
       - name: Preserve qualification evidence
         if: always()

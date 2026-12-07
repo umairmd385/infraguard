@@ -167,10 +167,11 @@ secondary findings. This section records their disposition.
   truncated evidence from its general sanitization re-check entirely;
   `Truncated` is caller-writable, so a hand-built record claiming
   truncation, with a matching digest, skipped sanitization regardless of
-  actual content. **Fixed**: `NewEvidence` now re-cleans a value after
-  truncating it, so truncated output is clean by construction; `Verify`'s
-  exemption is removed entirely — no special case is needed once that
-  holds. Regression: the unsafe-truncated case added to
+  actual content. **Fixed**: `Verify`'s exemption is removed entirely.
+  *Correction (2026-12-07):* this entry first said `NewEvidence` re-cleans
+  after truncating. Commit `0bdb5d9` removed that step, so legitimate
+  truncated evidence could be refused (C-1). It is restored in a bounded
+  form; see "M1-E-R2 closure follow-up". Regression: the unsafe-truncated case added to
   `TestPolicyInvalidButCorrectlyHashedEvidenceFailsVerify`. Mutation:
   `M1E-B01-R2-SANITIZATION`.
 - **B02-R2 — JSON validation fails open on resource exhaustion.**
@@ -236,6 +237,18 @@ secondary findings. This section records their disposition.
 
 M1-E-R2 remains pending independent review and explicit owner acceptance.
 PR #1 stays a draft; it is not to be merged; M1-C is not to be started.
+
+## M1-E-R2 closure follow-up (2026-12-07)
+
+**Status: PENDING. Not accepted.** Details: `docs/M1-E-R2-CLOSURE.md`.
+
+- **C-1** truncated evidence refused: fixed (bounded re-clean; construction now
+  applies `Verify`).
+- **C-2** inaccurate register entry and comments: corrected.
+- **C-3** `Publish` could write a report that `Decode` rejects (unbounded
+  reference count against the token budget): fixed by decoding before writing.
+- R2-H02, R2-M01, R2-M02, R2-H01: now have deterministic tests; dispositions
+  still need independent review and owner acceptance.
 
 ## How to keep this current
 
