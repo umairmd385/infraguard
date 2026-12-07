@@ -293,8 +293,13 @@ func (r *Run) AllowsName(name string) bool { return r.live() && r.s.allowsName(n
 func (r *Run) AllowsAddressTarget(a netip.Addr) bool { return r.live() && r.s.allowsAddressTarget(a) }
 
 // ScopePermitsDestination applies exclusions, blocked endpoints and the grant
-// to an address a name in scope might resolve to. It is NOT the full
-// destination policy, which netguard adds at M1-C.
+// and the destination table to an address a name in scope might resolve to.
 func (r *Run) ScopePermitsDestination(a netip.Addr) bool {
 	return r.live() && r.s.permitsDestination(a)
+}
+
+// ScopePermitsAll reports whether every address a name resolved to is a
+// permitted destination. One forbidden address blocks the target.
+func (r *Run) ScopePermitsAll(addrs []netip.Addr) bool {
+	return len(addrs) > 0 && !slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !r.ScopePermitsDestination(a) })
 }

@@ -1,5 +1,5 @@
 # ADR-0014: DNS wire library
-Status: **Proposed**, awaiting owner review (M1-C step 0). Completes ADR-0010.
+Status: Accepted by the owner 2026-12-07 (M1-C step 0). Completes ADR-0010.
 
 **Decision.** Use `github.com/miekg/dns` v1.1.74, for message packing and unpacking only.
 `netguard` owns the sockets, deadlines, retries and reply validation; the library's client,

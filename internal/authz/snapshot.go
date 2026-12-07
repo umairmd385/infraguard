@@ -54,18 +54,14 @@ func (s *snapshot) allowsAddressTarget(a netip.Addr) bool {
 
 func (s *snapshot) permitsDestination(a netip.Addr) bool {
 	a = a.Unmap()
-	switch {
-	case !s.valid() || !a.IsValid() || a.Zone() != "":
+	if !s.valid() || within(s.excluded, a) {
 		return false
-	case netaddr.BlockedCloudEndpoint(a) || netaddr.TransitionForm(a) || a.IsLoopback() || a.IsLinkLocalUnicast() ||
-		a.IsMulticast() || a.IsUnspecified():
-		return false
-	case within(s.excluded, a):
-		return false
-	case s.network == "private":
-		return within(s.grantCIDRs, a) && netaddr.InPrivateRanges(netip.PrefixFrom(a, a.BitLen()))
-	case s.network == "public":
-		return !netaddr.SpecialUse(netip.PrefixFrom(a, a.BitLen()))
+	}
+	switch s.network {
+	case "private":
+		return netaddr.PrivateDestination(a, s.grantCIDRs)
+	case "public":
+		return netaddr.PublicDestination(a)
 	}
 	return false
 }

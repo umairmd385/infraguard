@@ -264,6 +264,11 @@ and the "M1-C is not to be started" restriction above.
   window (R2-H01) and uncounted short-write bytes (R2-H02).
 - Not covered by this decision: merging PR #1, which stays a draft.
 
+## M1-C step 0 approval (2026-12-07)
+
+Owner decision: "Approve all", for ADR-0014 and destination changes D-1 to D-4. Step 1
+authorised. M1-C itself is not accepted.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

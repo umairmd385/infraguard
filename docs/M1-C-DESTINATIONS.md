@@ -1,5 +1,6 @@
 # M1-C destination table: sources and findings
-Checked 2026-12-07. Status: **awaiting owner review.** No code or contract changed.
+Checked 2026-12-07. Status: D-1 to D-4 **approved by the owner 2026-12-07** and implemented at step 1.
+The table below records what was found before that change.
 
 ## IANA special-purpose registries
 Both last updated 2025-10-09:
@@ -27,7 +28,10 @@ The last means an IPv6-only host relying on NAT64 cannot reach IPv4-only targets
 | `fd00:ec2::23` | EKS Pod Identity, IPv6 | **Not confirmed**: not on the page read. Keep blocked |
 | **`fd00:c1::a9fe:a9fe`** | **Oracle metadata, IPv6-only** | Oracle page above. **Not currently blocked** |
 
-## Proposed changes, for your decision
+## Approved changes
+Correction to D-4: `authz` already refused transition forms for targets; step 1 keeps that
+in the destination table and tests it.
+
 | ID | Proposal | Why |
 |---|---|---|
 | D-1 | Block `fd00:c1::a9fe:a9fe` on every network and as a resolver | It lies in `fc00::/7`, so a private grant can name it, and `ParseResolver` accepts it. Nothing connects yet |

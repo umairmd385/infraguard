@@ -8,12 +8,13 @@ import (
 )
 
 // Cloud endpoints blocked on every network and as resolvers (SAFETY-CONTRACT,
-// ADR-0010, decision O-9). Verify against provider documentation at M1-C.
+// ADR-0010, decision O-9). Sources: docs/M1-C-DESTINATIONS.md.
 var blocked = func() map[netip.Addr]bool {
 	m := map[netip.Addr]bool{}
 	for _, s := range []string{
 		"169.254.169.254", "169.254.170.2", "169.254.170.23", "fd00:ec2::254",
 		"fd00:ec2::23", "fd20:ce::254", "100.100.100.200", "168.63.129.16",
+		"fd00:c1::a9fe:a9fe",
 	} {
 		m[netip.MustParseAddr(s)] = true
 	}

@@ -1,5 +1,5 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 written and awaiting review: ADR-0014, `docs/M1-C-DESTINATIONS.md`. No code written.
+Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); step 1 implemented. No network code yet.
 Spec: ADR-0002, 0010, 0011, 0013; SAFETY-CONTRACT; CAPABILITY-MATRIX; RESOURCE-LIMITS.
 
 ## Structure

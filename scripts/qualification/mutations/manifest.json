@@ -199,6 +199,61 @@
       "detecting_test": "TestScanTokenErrorIsIncompleteAndRefused",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "a document the scan could not read is treated as free of duplicates"
+    },
+    {
+      "id": "M1C-CLOUD",
+      "milestone": "M1-C",
+      "invariant": "Cloud endpoints are never destinations",
+      "file": "internal/netaddr/destination.go",
+      "original": "&& !BlockedCloudEndpoint(a) &&",
+      "mutated": "&&",
+      "detecting_test": "TestCloudEndpointsAndTransitionFormsAreNeverDestinations",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a metadata endpoint is permitted"
+    },
+    {
+      "id": "M1C-TRANSITION",
+      "milestone": "M1-C",
+      "invariant": "Transition forms are never destinations",
+      "file": "internal/netaddr/destination.go",
+      "original": "&& !transitionForm(a)\n",
+      "mutated": "\n",
+      "detecting_test": "TestCloudEndpointsAndTransitionFormsAreNeverDestinations",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "an embedded IPv4 form is permitted"
+    },
+    {
+      "id": "M1C-TABLE",
+      "milestone": "M1-C",
+      "invariant": "Public destinations must not be in a special-purpose block",
+      "file": "internal/netaddr/destination.go",
+      "original": "return p.Contains(a) })\n}\n\n// PrivateDestination",
+      "mutated": "return p.Contains(a) && false })\n}\n\n// PrivateDestination",
+      "detecting_test": "TestPublicDestinationRefusesEveryBlockedRange",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a reserved range is permitted"
+    },
+    {
+      "id": "M1C-PRIVATE-GRANT",
+      "milestone": "M1-C",
+      "invariant": "A private destination must be inside the grant",
+      "file": "internal/netaddr/destination.go",
+      "original": "&& slices.ContainsFunc(grant, holds)",
+      "mutated": "&& (slices.ContainsFunc(grant, holds) || len(grant) > 0)",
+      "detecting_test": "TestPrivateDestinationNeedsAPrivateRangeAndTheGrant",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "an ungranted private address is permitted"
+    },
+    {
+      "id": "M1C-ALL-ANSWERS",
+      "milestone": "M1-C",
+      "invariant": "One forbidden address blocks the target",
+      "file": "internal/authz/guard.go",
+      "original": "return !r.ScopePermitsDestination(a) })",
+      "mutated": "return !r.ScopePermitsDestination(a) && len(addrs) == 1 })",
+      "detecting_test": "TestOneForbiddenAnswerBlocksTheTarget",
+      "detecting_package": "./internal/authz/...",
+      "expected_failure_mode": "a mixed answer is permitted"
     }
   ]
 }

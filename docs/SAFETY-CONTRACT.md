@@ -48,7 +48,11 @@ Unmap `::ffff:0:0/96` first. `public` network: globally routable unicast only. B
   `3fff::/20`; zone identifiers
 - Cloud endpoints, **blocked on every network**: `169.254.169.254`, `169.254.170.2`,
   `169.254.170.23`, `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `100.100.100.200`,
-  `168.63.129.16`
+  `168.63.129.16`, `fd00:c1::a9fe:a9fe`
+- Never a target on any network, though usable as the resolver: `fd00:ec2::253`
+- IPv4 transition forms (NAT64, IPv4-compatible and -translated, 6to4, Teredo, ISATAP)
+
+The last two entries, and `fd00:c1::a9fe:a9fe`, were approved at M1-C step 0 (2026-12-07).
 
 `private` network: only addresses inside the grant's CIDRs, which must lie within
 `10/8`, `172.16/12`, `192.168/16`, `100.64/10` or `fc00::/7`. Never loopback, link-local
