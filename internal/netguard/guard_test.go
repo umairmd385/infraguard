@@ -218,12 +218,17 @@ func TestZeroClosedForeignAndWrongOperationHandles(t *testing.T) { // AT-05
 func TestRunsCannotShareHandles(t *testing.T) { // AT-06
 	g1, _, r1, _ := newGuard(t)
 	h := issue(t, g1, "tls.protocols", "tcp:443")
-	g2, _, r2, _ := newGuard(t)
+	g2, fs2, r2, _ := newGuard(t)
 	if r1.RunID() == r2.RunID() {
 		t.Fatal("setup")
 	}
+	before := len(fs2.log())
 	if ran, err := act(g2, h, "tcp:443"); ran || !errors.Is(err, ErrRefused) {
 		t.Fatalf("ran=%v err=%v", ran, err)
+	}
+	// Refused as foreign: recorded as blocked, with no intent to act.
+	if got := fs2.log()[before:]; !slices.Equal(got, []string{"blocked tcp:443"}) {
+		t.Fatalf("recorded %v", got)
 	}
 	if ran, err := act(g1, h, "tcp:443"); !ran || err != nil {
 		t.Fatalf("owner: ran=%v err=%v", ran, err)
