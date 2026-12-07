@@ -250,6 +250,20 @@ PR #1 stays a draft; it is not to be merged; M1-C is not to be started.
 - R2-H02, R2-M01, R2-M02, R2-H01: now have deterministic tests; dispositions
   still need independent review and owner acceptance.
 
+## M1-E-R2 owner acceptance (2026-12-07)
+
+**Status: ACCEPTED by the owner. M1-C authorised.** This supersedes the PENDING statuses
+and the "M1-C is not to be started" restriction above.
+
+- Owner decision, given in the working session: "Accept, start M1-C".
+- Accepted code: `6261e90` (documents only up to `275e859`).
+- Open when accepted, as put to the owner just before the decision; none is claimed as done:
+  CI result for `6261e90` not recorded; `qualify.yml` not run (arm64 unqualified);
+  no independent review of the IG-R2-01 to 03 fixes recorded.
+- Limitations put to the owner with the decision and carried forward: the cancellation
+  window (R2-H01) and uncounted short-write bytes (R2-H02).
+- Not covered by this decision: merging PR #1, which stays a draft.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

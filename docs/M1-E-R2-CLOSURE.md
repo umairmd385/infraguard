@@ -1,5 +1,5 @@
 # M1-E-R2 closure evidence
-Date: 2026-12-07. **Not an acceptance.** Branch `remediation/m1-e-r1`; PR #1 stays draft.
+Date: 2026-12-07. **This document is not an acceptance;** the owner accepted later the same day (see the register). Branch `remediation/m1-e-r1`; PR #1 stays draft.
 
 ## Candidate
 | Item | Value |
