@@ -291,6 +291,11 @@ Owner decision: "Start step 5". No acceptance of M1-C or of any step is recorded
 Owner decision: "Start step 6". **M1-C status: PENDING. Not accepted.** Evidence:
 `docs/M1-C-REPORT.md`.
 
+## M1-C final qualification (2026-12-07)
+
+Candidate `79ce787`, qualified locally on linux/amd64. CI, arm64 and independent review:
+NOT RUN. **M1-C status: PENDING. Not accepted.** See `docs/M1-C-ACCEPTANCE-REQUEST.md`.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

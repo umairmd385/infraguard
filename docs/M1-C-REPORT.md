@@ -7,17 +7,23 @@ Destination table (`netaddr`); `netguard`: scoped handles, audit before action, 
 with pinned answers, pinned dial with TLS and one `GET /`, pacing, revocation watch.
 **`netguard` is not linked into the command**; no InfraGuard binary sends traffic yet.
 
-## Qualification (linux/amd64, go1.27.4, one development host)
+## Qualification of candidate `79ce787` (linux/amd64, go1.27.4, one development host)
+All 17 recorded steps exited 0. Raw logs: `evidence/m1-c/79ce787/` (not in git).
+
 | Check | Result |
 |---|---|
-| Fuzz `FuzzJudge` (DNS replies) | 3 min, 7.9 million inputs, no failure |
-| Fuzz `FuzzReadHead` (HTTP headers) | Found a defect (below); after the fix, 3 min, 6.1 million inputs, no failure |
-| Cancel in flight, 100 times each: DNS query, connect, handshake, header read | Worst 1.5 ms |
+| gofmt, `go mod verify`, `tidy -diff`, build, vet | Pass (arm64: build and vet only) |
+| `go test -race ./...` | Pass |
+| `netguard`, and `store` + `authz`, `-race -count=20` | Pass |
+| `store` opt-in real filesystem, resource limits, cross-process | Pass |
+| Fuzzing, all 9 targets, 3 min each | No failure (`FuzzJudge` 8.1 million inputs, `FuzzReadHead` 6.0 million) |
+| Cancel in flight, 100 times each: DNS query, connect, handshake, header read | Worst 3.8 ms |
 | Revoke in flight, 100 times each, same four | Worst 452 ms |
 | Cancel while waiting for a rate slot, 100 times | Worst 0.9 ms |
+| Mutation catalogue | 60 of 60 caught; each failure message checked against its intended invariant |
 | Packet capture | Pass (below) |
-| `Check()` cost | 44 us small document; 27 ms with 10 MiB |
-| gofmt, vet, `-race`, mutations, `govulncheck` | See the last section |
+| `govulncheck` v1.10.0 | No vulnerabilities found |
+| `Check()` cost (measured at step 2) | 44 us small document; 27 ms with 10 MiB |
 
 For handshake and header read the time is to the server seeing the socket close; for DNS and
 connect it is to the call returning. Not a guarantee under every kernel or filesystem
@@ -26,25 +32,30 @@ condition, and packets already sent cannot be recalled.
 ## Packet capture
 `scripts/qualification/packet-capture.sh`: user, mount and network namespaces, every packet
 leaving `lo` recorded, real audit ledger. Production destination policy, port 443 and default
-rates; the differences are a fixture root certificate and a loopback resolver.
-- No packet for: empty scope, ended run, failed audit (that case uses a fake ledger).
+rates; the differences are a fixture root certificate and a loopback resolver. 52 packets.
+- No packet for: empty scope, ended run, failed audit (the real ledger, unable to grow).
 - Blocked destination: DNS queries only, as many as audit records; nothing to port 443.
 - Permitted: 2 queries and 3 connections, matching the audit records.
-- Gaps: DNS 205 ms (limit 200), connections 1.004 s and 1.004 s (limit 1 s).
+- Gaps: DNS 204 ms (limit 200), connections 1.003 s and 1.003 s (limit 1 s).
 - Nothing else left the interface.
 
 HTTP request rate is not measured on the wire (it is encrypted); tests cover it.
 
-## Defects found at this step, fixed
-1. **Rates could be exceeded.** A slot was counted before the audit write, so a slow write
-   followed by a fast one bunched sends (reproduced: 51 ms apart under a 200 ms limit). The
-   interval now runs from the send.
-2. A `000` status line was returned as an HTTP response.
+## Defects found and fixed
+| # | Found at | Defect |
+|---|---|---|
+| 1 | Step 3 | An empty first `nameserver` line fell through to the next one |
+| 2 | Step 6 | Rates could be exceeded: a slot was counted before the audit write (51 ms apart under a 200 ms limit) |
+| 3 | Step 6 | A `000` status line was returned as an HTTP response |
+| 4 | Final review | Every DNS reply was recorded as "reply"; ADR-0010 requires distinct outcomes |
+| 5 | Final review | An expired handle wrote an intent record and timed out instead of being refused (ADR-0011) |
+
+The final review was made by the author of the code. **It is not an independent review.**
 
 ## Open
 | Item | Note |
 |---|---|
-| CI and arm64 | Nothing here has run in CI or on arm64 |
+| CI and arm64 | NOT RUN. The branch is not pushed |
 | Runner namespaces | Unknown whether capture can run there; the workflow warns "NOT RUN" if not |
 | Independent review | None |
 | Longer fuzzing | 3 min per target |
@@ -53,12 +64,3 @@ HTTP request rate is not measured on the wire (it is encrypted); tests cover it.
 | Trust store | Recorded as "system" only |
 | Planner | Still flags declared public ranges with the coarse M1-B list |
 | Rate across runs | Per process (existing limitation) |
-
-## Final checks
-Code at `3f932f6`:
-- gofmt, build, vet (amd64, arm64; `netguard` also darwin): pass.
-- `go test -race`: `netguard` 8 repeats, other packages once, all pass. `findings` was run
-  without `-race` (pass); its code is unchanged by M1-C.
-- Mutation catalogue: 58 of 58 caught.
-- Packet capture re-run: pass.
-- `govulncheck` v1.10.0: no vulnerabilities (run before a test-only fix).
