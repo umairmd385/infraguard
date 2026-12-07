@@ -1,12 +1,12 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **plan only. Not authorised; no code written.** Starts after M1-E-R2 acceptance.
+Status: **design approved in principle; implementation not authorised; no code written.** Starts after M1-E-R2 acceptance.
 Spec: ADR-0002, 0010, 0011, 0013; SAFETY-CONTRACT; CAPABILITY-MATRIX; RESOURCE-LIMITS.
 
 ## Structure
 | File | Responsibility |
 |---|---|
 | `internal/netaddr` | Full destination table, IPv4 and IPv6 |
-| `internal/netguard/guard.go` | `New(run *authz.Run, rec *store.Run)`; refuses differing run IDs; issues handles |
+| `internal/netguard/guard.go` | `Open(run *authz.Run, root string)` creates the storage itself from that run; no caller supplies a store or an identifier. Issues handles |
 | `netguard/handle.go` | Opaque, bound to run, check, asset, operations, ports, budget, deadline |
 | `netguard/resolve.go` | One resolver, UDP and TCP, validation, run-local pinning |
 | `netguard/dial.go` | Pinned dial, dial-time re-check, TLS, one `GET /` |
@@ -14,8 +14,9 @@ Spec: ADR-0002, 0010, 0011, 0013; SAFETY-CONTRACT; CAPABILITY-MATRIX; RESOURCE-L
 
 ## Handle permissions
 Exact: asset, operation (`dns:<name>:<type>`, `tcp:<port>`, `tls`, `http:GET`). Derived names
-(`_dmarc.`, `<selector>._domainkey.`, CAA parents, CNAME targets) are **query-only**: no
-handle can ever connect to them. Zero, closed, foreign or out-of-set use is refused,
+(`_dmarc.`, `<selector>._domainkey.`, CAA parents, CNAME targets) are **query-only**:
+deriving or discovering a name never creates authorization. A name that is independently in
+scope keeps its own authorization even when another name's CNAME points to it. Zero, closed, foreign or out-of-set use is refused,
 recorded and fails the check.
 
 ## Order of every network action
