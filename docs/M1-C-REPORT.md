@@ -55,4 +55,10 @@ HTTP request rate is not measured on the wire (it is encrypted); tests cover it.
 | Rate across runs | Per process (existing limitation) |
 
 ## Final checks
-_See below._
+Code at `3f932f6`:
+- gofmt, build, vet (amd64, arm64; `netguard` also darwin): pass.
+- `go test -race`: `netguard` 8 repeats, other packages once, all pass. `findings` was run
+  without `-race` (pass); its code is unchanged by M1-C.
+- Mutation catalogue: 58 of 58 caught.
+- Packet capture re-run: pass.
+- `govulncheck` v1.10.0: no vulnerabilities (run before a test-only fix).
