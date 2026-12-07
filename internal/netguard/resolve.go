@@ -231,9 +231,11 @@ var errNoReply = errors.New("no reply")
 
 // send is one datagram or connection, recorded before and after.
 func (g *Guard) send(ctx context.Context, h *handle, network string, packed []byte, q *dns.Msg) (*dns.Msg, verdict, error) {
-	if err := g.budget(ctx, limit{"dns", g.rates.dns}); err != nil {
+	sent, err := g.budget(ctx, limit{"dns", g.rates.dns})
+	if err != nil {
 		return nil, discard, err
 	}
+	defer sent()
 	if g.queries.Add(1) > g.maxQueries {
 		return nil, discard, ErrQueryBudget
 	}
@@ -244,7 +246,7 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 	if err := g.store.Audit("query", record); err != nil {
 		return nil, discard, err
 	}
-	m, v, discarded, err := g.roundTrip(ctx, network, packed, q)
+	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent)
 	outcome := "reply"
 	switch {
 	case err != nil:
@@ -261,7 +263,7 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 
 // roundTrip talks to the resolver on a socket of its own. A connected socket
 // receives only from that address and port.
-func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg) (*dns.Msg, verdict, int, error) {
+func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg, sent func()) (*dns.Msg, verdict, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.run.Settings().Assessment.DNSTimeout)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, network, g.resolver.String())
@@ -275,7 +277,9 @@ func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q 
 	if network == "tcp" {
 		out = append(binary.BigEndian.AppendUint16(nil, uint16(len(packed))), packed...)
 	}
-	if _, err := conn.Write(out); err != nil {
+	_, err = conn.Write(out)
+	sent()
+	if err != nil {
 		return nil, discard, 0, errNoReply
 	}
 	buf := make([]byte, maxMessage)

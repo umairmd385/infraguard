@@ -21,13 +21,17 @@ type fakeStore struct {
 	cancel     context.CancelFunc
 	records    []string // "type operation"
 	fail       error
-	noSend     bool     // appends naming a transport fail
-	noDial     bool     // appends naming a destination address fail
-	transports []string // one per datagram or connection intended
-	full       error    // the next append fails while the store still looks healthy
+	noSend     bool                         // appends naming a transport fail
+	noDial     bool                         // appends naming a destination address fail
+	slow       func(data map[string]string) // delays a write, as a slow disk would
+	transports []string                     // one per datagram or connection intended
+	full       error                        // the next append fails while the store still looks healthy
 }
 
 func (f *fakeStore) Audit(typ string, data map[string]string) error {
+	if f.slow != nil {
+		f.slow(data)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {

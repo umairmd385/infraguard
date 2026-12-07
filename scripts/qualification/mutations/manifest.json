@@ -557,8 +557,8 @@
       "milestone": "M1-C",
       "invariant": "Every named limit applies",
       "file": "internal/netguard/pace.go",
-      "original": "for _, l := range limits {\n\t\t\tif at",
-      "mutated": "for _, l := range limits[:1] {\n\t\t\tif at",
+      "original": "for _, l := range limits {\n\t\t\ttaken = taken",
+      "mutated": "for _, l := range limits[:1] {\n\t\t\ttaken = taken",
       "detecting_test": "TestEveryLimitNamedMustAllow",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "only the first limit is waited for"
@@ -601,8 +601,8 @@
       "milestone": "M1-C",
       "invariant": "Authorization is re-checked after waiting",
       "file": "internal/netguard/dial.go",
-      "original": "\treturn g.healthy()\n}\n\n// take",
-      "mutated": "\treturn nil\n}\n\n// take",
+      "original": "if err := g.healthy(); err != nil {\n\t\tsent()",
+      "mutated": "if err := g.healthy(); err != nil && sent == nil {\n\t\tsent()",
       "detecting_test": "TestBudgetRechecksAuthorizationAfterWaiting",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a revoked run proceeds after waiting"
@@ -617,6 +617,28 @@
       "detecting_test": "TestExpiryAndRevocationInterruptWhatIsInFlight",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a revoked run's operation runs on"
+    },
+    {
+      "id": "M1C-PACE-FROM-SEND",
+      "milestone": "M1-C",
+      "invariant": "The interval is counted from the send, not from the release",
+      "file": "internal/netguard/resolve.go",
+      "original": "sent, err := g.budget(ctx, limit{\"dns\", g.rates.dns})\n\tif err != nil {\n\t\treturn nil, discard, err\n\t}\n\tdefer sent()",
+      "mutated": "sent, err := g.budget(ctx, limit{\"dns\", g.rates.dns})\n\tif err != nil {\n\t\treturn nil, discard, err\n\t}\n\tsent()",
+      "detecting_test": "TestSlowAuditWritesCannotBunchWhatIsSent",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a slow audit write bunches queries"
+    },
+    {
+      "id": "M1C-HTTP-STATUS",
+      "milestone": "M1-C",
+      "invariant": "A status below 100 is not a response",
+      "file": "internal/netguard/dial.go",
+      "original": "|| r.StatusCode < 100 {",
+      "mutated": "|| r.StatusCode < 0 {",
+      "detecting_test": "FuzzReadHead",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a 000 status line is returned as a response"
     }
   ]
 }

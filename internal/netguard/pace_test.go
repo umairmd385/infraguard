@@ -3,12 +3,15 @@ package netguard
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 var unpaced = rates{dns: 1e6, tcp: 1e6, tcpEach: 1e6, http: 1e6, httpEach: 1e6}
@@ -25,12 +28,15 @@ func TestRatesAreNeverExceededByConcurrentWaiters(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := p.wait(context.Background(), limit{"k", 20}); err != nil {
+			sent, err := p.wait(context.Background(), limit{"k", 20})
+			if err != nil {
 				t.Error(err)
+				return
 			}
 			mu.Lock()
 			released = append(released, time.Now())
 			mu.Unlock()
+			sent()
 		}()
 	}
 	wg.Wait()
@@ -46,12 +52,19 @@ func TestEveryLimitNamedMustAllow(t *testing.T) {
 	var p pacer
 	ctx := context.Background()
 	start := time.Now()
-	_ = p.wait(ctx, limit{"global", 1000}, limit{"ip", 5})
-	_ = p.wait(ctx, limit{"global", 1000}, limit{"other ip", 5})
+	send := func(limits ...limit) {
+		sent, err := p.wait(ctx, limits...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent()
+	}
+	send(limit{"global", 1000}, limit{"ip", 5})
+	send(limit{"global", 1000}, limit{"other ip", 5})
 	if d := time.Since(start); d > 100*time.Millisecond {
 		t.Errorf("unrelated destinations waited %v", d)
 	}
-	_ = p.wait(ctx, limit{"global", 1000}, limit{"ip", 5})
+	send(limit{"global", 1000}, limit{"ip", 5})
 	if d := time.Since(start); d < 200*time.Millisecond-slack {
 		t.Errorf("shared destination waited only %v", d)
 	}
@@ -172,7 +185,61 @@ func TestBudgetRechecksAuthorizationAfterWaiting(t *testing.T) {
 	if err := os.WriteFile(path, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.budget(context.Background(), limit{"k", 1}); err == nil {
+	if _, err := g.budget(context.Background(), limit{"k", 1}); err == nil {
 		t.Fatal("a revoked run was allowed to proceed")
+	}
+}
+
+// The rate is of what leaves, so a slow audit write before one send must not
+// bring the next send closer than the interval.
+func TestSlowAuditWritesCannotBunchWhatIsSent(t *testing.T) {
+	slowFirst := func(field string) func(map[string]string) {
+		var once sync.Once
+		return func(data map[string]string) {
+			if data[field] != "" && data["outcome"] == "" {
+				once.Do(func() { time.Sleep(150 * time.Millisecond) })
+			}
+		}
+	}
+	s, g, fs, h := resolving(t)
+	var arrived []time.Time
+	var amu sync.Mutex
+	s.set(func(q *dns.Msg, _ bool) [][]byte {
+		amu.Lock()
+		defer amu.Unlock()
+		arrived = append(arrived, time.Now())
+		return [][]byte{pack(message(q))}
+	})
+	g.rates.dns, fs.slow = 5, slowFirst("transport")
+	for _, typ := range []string{"A", "AAAA"} {
+		if _, err := g.Query(context.Background(), h, app, typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	amu.Lock()
+	defer amu.Unlock()
+	if gap := arrived[1].Sub(arrived[0]); gap < 200*time.Millisecond-slack {
+		t.Errorf("queries %v apart", gap)
+	}
+
+	var accepted []time.Time
+	var mu sync.Mutex
+	web := newTarget(t, 1, func(c net.Conn) {
+		mu.Lock()
+		accepted = append(accepted, time.Now())
+		mu.Unlock()
+		reply(ok)(c)
+	})
+	g, fs, h = reaching(t, web)
+	g.rates.tcp, fs.slow = 5, slowFirst("address")
+	for range 2 {
+		if _, err := get(g, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gap := accepted[1].Sub(accepted[0]); gap < 200*time.Millisecond-slack {
+		t.Errorf("connections %v apart", gap)
 	}
 }

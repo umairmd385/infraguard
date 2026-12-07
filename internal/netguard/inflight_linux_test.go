@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -85,53 +86,158 @@ dns: {resolver: "` + resolver + `"}
 	return filepath.Join(dir, "c.yaml")
 }
 
-// N37: expiry and revocation interrupt each kind of operation in flight.
-func TestExpiryAndRevocationInterruptWhatIsInFlight(t *testing.T) {
-	silent, err := net.Listen("tcp", "127.0.0.1:0") // never accepts: handshake hangs
+// peers are listeners that hang at each phase, reporting when the client's
+// socket closes.
+type peers struct {
+	ports  map[string]uint16
+	hang   *target
+	closed chan time.Time
+}
+
+func hangingPeers(t *testing.T) peers {
+	t.Helper()
+	p := peers{closed: make(chan time.Time, 1)}
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // reads, never answers: handshake hangs
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = silent.Close() })
-	hang := newTarget(t, 1, func(c net.Conn) { _, _ = c.Read(make([]byte, 1)) })
-	phases := map[string]uint16{
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_, _ = io.Copy(io.Discard, c)
+				p.closed <- time.Now()
+				_ = c.Close()
+			}()
+		}
+	}()
+	p.hang = newTarget(t, 1, func(c net.Conn) {
+		_, _ = c.Read(make([]byte, 1))
+		p.closed <- time.Now()
+	})
+	p.ports = map[string]uint16{
 		"dns query": 0, "connect": stuckPort(t),
-		"handshake": netip.MustParseAddrPort(silent.Addr().String()).Port(), "header read": hang.port,
+		"handshake": netip.MustParseAddrPort(silent.Addr().String()).Port(), "header read": p.hang.port,
 	}
-	for phase, port := range phases {
+	return p
+}
+
+// interrupt stops an operation in flight and returns how long after the stop
+// it returned, or the server saw its socket close if that was later.
+func interrupt(t *testing.T, p peers, phase, how string, delay time.Duration) time.Duration {
+	t.Helper()
+	d := newServer(t)
+	if phase != "dns query" {
+		d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
+	}
+	notAfter := time.Now().Add(time.Hour)
+	if how == "expired" {
+		notAfter = time.Now().Add(3 * time.Second).Truncate(time.Second)
+	}
+	path := privateRun(t, d.addr, notAfter)
+	g, _, run, _ := newGuardAt(t, path)
+	g.permit = func([]netip.Addr) bool { return true }
+	g.port, g.roots = p.ports[phase], p.hang.roots
+	h := issue(t, g, "http.response", webOps...)
+	before := runtime.NumGoroutine()
+	stopped := notAfter
+	var timer *time.Timer
+	switch how {
+	case "revoked":
+		stopped = time.Now().Add(delay)
+		timer = time.AfterFunc(delay, func() { _ = os.WriteFile(path, []byte("changed"), 0o600) })
+	case "cancelled":
+		stopped = time.Now().Add(delay)
+		timer = time.AfterFunc(delay, run.Cancel)
+	}
+	if timer != nil {
+		defer timer.Stop()
+	}
+	got, err := g.Get(context.Background(), h, loopback)
+	late := time.Since(stopped)
+	if err == nil || got.Status != 0 || late < 0 {
+		t.Fatalf("%+v %v, %v after the run stopped", got, err, late)
+	}
+	if phase == "handshake" || phase == "header read" {
+		select {
+		case at := <-p.closed:
+			late = max(late, at.Sub(stopped))
+		case <-time.After(2 * time.Second):
+			t.Fatal("the socket was not closed")
+		}
+	}
+	for i := 0; runtime.NumGoroutine() > before && i < 100; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("%d goroutines left", n-before)
+	}
+	return late
+}
+
+var phases = []string{"dns query", "connect", "handshake", "header read"}
+
+// N37: expiry and revocation interrupt each kind of operation in flight.
+func TestExpiryAndRevocationInterruptWhatIsInFlight(t *testing.T) {
+	p := hangingPeers(t)
+	for _, phase := range phases {
 		for _, how := range []string{"revoked", "expired"} {
 			t.Run(phase+" "+how, func(t *testing.T) {
-				d := newServer(t)
-				if phase != "dns query" {
-					d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
-				}
-				notAfter := time.Now().Add(time.Hour)
-				if how == "expired" {
-					notAfter = time.Now().Add(3 * time.Second).Truncate(time.Second)
-				}
-				path := privateRun(t, d.addr, notAfter)
-				g, _, _, _ := newGuardAt(t, path)
-				g.permit = func([]netip.Addr) bool { return true }
-				g.port, g.roots = port, hang.roots
-				h := issue(t, g, "http.response", webOps...)
-				before := runtime.NumGoroutine()
-				stopped := notAfter
-				if how == "revoked" {
-					time.AfterFunc(300*time.Millisecond, func() { _ = os.WriteFile(path, []byte("changed"), 0o600) })
-					stopped = time.Now().Add(300 * time.Millisecond)
-				}
-				got, err := g.Get(context.Background(), h, loopback)
-				late := time.Since(stopped)
-				if err == nil || got.Status != 0 || late < 0 || late > time.Second {
-					t.Fatalf("%+v %v, %v after the run stopped", got, err, late)
-				}
-				for i := 0; runtime.NumGoroutine() > before && i < 100; i++ {
-					time.Sleep(10 * time.Millisecond)
-				}
-				if n := runtime.NumGoroutine(); n > before {
-					t.Errorf("%d goroutines left", n-before)
+				if late := interrupt(t, p, phase, how, 300*time.Millisecond); late > time.Second {
+					t.Fatalf("%v after the run stopped", late)
 				}
 			})
 		}
+	}
+}
+
+// The plan's target: closed within 1 s in 100 repetitions on the test host.
+// Not a guarantee under every kernel or filesystem condition.
+func TestQualifyCancellationRepeated(t *testing.T) {
+	if os.Getenv("INFRAGUARD_QUALIFY") != "1" {
+		t.Skip("set INFRAGUARD_QUALIFY=1")
+	}
+	p := hangingPeers(t)
+	for _, phase := range phases {
+		for _, how := range []string{"cancelled", "revoked"} {
+			var worst time.Duration
+			for i := range 100 {
+				if !t.Run(phase+" "+how+" "+strconv.Itoa(i), func(t *testing.T) {
+					worst = max(worst, interrupt(t, p, phase, how, 50*time.Millisecond))
+				}) {
+					return
+				}
+			}
+			t.Logf("%s %s: worst of 100 %v", phase, how, worst)
+			if worst > time.Second {
+				t.Errorf("%s %s: %v", phase, how, worst)
+			}
+		}
+	}
+	var worst time.Duration
+	for range 100 {
+		s, g, _, h := resolving(t)
+		s.set(zone(nil))
+		g.rates.dns = 1
+		if _, err := query(g, h); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		stopped := time.Now().Add(10 * time.Millisecond)
+		time.AfterFunc(10*time.Millisecond, cancel)
+		if _, err := g.Query(ctx, h, app, "AAAA"); err == nil || s.queries.Load() != 1 {
+			t.Fatal("sent after cancellation while waiting")
+		}
+		worst = max(worst, time.Since(stopped))
+		g.Close()
+	}
+	t.Logf("rate wait cancelled: worst of 100 %v", worst)
+	if worst > time.Second {
+		t.Error(worst)
 	}
 }
 

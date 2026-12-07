@@ -1,5 +1,5 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 to 5 implemented. `netguard` is not linked into the command (M1-D).
+Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 to 6 done; see `docs/M1-C-REPORT.md`. Not accepted. `netguard` is not linked into the command (M1-D).
 
 Step 5 notes: pacing has no bursts. The guard re-reads authorization every 500 ms while
 open, so revocation interrupts work in flight (the `Check()` cost above applies: about 5%

@@ -85,13 +85,27 @@ jobs:
           INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
             go test -race ./internal/store/... -v -timeout 90m
 
+      - name: Network guard repeated cancellation
+        run: INFRAGUARD_QUALIFY=1 go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard
+
+      - name: Network guard packet capture
+        run: |
+          rc=0
+          bash scripts/qualification/packet-capture.sh || rc=$?
+          # 2 means the runner cannot create the namespaces: visible, not a pass.
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::Packet capture NOT RUN on this runner"
+          else
+            exit "$rc"
+          fi
+
       - name: govulncheck (pinned, matching ci.yml)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Mutation qualification
         run: bash scripts/qualification/run-mutations.sh
 
-      - name: Full fuzz campaigns (all seven targets)
+      - name: Full fuzz campaigns (all nine targets)
         run: |
           set -e
           FUZZTIME="${{ inputs.fuzztime || '3m' }}"
@@ -102,6 +116,8 @@ jobs:
           go test ./internal/config   -run '^$' -fuzz '^FuzzParseGrants$' -fuzztime "$FUZZTIME"
           go test ./internal/authz    -run '^$' -fuzz '^FuzzAllowsName$'  -fuzztime "$FUZZTIME"
           go test ./internal/findings -run '^$' -fuzz '^FuzzNewEvidenceVerifies$' -fuzztime "$FUZZTIME"
+          go test ./internal/netguard -run '^$' -fuzz '^FuzzJudge$'       -fuzztime "$FUZZTIME"
+          go test ./internal/netguard -run '^$' -fuzz '^FuzzReadHead$'    -fuzztime "$FUZZTIME"
 
       - name: Preserve qualification evidence
         if: always()
