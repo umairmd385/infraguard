@@ -247,12 +247,13 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 		return nil, discard, err
 	}
 	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent)
-	outcome := "reply"
+	outcome := "failed"
 	switch {
 	case err != nil:
-		outcome = "failed"
 	case v == truncated:
 		outcome = "truncated"
+	case v == accepted:
+		outcome = replyOutcome(m)
 	}
 	record["outcome"], record["discarded"] = outcome, strconv.Itoa(discarded)
 	if aerr := g.store.Audit("query", record); aerr != nil {

@@ -93,3 +93,19 @@ None open. Approved by the owner 2026-12-04:
 - Leftover incomplete run directories are never removed automatically.
 - Writing evidence costs several fsyncs per item (about 5 ms each here).
 - Redaction remains pattern and field-name based.
+
+## M1-C
+- No command uses `netguard` yet (M1-D).
+- Rate and run budgets are per process. Concurrent InfraGuard processes add up. Do not run
+  concurrent assessments of one target until a shared control or single-run rule exists.
+- Authorization can change between the last check and the system call. Packets already sent
+  cannot be recalled.
+- Audit records show intent for every action, and an outcome only for each DNS exchange and
+  TCP connection. A TLS handshake or HTTP request has no outcome record of its own. A DNS
+  answer served from the run's cache still writes a "query" record, without a transport.
+- A failed lookup is not pinned: a later check may ask again. A successful answer never changes.
+- The trust store is recorded as "system"; the certificate bundle is not identified.
+- Response header names with space before the colon are accepted as written. Header checks
+  (M2) must not treat them as the named header.
+- Each `Check()` re-reads the authorization files, and an open guard does so every 500 ms.
+- The import rule and the unexported test settings are development safeguards, not a sandbox.

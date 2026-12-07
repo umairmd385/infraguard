@@ -24,6 +24,7 @@ type fakeStore struct {
 	noSend     bool                         // appends naming a transport fail
 	noDial     bool                         // appends naming a destination address fail
 	slow       func(data map[string]string) // delays a write, as a slow disk would
+	outcomes   []string                     // of what was sent
 	transports []string                     // one per datagram or connection intended
 	full       error                        // the next append fails while the store still looks healthy
 }
@@ -47,6 +48,9 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 		return store.ErrWrite
 	}
 	f.records = append(f.records, typ+" "+data["operation"])
+	if data["outcome"] != "" {
+		f.outcomes = append(f.outcomes, data["outcome"])
+	}
 	if data["transport"] != "" && data["address"] == "" && data["outcome"] == "" {
 		f.transports = append(f.transports, data["transport"])
 	}
@@ -60,6 +64,12 @@ func (f *fakeStore) sent() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.transports)
+}
+
+func (f *fakeStore) results() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.outcomes)
 }
 
 func (f *fakeStore) log() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.records) }

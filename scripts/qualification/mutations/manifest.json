@@ -639,6 +639,28 @@
       "detecting_test": "FuzzReadHead",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a 000 status line is returned as a response"
+    },
+    {
+      "id": "M1C-HANDLE-EXPIRY",
+      "milestone": "M1-C",
+      "invariant": "An expired handle is refused",
+      "file": "internal/netguard/guard.go",
+      "original": "&& time.Now().Before(h.h.deadline) &&",
+      "mutated": "&& !h.h.deadline.IsZero() &&",
+      "detecting_test": "TestExpiredHandleIsRefusedAndRecorded",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an expired handle records an intent and is not failed"
+    },
+    {
+      "id": "M1C-DNS-OUTCOME",
+      "milestone": "M1-C",
+      "invariant": "NXDOMAIN and empty answers are recorded as such",
+      "file": "internal/netguard/resolve.go",
+      "original": "outcome = replyOutcome(m)",
+      "mutated": "outcome = \"reply\"",
+      "detecting_test": "TestEveryDNSOutcomeIsRecordedDistinctly",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "outcomes are indistinguishable"
     }
   ]
 }

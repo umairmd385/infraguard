@@ -33,3 +33,9 @@ unshare -Urnm bash -euc '
   ip addr add 10.9.9.9/32 dev lo
   INFRAGUARD_PACKET=1 TMPDIR=/tmp chroot "$root" /netguard.test -test.run "^TestQualifyPackets\$" -test.v
 ' _ "$work" "$reports"
+
+# Keep the capture and the audit ledgers it was compared with, if asked.
+if [ -n "${INFRAGUARD_PACKET_EVIDENCE:-}" ]; then
+  mkdir -p "$INFRAGUARD_PACKET_EVIDENCE"
+  cp -r "$reports/." "$INFRAGUARD_PACKET_EVIDENCE/"
+fi

@@ -231,12 +231,12 @@ func (g *Guard) Release(h Handle) {
 	delete(g.handles, h.h)
 }
 
-// use checks that h is this guard's, still open, unfailed and grants op.
+// use checks that h is this guard's, still open, unfailed, unexpired and grants op.
 // Misusing an open handle fails its check.
 func (g *Guard) use(h Handle, op string) error {
 	g.mu.Lock()
 	open := h.h != nil && g.handles[h.h]
-	ok := open && h.h.failed == nil && slices.Contains(h.h.ops, op)
+	ok := open && h.h.failed == nil && time.Now().Before(h.h.deadline) && slices.Contains(h.h.ops, op)
 	if open && !ok {
 		h.h.failed = ErrRefused
 	}

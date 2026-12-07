@@ -91,7 +91,8 @@ jobs:
       - name: Network guard packet capture
         run: |
           rc=0
-          bash scripts/qualification/packet-capture.sh || rc=$?
+          INFRAGUARD_PACKET_EVIDENCE="$PWD/evidence/packet-capture" \
+            bash scripts/qualification/packet-capture.sh || rc=$?
           # 2 means the runner cannot create the namespaces: visible, not a pass.
           if [ "$rc" -eq 2 ]; then
             echo "::warning::Packet capture NOT RUN on this runner"

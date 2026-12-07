@@ -11,15 +11,18 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/store"
 )
 
 type packet struct {
@@ -33,6 +36,7 @@ type packet struct {
 type capture struct {
 	mu   sync.Mutex
 	seen []packet
+	pcap []byte // every packet, as a capture file of raw IP
 }
 
 // take returns everything sent since the last call.
@@ -60,7 +64,11 @@ func startCapture(t *testing.T) *capture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// File header: magic, version 2.4, snapshot length, link type 101 (raw IP).
 	c := &capture{}
+	for _, v := range []uint32{0xa1b2c3d4, 4<<16 | 2, 0, 0, 1 << 16, 101} {
+		c.pcap = binary.LittleEndian.AppendUint32(c.pcap, v)
+	}
 	go func() {
 		buf := make([]byte, 1<<16)
 		for {
@@ -82,6 +90,10 @@ func startCapture(t *testing.T) *capture {
 				}
 			}
 			c.mu.Lock()
+			for _, v := range []uint32{uint32(p.at.Unix()), uint32(p.at.Nanosecond() / 1000), uint32(n), uint32(n)} {
+				c.pcap = binary.LittleEndian.AppendUint32(c.pcap, v)
+			}
+			c.pcap = append(c.pcap, buf[:n]...)
 			c.seen = append(c.seen, p)
 			c.mu.Unlock()
 		}
@@ -136,6 +148,13 @@ func TestQualifyPackets(t *testing.T) {
 	resolver := netip.MustParseAddrPort(d.addr).Port()
 	config := strings.Replace(withResolver(d.addr), "other.example.com", blocked, 1)
 	wire := startCapture(t)
+	t.Cleanup(func() {
+		wire.mu.Lock()
+		defer wire.mu.Unlock()
+		if err := os.WriteFile("/reports/capture.pcap", wire.pcap, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
 
 	// sent sorts what left into queries and connection attempts; a reply from
 	// a fixture is ignored, and anything else fails the test.
@@ -203,20 +222,30 @@ func TestQualifyPackets(t *testing.T) {
 	}
 	nothing("ended run")
 
-	real := createStore
-	createStore = func(parent context.Context, _, _ string) (ledger, error) {
-		ctx, cancel := context.WithCancel(parent)
-		return &fakeStore{ctx: ctx, cancel: cancel}, nil
-	}
-	g, _ = open(config, "unused")
-	createStore = real
+	// The real ledger, unable to grow: the write of the intent fails.
+	g, run = open(config, "/reports/failed-audit")
 	h, err = issueFor(g, app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.store.(*fakeStore).noSend = true
-	if _, err := g.Get(context.Background(), h, allowed); err == nil {
-		t.Error("acted with a failing audit")
+	info, err := os.Stat(filepath.Join("/reports/failed-audit", run.RunID(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal.Ignore(syscall.SIGXFSZ)
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: uint64(info.Size()), Max: old.Max}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.Get(context.Background(), h, allowed)
+	if rerr := unix.Setrlimit(unix.RLIMIT_FSIZE, &old); rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !errors.Is(err, store.ErrWrite) {
+		t.Errorf("failed audit: %v", err)
 	}
 	nothing("failed audit")
 
