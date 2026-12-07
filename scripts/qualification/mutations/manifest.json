@@ -29,8 +29,8 @@
       "milestone": "M1-E-R1",
       "invariant": "Decode must fail closed when duplicateOrAliasedKey's validation could not finish, not treat an aborted scan as \"no duplicate\"",
       "file": "internal/findings/report.go",
-      "original": "\tif len(data) > MaxReport || dup || incomplete || json.Unmarshal(data, &r) != nil {",
-      "mutated": "\tif len(data) > MaxReport || dup || (incomplete && false) || json.Unmarshal(data, &r) != nil {",
+      "original": "\tif dup || incomplete || json.Unmarshal(data, &r) != nil {",
+      "mutated": "\tif dup || (incomplete && false) || json.Unmarshal(data, &r) != nil {",
       "detecting_test": "TestDecodeFailsClosedOnValidationBudgetExhaustion",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "a document whose duplicate-key scan could not finish (token budget exhausted) is decoded anyway, via json.Unmarshal's own silent last-write-wins handling"
@@ -144,6 +144,61 @@
       "detecting_test": "TestPublishRefusesWhatDecodeWouldReject",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a report is published that Inspect cannot read"
+    },
+    {
+      "id": "IG-R2-01-OMISSION",
+      "milestone": "M1-E-R2",
+      "invariant": "Omission must be detected without adding the counters",
+      "file": "internal/findings/report.go",
+      "original": "omitted := r.Omitted.Findings > 0 || r.Omitted.Evidence > 0",
+      "mutated": "omitted := r.Omitted.Findings+r.Omitted.Evidence > 0",
+      "detecting_test": "TestOmissionsAtMaxIntAreNeverCompleteOrClean",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "overflowing counters let a report with omissions claim complete or no_findings"
+    },
+    {
+      "id": "IG-R2-01-SATURATE",
+      "milestone": "M1-E-R2",
+      "invariant": "The summary's omission count must saturate",
+      "file": "internal/store/store_linux.go",
+      "original": "if rep.Omitted.Findings > math.MaxInt-len(rep.Findings) {",
+      "mutated": "if rep.Omitted.Findings > math.MaxInt-len(rep.Findings) && rep.Omitted.Findings < 0 {",
+      "detecting_test": "TestSummaryOmissionCountSaturates",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "the omission count wraps negative"
+    },
+    {
+      "id": "IG-R2-02-FOLD",
+      "milestone": "M1-E-R2",
+      "invariant": "Struct keys must alias the way encoding/json folds them",
+      "file": "internal/findings/report.go",
+      "original": "if typ == nil && strings.EqualFold(tag, key) {",
+      "mutated": "if typ == nil && strings.ToLower(key) == tag {",
+      "detecting_test": "TestDecodeRefusesUnicodeFoldedAliases",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a Unicode-folded alias of a field is accepted"
+    },
+    {
+      "id": "IG-R2-03-SIZE-FIRST",
+      "milestone": "M1-E-R2",
+      "invariant": "Decode must refuse an oversized document before scanning it",
+      "file": "internal/findings/report.go",
+      "original": "if len(data) > MaxReport {",
+      "mutated": "if len(data) > MaxReport && len(data) < 0 {",
+      "detecting_test": "TestDecodeChecksSizeBeforeScanning",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "an oversized document is scanned and decoded"
+    },
+    {
+      "id": "IG-R2-03-TOKEN-ERROR",
+      "milestone": "M1-E-R2",
+      "invariant": "A token error must leave the scan incomplete",
+      "file": "internal/findings/report.go",
+      "original": "if err != nil {\n\t\t\tpanic(walkAbort{})",
+      "mutated": "if err != nil && tokens < 0 {\n\t\t\tpanic(walkAbort{})",
+      "detecting_test": "TestScanTokenErrorIsIncompleteAndRefused",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "a document the scan could not read is treated as free of duplicates"
     }
   ]
 }

@@ -227,3 +227,12 @@ func TestCeilingsCannotReachTheDiskBudgetEvenWithLeftovers(t *testing.T) {
 		t.Fatalf("worst case %d bytes can reach the %d byte budget", worst, int64(MaxDisk))
 	}
 }
+
+// IG-R2-01: the summary's omission count saturates instead of wrapping.
+func TestSummaryOmissionCountSaturates(t *testing.T) {
+	rep := report(id('a'))
+	rep.Omitted.Findings, rep.Findings = math.MaxInt, make([]findings.Finding, 2)
+	if got := summary(rep); got.Omitted.Findings != math.MaxInt || got.Outcome != "findings" {
+		t.Fatalf("omitted=%d outcome=%s", got.Omitted.Findings, got.Outcome)
+	}
+}

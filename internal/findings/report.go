@@ -189,7 +189,7 @@ func (r Report) Validate() error {
 		return ErrReport
 	}
 
-	omitted := r.Omitted.Findings+r.Omitted.Evidence > 0
+	omitted := r.Omitted.Findings > 0 || r.Omitted.Evidence > 0 // a sum could overflow
 	switch r.Execution {
 	case "complete":
 		if broken || omitted || len(r.Checks) == 0 {
@@ -234,29 +234,34 @@ func (r Report) Validate() error {
 	return nil
 }
 
-// structFields maps a struct type's lowercased JSON tag names to the field's
-// own type, so the walker below knows both which keys collide and what to
-// recurse into. Computed once per type per call; Report's type graph is
-// small enough that this costs nothing worth caching across calls.
-func structFields(rt reflect.Type) map[string]reflect.Type {
-	fields := make(map[string]reflect.Type, rt.NumField())
+// knownField returns the JSON name and type of the field that encoding/json
+// would decode key into: the exact name, else one equal under Unicode case
+// folding.
+func knownField(rt reflect.Type, key string) (string, reflect.Type, bool) {
+	var name string
+	var typ reflect.Type
 	for i := range rt.NumField() {
 		f := rt.Field(i)
 		tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if tag == "-" {
+		if !f.IsExported() || tag == "-" {
 			continue
 		}
 		if tag == "" {
 			tag = f.Name
 		}
-		fields[strings.ToLower(tag)] = f.Type
+		if tag == key {
+			return tag, f.Type, true
+		}
+		if typ == nil && strings.EqualFold(tag, key) {
+			name, typ = tag, f.Type
+		}
 	}
-	return fields
+	return name, typ, typ != nil
 }
 
 // duplicateOrAliasedKey reports whether any JSON object in data repeats a
 // key, or, where rt says the object decodes into a known struct, uses two
-// keys that are the same field under encoding/json's case-insensitive
+// keys that are the same field under encoding/json's case-folding
 // fallback matching (e.g. "execution" and "Execution"): encoding/json
 // resolves both to one Go field with "last one wins," which would let an
 // attacker-controlled alias disagree with the field everything else
@@ -303,7 +308,7 @@ type walkAbort struct{}
 
 // duplicateOrAliasedKey reports whether data contains a duplicate or
 // case-aliased key, and whether that could be established at all: an
-// aborted walk (depth or token budget exhausted) always returns
+// aborted walk (depth or token budget exhausted, or a token error) always returns
 // incomplete=true, regardless of dup, and must be treated as a validation
 // failure, not as "no duplicate" (M1E-B02-R2).
 func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete bool) {
@@ -317,23 +322,23 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete b
 	}()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	tokens := 0
-	next := func() (json.Token, error) {
+	next := func() json.Token {
 		tokens++
 		if tokens > maxWalkTokens {
 			panic(walkAbort{})
 		}
-		return dec.Token()
+		tok, err := dec.Token()
+		if err != nil {
+			panic(walkAbort{})
+		}
+		return tok
 	}
 	var walk func(reflect.Type, int) bool
 	walk = func(rt reflect.Type, depth int) bool {
 		if depth > maxWalkDepth {
 			panic(walkAbort{})
 		}
-		tok, err := next()
-		if err != nil {
-			return false
-		}
-		delim, ok := tok.(json.Delim)
+		delim, ok := next().(json.Delim)
 		if !ok {
 			return false // scalar: nothing to check or recurse into
 		}
@@ -342,41 +347,30 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete b
 		}
 		switch delim {
 		case '{':
-			var fields map[string]reflect.Type
 			isStruct := rt != nil && rt.Kind() == reflect.Struct
-			if isStruct {
-				fields = structFields(rt)
-			}
 			var mapElem reflect.Type
 			if rt != nil && rt.Kind() == reflect.Map {
 				mapElem = rt.Elem()
 			}
 			seen := map[string]bool{}
 			for dec.More() {
-				keyTok, err := next()
-				if err != nil {
-					return false
-				}
-				key, _ := keyTok.(string)
-				dupKey := key
+				key, _ := next().(string) // already unescaped
+				dupKey, childType := key, mapElem
 				if isStruct {
-					dupKey = strings.ToLower(key) // alias collision, not just exact
+					childType = nil // an unknown newer-minor field: skip deep check
+					if name, typ, ok := knownField(rt, key); ok {
+						dupKey, childType = name, typ // alias collision, not just exact
+					}
 				}
 				if seen[dupKey] {
 					return true
 				}
 				seen[dupKey] = true
-				var childType reflect.Type
-				if isStruct {
-					childType = fields[dupKey] // nil for an unknown newer-minor field: skip deep check
-				} else {
-					childType = mapElem
-				}
 				if walk(childType, depth+1) {
 					return true
 				}
 			}
-			_, _ = next() // consume '}'
+			next() // consume '}'
 		case '[':
 			var elem reflect.Type
 			if rt != nil && (rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array) {
@@ -387,7 +381,7 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete b
 					return true
 				}
 			}
-			_, _ = next() // consume ']'
+			next() // consume ']'
 		}
 		return false
 	}
@@ -397,14 +391,17 @@ func duplicateOrAliasedKey(data []byte, rt reflect.Type) (dup bool, incomplete b
 // Decode reads and validates a report. Unknown major versions are refused;
 // unknown fields of a newer minor version are ignored.
 func Decode(data []byte) (Report, error) {
+	if len(data) > MaxReport {
+		return Report{}, ErrReport // before any work proportional to its size
+	}
 	var r Report
 	dup, incomplete := duplicateOrAliasedKey(data, reflect.TypeOf(r))
 	// incomplete means the duplicate-key scan itself could not finish within
-	// its depth/token budget, not that it found nothing: accepting that as
+	// its depth/token budget or hit a token error, not that it found nothing: accepting that as
 	// "no duplicate" would let exactly the adversarial shape the budget
 	// exists to bound through unvalidated, via json.Unmarshal's own silent
 	// last-write-wins handling of a duplicate key or map entry (M1E-B02-R2).
-	if len(data) > MaxReport || dup || incomplete || json.Unmarshal(data, &r) != nil {
+	if dup || incomplete || json.Unmarshal(data, &r) != nil {
 		return Report{}, ErrReport
 	}
 	major, _, ok := strings.Cut(r.SchemaVersion, ".")

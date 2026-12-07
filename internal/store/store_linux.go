@@ -357,7 +357,11 @@ func scrub(rep findings.Report) findings.Report {
 
 // summary replaces a report too large to publish with an honest, smaller one.
 func summary(rep findings.Report) findings.Report {
-	rep.Omitted.Findings += len(rep.Findings)
+	if rep.Omitted.Findings > math.MaxInt-len(rep.Findings) {
+		rep.Omitted.Findings = math.MaxInt
+	} else {
+		rep.Omitted.Findings += len(rep.Findings)
+	}
 	if len(rep.Findings) > 0 || rep.Omitted.Findings > 0 {
 		rep.Outcome = "findings"
 	} else {
