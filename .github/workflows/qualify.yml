@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Duration per fuzz target (e.g. 3m, 10m)"
+        description: "Duration per fuzz target"
+        type: choice
+        options: ["3m", "5m", "10m"]
         default: "3m"
 permissions:
   contents: read
@@ -65,7 +67,16 @@ jobs:
           echo "TMPDIR=$QUALIFICATION_DIR" >> "$GITHUB_ENV"
           echo "INFRAGUARD_QUALIFIED_FSTYPE=$FSTYPE" >> "$GITHUB_ENV"
 
+      # Every step below is mandatory. Each runs even if an earlier one failed,
+      # and "Qualification status" at the end is PASS only if all succeeded.
+      - name: Gating script tests
+        id: gating
+        if: ${{ !cancelled() }}
+        run: bash scripts/qualification/test-gating.sh
+
       - name: Full build, vet, race suite
+        id: race
+        if: ${{ !cancelled() }}
         run: |
           go build ./...
           go vet ./...
@@ -78,47 +89,100 @@ jobs:
           go test -race -count=1 -timeout 40m ./...
 
       - name: Repeated storage and authorization tests (flake/race surfacing)
+        id: repeat_store
+        if: ${{ !cancelled() }}
         run: go test -race -count=20 ./internal/store/... ./internal/authz/...
 
-      - name: Opt-in real-filesystem, crash-kill and cross-process qualification
+      - name: Repeated network guard race tests
+        id: repeat_netguard
+        if: ${{ !cancelled() }}
+        run: go test -race -count=20 -timeout 40m ./internal/netguard
+
+      - name: Real audit ledger failures
+        id: ledger
+        if: ${{ !cancelled() }}
         run: |
+          set -o pipefail
+          mkdir -p evidence
+          go test -count=1 -v -run '^TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded$' ./internal/netguard | tee evidence/ledger.log
+          bash scripts/qualification/require-pass.sh evidence/ledger.log TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded
+
+      - name: Opt-in real-filesystem, crash-kill and cross-process qualification
+        id: store
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p evidence
           INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
-            go test -race ./internal/store/... -v -timeout 90m
+            go test -race ./internal/store/... -v -timeout 90m | tee evidence/store-opt-in.log
+          bash scripts/qualification/require-pass.sh evidence/store-opt-in.log \
+            TestQualifyFullReportLifecycle TestQualifyResourceLimits TestConcurrentOSProcessesDoNotCorruptEachOthersRun
 
       - name: Network guard repeated cancellation
-        run: INFRAGUARD_QUALIFY=1 go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard
+        id: cancellation
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          INFRAGUARD_QUALIFY=1 go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard | tee evidence/cancellation.log
+          bash scripts/qualification/require-pass.sh evidence/cancellation.log TestQualifyCancellationRepeated
 
       - name: Network guard packet capture
+        id: packet
+        if: ${{ !cancelled() }}
         run: |
+          set -o pipefail
+          mkdir -p evidence
           rc=0
           INFRAGUARD_PACKET_EVIDENCE="$PWD/evidence/packet-capture" \
-            bash scripts/qualification/packet-capture.sh || rc=$?
-          # 2 means the runner cannot create the namespaces: visible, not a pass.
-          if [ "$rc" -eq 2 ]; then
-            echo "::warning::Packet capture NOT RUN on this runner"
-          else
-            exit "$rc"
+            bash scripts/qualification/packet-capture.sh 2>&1 | tee evidence/packet-capture.log || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            bash scripts/qualification/require-pass.sh evidence/packet-capture.log TestQualifyPackets || rc=$?
           fi
+          echo "code=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::Packet capture NOT RUN on this runner: qualification is INCOMPLETE"
+          fi
+          exit "$rc"
 
       - name: govulncheck (pinned, matching ci.yml)
+        id: vulnerability
+        if: ${{ !cancelled() }}
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Mutation qualification
+        id: mutations
+        if: ${{ !cancelled() }}
         run: bash scripts/qualification/run-mutations.sh
 
       - name: Full fuzz campaigns (all nine targets)
+        id: fuzz
+        if: ${{ !cancelled() }}
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '3m' }}
+        run: bash scripts/qualification/fuzz.sh
+
+      - name: Qualification status
+        if: always()
+        env:
+          RESULTS: >-
+            gating:${{ steps.gating.outcome }}:
+            race:${{ steps.race.outcome }}:
+            repeat-store:${{ steps.repeat_store.outcome }}:
+            repeat-netguard:${{ steps.repeat_netguard.outcome }}:
+            ledger:${{ steps.ledger.outcome }}:
+            store:${{ steps.store.outcome }}:
+            cancellation:${{ steps.cancellation.outcome }}:
+            packet:${{ steps.packet.outcome }}:${{ steps.packet.outputs.code }}
+            vulnerability:${{ steps.vulnerability.outcome }}:
+            mutations:${{ steps.mutations.outcome }}:
+            fuzz:${{ steps.fuzz.outcome }}:
         run: |
-          set -e
-          FUZZTIME="${{ inputs.fuzztime || '3m' }}"
-          go test ./internal/audit    -run '^$' -fuzz '^FuzzVerify$'       -fuzztime "$FUZZTIME"
-          go test ./internal/findings -run '^$' -fuzz '^FuzzDecode$'       -fuzztime "$FUZZTIME"
-          go test ./internal/hostname -run '^$' -fuzz '^FuzzCanonical$'   -fuzztime "$FUZZTIME"
-          go test ./internal/config   -run '^$' -fuzz '^FuzzParse$'        -fuzztime "$FUZZTIME"
-          go test ./internal/config   -run '^$' -fuzz '^FuzzParseGrants$' -fuzztime "$FUZZTIME"
-          go test ./internal/authz    -run '^$' -fuzz '^FuzzAllowsName$'  -fuzztime "$FUZZTIME"
-          go test ./internal/findings -run '^$' -fuzz '^FuzzNewEvidenceVerifies$' -fuzztime "$FUZZTIME"
-          go test ./internal/netguard -run '^$' -fuzz '^FuzzJudge$'       -fuzztime "$FUZZTIME"
-          go test ./internal/netguard -run '^$' -fuzz '^FuzzReadHead$'    -fuzztime "$FUZZTIME"
+          rc=0
+          read -ra results <<<"$RESULTS"
+          bash scripts/qualification/status.sh "${results[@]}" || rc=$?
+          cat evidence/STATUS.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
 
       - name: Preserve qualification evidence
         if: always()

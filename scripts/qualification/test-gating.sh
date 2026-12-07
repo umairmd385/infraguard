@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Tests of the qualification gating scripts (IG-M1C-IR-05, IR-06). No network.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+expect() { # name, wanted exit code, command...
+  local name=$1 want=$2 got=0
+  shift 2
+  "$@" >"$tmp/out" 2>&1 || got=$?
+  if [ "$got" -ne "$want" ]; then
+    echo "FAIL $name: exit $got, want $want"
+    failed=1
+  fi
+}
+
+# Fuzz duration: only the approved values, never evaluated. "go" is a stand-in.
+mkdir "$tmp/bin"
+printf '#!/bin/sh\necho "$@" >> "%s"\n' "$tmp/go.log" >"$tmp/bin/go"
+chmod +x "$tmp/bin/go"
+fuzz() { PATH="$tmp/bin:$PATH" FUZZTIME="$1" bash ./fuzz.sh; }
+for good in 3m 5m 10m; do expect "fuzz $good" 0 fuzz "$good"; done
+[ "$(grep -c -- '-fuzz ' "$tmp/go.log")" -eq 27 ] || { echo "FAIL fuzz: not nine targets each time"; failed=1; }
+rm -f "$tmp/go.log"
+for bad in '' 1h '3m;touch x' '$(touch '"$tmp"'/pwned)' '3m"; touch '"$tmp"'/pwned; "'; do
+  expect "fuzz [$bad]" 1 fuzz "$bad"
+done
+[ ! -e "$tmp/pwned" ] && [ ! -e "$tmp/go.log" ] || { echo "FAIL fuzz: a bad value was executed or used"; failed=1; }
+
+# Mandatory tests: a skip or an absence is INCOMPLETE (2), a failure is 1.
+printf -- '--- PASS: TestA (0s)\n    --- PASS: TestA/x (0s)\n--- SKIP: TestCrashHelper (0s)\nPASS\nok  p 1s\n' >"$tmp/good"
+printf -- '--- PASS: TestA (0s)\n--- SKIP: TestB (0s)\nok  p 1s\n' >"$tmp/skip"
+printf -- '--- PASS: TestA (0s)\n    --- SKIP: TestA/x (0s)\nok  p 1s\n' >"$tmp/subskip"
+printf -- '--- FAIL: TestA (0s)\nFAIL\n' >"$tmp/fail"
+expect "all passed" 0 bash ./require-pass.sh "$tmp/good" TestA
+expect "skipped" 2 bash ./require-pass.sh "$tmp/skip" TestA
+expect "skipped subtest" 2 bash ./require-pass.sh "$tmp/subskip" TestA
+expect "absent" 2 bash ./require-pass.sh "$tmp/good" TestA TestMissing
+expect "prefix is not the test" 2 bash ./require-pass.sh "$tmp/good" Test
+expect "failed" 1 bash ./require-pass.sh "$tmp/fail" TestA
+expect "no log" 2 bash ./require-pass.sh "$tmp/none" TestA
+
+# Overall status: only every step succeeding is PASS.
+status() { QUALIFICATION_STATUS_FILE="$tmp/status" bash ./status.sh "$@"; }
+word() { head -1 "$tmp/status" 2>/dev/null; }
+check() { # wanted word, wanted exit, pairs...
+  local want=$1 code=$2
+  shift 2
+  rm -f "$tmp/status"
+  expect "status $*" "$code" status "$@"
+  [ "$(word)" = "$want" ] || { echo "FAIL status $*: $(word), want $want"; failed=1; }
+}
+check PASS 0 a:success: b:success:0
+check FAIL 1 a:failure: b:success:0
+check INCOMPLETE 2 a:success: b:failure:2
+check INCOMPLETE 2 a:skipped: b:success:0
+check INCOMPLETE 2 a:cancelled:
+check INCOMPLETE 2 a::
+check FAIL 1 a:failure:1 b:failure:2
+check INCOMPLETE 2
+
+[ "$failed" -eq 0 ] && echo "gating tests passed"
+exit "$failed"

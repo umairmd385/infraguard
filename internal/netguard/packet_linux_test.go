@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"golang.org/x/sys/unix"
 
 	"example.invalid/infraguard/internal/authz"
@@ -286,6 +287,52 @@ func TestQualifyPackets(t *testing.T) {
 	if dnsGap < 200*time.Millisecond-tolerance || s[1].at.Sub(s[0].at) < time.Second-tolerance || s[2].at.Sub(s[1].at) < time.Second-tolerance {
 		t.Error("a rate was exceeded on the wire")
 	}
+
+	// A handle released while its connection waits for the rate sends nothing.
+	h, err = issueFor(g, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := g.Get(context.Background(), h, allowed); done <- err }()
+	time.Sleep(200 * time.Millisecond) // the last connection was just now
+	g.Release(h)
+	if err := <-done; !errors.Is(err, ErrRefused) {
+		t.Errorf("released while waiting: %v", err)
+	}
+	if _, err := g.Get(context.Background(), h, allowed); !errors.Is(err, ErrRefused) {
+		t.Errorf("released: %v", err)
+	}
+	time.Sleep(1200 * time.Millisecond) // past the slot it was waiting for
+	nothing("released handle")
+
+	// DNS failures: queries as recorded, and nothing to any target.
+	const conflicting = "mismatch.example.net"
+	fails := func(step, root, name string, handler func(*dns.Msg, bool) [][]byte) {
+		d.set(handler)
+		g, run := open(config, root)
+		h, err := issueFor(g, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.Get(context.Background(), h, allowed); !errors.Is(err, ErrDNS) {
+			t.Errorf("%s: %v", step, err)
+		}
+		q, s := sent(step)
+		aq, ac := intents(t, filepath.Join(root, run.RunID(), "audit.jsonl"))
+		if len(q) != aq || len(q) == 0 || len(s) != 0 || ac != 0 {
+			t.Errorf("%s: %d queries for %d records, %d connections", step, len(q), aq, len(s))
+		}
+	}
+	fails("contradictory alias", "/reports/contradictory", conflicting, zone(map[string][]string{conflicting + ". A": {
+		conflicting + ". 60 IN CNAME t.example.net.", conflicting + ". 60 IN A " + private.String(),
+		"t.example.net. 60 IN A " + allowed.String(),
+	}}))
+	fails("server failure", "/reports/servfail", app, func(q *dns.Msg, _ bool) [][]byte {
+		m := message(q)
+		m.Rcode = dns.RcodeServerFailure
+		return [][]byte{pack(m)}
+	})
 }
 
 func mustGuard(t *testing.T, run *authz.Run) *Guard {

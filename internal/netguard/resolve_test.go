@@ -25,6 +25,7 @@ import (
 type server struct {
 	addr    string
 	queries atomic.Int32
+	accepts atomic.Int32 // TCP connections
 	mu      sync.Mutex
 	handler func(q *dns.Msg, tcp bool) [][]byte // datagrams to send back
 }
@@ -84,6 +85,7 @@ func newServer(t *testing.T) *server {
 			if err != nil {
 				return
 			}
+			s.accepts.Add(1)
 			go func() {
 				defer c.Close()
 				var size [2]byte

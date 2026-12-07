@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# All fuzz targets, each for FUZZTIME. The value comes from the environment and
+# must be one of the approved durations; it is never evaluated.
+set -euo pipefail
+case "${FUZZTIME:-}" in
+3m | 5m | 10m) ;;
+*)
+  echo "FUZZTIME must be 3m, 5m or 10m" >&2
+  exit 1
+  ;;
+esac
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+while read -r package target; do
+  go test "./internal/$package" -run '^$' -fuzz "^$target\$" -fuzztime "$FUZZTIME"
+done <<'TARGETS'
+audit FuzzVerify
+findings FuzzDecode
+hostname FuzzCanonical
+config FuzzParse
+config FuzzParseGrants
+authz FuzzAllowsName
+findings FuzzNewEvidenceVerifies
+netguard FuzzJudge
+netguard FuzzReadHead
+TARGETS

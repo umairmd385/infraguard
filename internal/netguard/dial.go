@@ -120,6 +120,9 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 			return Response{}, err
 		}
 		defer sent()
+		if err := g.mayAct(h.h); err != nil {
+			return Response{}, err
+		}
 		// The asset is a canonical hostname: it cannot break out of the header.
 		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+h.h.asset+
 			"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
@@ -147,7 +150,7 @@ func (g *Guard) reachable(ctx context.Context, h Handle, addr netip.Addr, ops ..
 	}
 	if !slices.Contains(pinned, addr) {
 		g.mu.Lock()
-		h.h.failed = ErrRefused
+		h.h.fail()
 		g.mu.Unlock()
 		return g.refuse(h.h.check, h.h.asset, "address")
 	}
@@ -209,6 +212,10 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe
 			return nil
 		},
 	})
+	if err := g.mayAct(h); err != nil {
+		done()
+		return nil, nil, err
+	}
 	if err := conn.HandshakeContext(ctx); err != nil {
 		done()
 		var untrusted *tls.CertificateVerificationError
@@ -244,7 +251,7 @@ func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Con
 		case err != nil || got != to || !g.permit([]netip.Addr{got.Addr()}):
 			refused = ErrBlocked
 		default:
-			refused = g.healthy()
+			refused = g.mayAct(h)
 		}
 		sent() // the connect system call follows
 		return refused

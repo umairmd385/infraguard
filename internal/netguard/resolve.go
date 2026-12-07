@@ -6,13 +6,16 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/miekg/dns"
 
@@ -150,50 +153,86 @@ func (g *Guard) resolve(ctx context.Context, h *handle, name string, qtype uint1
 	current := dns.Fqdn(name)
 	seen := map[string]bool{strings.ToLower(current): true}
 	for {
-		m, err := g.exchange(ctx, h, current, qtype)
+		// The ledger records the same reading of the reply that is used here.
+		m, err := g.exchange(ctx, h, current, qtype, func(m *dns.Msg) string {
+			return read(m, current, qtype, maps.Clone(seen), len(out.Aliases)).outcome
+		})
 		if err != nil {
 			return Answer{}, err
 		}
+		got := read(m, current, qtype, seen, len(out.Aliases))
+		if got.outcome == "invalid" {
+			return Answer{}, ErrDNS
+		}
 		out.AD = m.AuthenticatedData
-		asked := current
-		for qtype != dns.TypeCNAME {
-			aliases := owned(m, current, dns.TypeCNAME)
-			if len(aliases) == 0 {
-				break
-			}
-			cname, ok := aliases[0].(*dns.CNAME)
-			if !ok || len(aliases) > 1 || seen[strings.ToLower(cname.Target)] || len(out.Aliases) == maxAliases {
-				return Answer{}, ErrDNS
-			}
-			current = cname.Target
-			seen[strings.ToLower(current)] = true
-			out.Aliases = append(out.Aliases, strings.TrimSuffix(strings.ToLower(current), "."))
-		}
-		if m.Rcode == dns.RcodeNameError {
-			out.Outcome = "nxdomain"
-			return out, nil
-		}
-		for _, rr := range owned(m, current, qtype) {
-			v, ok := value(rr)
-			if !ok {
-				return Answer{}, ErrDNS
-			}
-			out.Records = append(out.Records, Record{dns.TypeToString[qtype], v})
-		}
-		switch {
-		case len(out.Records) > 0:
-			out.Outcome = "answer"
-			return out, nil
-		case current == asked:
-			out.Outcome = "nodata"
+		current = got.name
+		out.Aliases = append(out.Aliases, got.aliases...)
+		if got.outcome != "alias" {
+			out.Outcome, out.Records = got.outcome, got.records
 			return out, nil
 		}
 	}
 }
 
+// reading is what one accepted reply says about the name asked for.
+type reading struct {
+	outcome string // answer, nodata, nxdomain, alias (ask again at name) or invalid
+	name    string // where the alias chain ends in this reply
+	aliases []string
+	records []Record
+}
+
+// read follows the alias chain in m from name. An alias owner that also holds
+// address data, or data of the type asked for, contradicts itself.
+func read(m *dns.Msg, name string, qtype uint16, seen map[string]bool, followed int) reading {
+	invalid := reading{outcome: "invalid"}
+	out := reading{name: name}
+	for {
+		aliases := owned(m, out.name, dns.TypeCNAME)
+		if len(aliases) == 0 {
+			break
+		}
+		for _, other := range []uint16{dns.TypeA, dns.TypeAAAA, qtype} {
+			if other != dns.TypeCNAME && len(owned(m, out.name, other)) > 0 {
+				return invalid
+			}
+		}
+		if qtype == dns.TypeCNAME {
+			break // the alias is the answer
+		}
+		cname, ok := aliases[0].(*dns.CNAME)
+		if !ok || len(aliases) > 1 || seen[strings.ToLower(cname.Target)] || followed+len(out.aliases) == maxAliases {
+			return invalid
+		}
+		out.name = cname.Target
+		seen[strings.ToLower(out.name)] = true
+		out.aliases = append(out.aliases, strings.TrimSuffix(strings.ToLower(out.name), "."))
+	}
+	if m.Rcode == dns.RcodeNameError {
+		out.outcome = "nxdomain"
+		return out
+	}
+	for _, rr := range owned(m, out.name, qtype) {
+		v, ok := value(rr)
+		if !ok {
+			return invalid
+		}
+		out.records = append(out.records, Record{dns.TypeToString[qtype], v})
+	}
+	switch {
+	case len(out.records) > 0:
+		out.outcome = "answer"
+	case len(out.aliases) > 0:
+		out.outcome = "alias"
+	default:
+		out.outcome = "nodata"
+	}
+	return out
+}
+
 // exchange gets one usable reply: over UDP, over TCP if that is truncated, and
 // once more if nothing came back.
-func (g *Guard) exchange(ctx context.Context, h *handle, name string, qtype uint16) (*dns.Msg, error) {
+func (g *Guard) exchange(ctx context.Context, h *handle, name string, qtype uint16, classify func(*dns.Msg) string) (*dns.Msg, error) {
 	var id [2]byte
 	_, _ = rand.Read(id[:]) // does not fail
 	q := new(dns.Msg)
@@ -205,9 +244,9 @@ func (g *Guard) exchange(ctx context.Context, h *handle, name string, qtype uint
 	}
 	retries := g.run.Settings().Assessment.DNSRetries
 	for attempt := 0; ; attempt++ {
-		m, v, err := g.send(ctx, h, "udp", packed, q)
+		m, v, err := g.send(ctx, h, "udp", packed, q, classify)
 		if err == nil && v == truncated {
-			m, v, err = g.send(ctx, h, "tcp", packed, q)
+			m, v, err = g.send(ctx, h, "tcp", packed, q, classify)
 		}
 		switch {
 		case err == nil && v == accepted:
@@ -227,10 +266,21 @@ func (g *Guard) exchange(ctx context.Context, h *handle, name string, qtype uint
 	}
 }
 
-var errNoReply = errors.New("no reply")
+var (
+	errNoReply = errors.New("no reply")
+	errTimeout = fmt.Errorf("%w in time", errNoReply)
+)
+
+// noReply distinguishes running out of time from any other failure.
+func noReply(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return errTimeout
+	}
+	return errNoReply
+}
 
 // send is one datagram or connection, recorded before and after.
-func (g *Guard) send(ctx context.Context, h *handle, network string, packed []byte, q *dns.Msg) (*dns.Msg, verdict, error) {
+func (g *Guard) send(ctx context.Context, h *handle, network string, packed []byte, q *dns.Msg, classify func(*dns.Msg) string) (*dns.Msg, verdict, error) {
 	sent, err := g.budget(ctx, limit{"dns", g.rates.dns})
 	if err != nil {
 		return nil, discard, err
@@ -246,17 +296,33 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 	if err := g.store.Audit("query", record); err != nil {
 		return nil, discard, err
 	}
-	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent)
+	var refused error
+	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent, func() error {
+		refused = g.mayAct(h)
+		return refused
+	})
 	outcome := "failed"
 	switch {
+	case refused != nil:
+		outcome = "not-sent"
+	case errors.Is(err, errTimeout):
+		outcome = "timeout"
+	case errors.Is(err, ErrDNS):
+		outcome = "invalid"
 	case err != nil:
 	case v == truncated:
 		outcome = "truncated"
 	case v == accepted:
-		outcome = replyOutcome(m)
+		if outcome = rcodeOutcome(m); outcome == "" {
+			outcome = classify(m)
+		}
 	}
 	record["outcome"], record["discarded"] = outcome, strconv.Itoa(discarded)
-	if aerr := g.store.Audit("query", record); aerr != nil {
+	aerr := g.store.Audit("query", record)
+	if refused != nil {
+		return nil, discard, errors.Join(refused, aerr)
+	}
+	if aerr != nil {
 		return nil, discard, aerr
 	}
 	return m, v, err
@@ -264,12 +330,17 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 
 // roundTrip talks to the resolver on a socket of its own. A connected socket
 // receives only from that address and port.
-func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg, sent func()) (*dns.Msg, verdict, int, error) {
+func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg, sent func(), mayAct func() error) (*dns.Msg, verdict, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.run.Settings().Assessment.DNSTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, g.resolver.String())
+	// A TCP connection is itself traffic; a UDP socket sends only on Write.
+	var dialer net.Dialer
+	if network == "tcp" {
+		dialer.Control = func(string, string, syscall.RawConn) error { return mayAct() }
+	}
+	conn, err := dialer.DialContext(ctx, network, g.resolver.String())
 	if err != nil {
-		return nil, discard, 0, errNoReply
+		return nil, discard, 0, noReply(err)
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
@@ -278,10 +349,13 @@ func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q 
 	if network == "tcp" {
 		out = append(binary.BigEndian.AppendUint16(nil, uint16(len(packed))), packed...)
 	}
+	if err := mayAct(); err != nil {
+		return nil, discard, 0, err
+	}
 	_, err = conn.Write(out)
 	sent()
 	if err != nil {
-		return nil, discard, 0, errNoReply
+		return nil, discard, 0, noReply(err)
 	}
 	buf := make([]byte, maxMessage)
 	for discarded := 0; ; {
@@ -294,7 +368,10 @@ func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q 
 			n, err = conn.Read(buf)
 		}
 		if err != nil {
-			return nil, discard, discarded, errNoReply
+			if ctx.Err() == context.DeadlineExceeded {
+				err = ctx.Err()
+			}
+			return nil, discard, discarded, noReply(err)
 		}
 		m, v, err := judge(buf[:n], q.Question[0], q.Id)
 		if err != nil || v != discard {

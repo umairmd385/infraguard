@@ -88,18 +88,14 @@ func value(rr dns.RR) (string, bool) {
 	return strings.TrimPrefix(rr.String(), rr.Header().String()), true
 }
 
-// replyOutcome names what an accepted reply said (ADR-0010).
-func replyOutcome(m *dns.Msg) string {
-	switch {
-	case m.Rcode == dns.RcodeNameError:
-		return "nxdomain"
-	case m.Rcode != dns.RcodeSuccess:
-		if name, ok := dns.RcodeToString[m.Rcode]; ok {
-			return strings.ToLower(name)
-		}
-		return "error"
-	case len(m.Answer) == 0:
-		return "nodata"
+// rcodeOutcome names a resolver failure (ADR-0010), or is empty for a reply
+// that read can interpret.
+func rcodeOutcome(m *dns.Msg) string {
+	if m.Rcode == dns.RcodeSuccess || m.Rcode == dns.RcodeNameError {
+		return ""
 	}
-	return "answer"
+	if name, ok := dns.RcodeToString[m.Rcode]; ok {
+		return strings.ToLower(name)
+	}
+	return "error"
 }

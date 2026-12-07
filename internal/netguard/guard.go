@@ -78,6 +78,8 @@ type handle struct {
 	check, asset string
 	ops          []string
 	deadline     time.Time
+	ctx          context.Context // ends with the guard, the deadline, release or failure
+	cancel       context.CancelFunc
 	failed       error // guarded by Guard.mu
 	guard        *Guard
 }
@@ -220,15 +222,46 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 	if g.ctx.Err() != nil {
 		return Handle{}, ErrClosed
 	}
+	h.ctx, h.cancel = context.WithDeadline(g.ctx, h.deadline)
 	g.handles[h] = true
 	return Handle{h}, nil
 }
 
-// Release ends a handle.
+// Release ends a handle and whatever it has in flight.
 func (g *Guard) Release(h Handle) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.handles, h.h)
+	if g.handles[h.h] {
+		delete(g.handles, h.h)
+		h.h.cancel()
+	}
+}
+
+// fail ends a handle's check and whatever it has in flight. g.mu is held.
+func (h *handle) fail() {
+	h.failed = ErrRefused
+	if h.cancel != nil {
+		h.cancel()
+	}
+}
+
+// authority is nil while h may still be used.
+func (g *Guard) authority(h *handle) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.handles[h] || h.failed != nil {
+		return ErrRefused
+	}
+	return nil
+}
+
+// mayAct is asked immediately before something leaves: time has passed since
+// the intent was recorded. A gap to the system call remains.
+func (g *Guard) mayAct(h *handle) error {
+	if err := g.healthy(); err != nil {
+		return err
+	}
+	return g.authority(h)
 }
 
 // use checks that h is this guard's, still open, unfailed, unexpired and grants op.
@@ -238,7 +271,7 @@ func (g *Guard) use(h Handle, op string) error {
 	open := h.h != nil && g.handles[h.h]
 	ok := open && h.h.failed == nil && time.Now().Before(h.h.deadline) && slices.Contains(h.h.ops, op)
 	if open && !ok {
-		h.h.failed = ErrRefused
+		h.h.fail()
 	}
 	g.mu.Unlock()
 	switch {
@@ -272,25 +305,17 @@ func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action f
 		return zero, err
 	}
 
-	actx, cancel := context.WithDeadline(g.ctx, h.h.deadline)
-	defer cancel()
-	actx, stop := context.WithTimeout(actx, timeout)
+	actx, stop := context.WithTimeout(h.h.ctx, timeout)
 	defer stop()
 	defer context.AfterFunc(ctx, stop)()
-	if err := errors.Join(ctx.Err(), actx.Err()); err != nil {
+	if err := errors.Join(g.authority(h.h), ctx.Err(), actx.Err()); err != nil {
 		return zero, err
 	}
 
 	result, err := action(actx)
 
-	if late := errors.Join(g.healthy(), ctx.Err(), actx.Err()); late != nil {
+	if late := errors.Join(g.healthy(), g.authority(h.h), ctx.Err(), actx.Err()); late != nil {
 		return zero, late
-	}
-	g.mu.Lock()
-	open := g.handles[h.h] && h.h.failed == nil
-	g.mu.Unlock()
-	if !open {
-		return zero, ErrRefused
 	}
 	if err != nil {
 		return zero, err

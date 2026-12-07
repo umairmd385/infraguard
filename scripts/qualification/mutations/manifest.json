@@ -348,8 +348,8 @@
       "milestone": "M1-C",
       "invariant": "The alias chain is bounded",
       "file": "internal/netguard/resolve.go",
-      "original": "|| len(out.Aliases) == maxAliases {",
-      "mutated": "|| len(out.Aliases) == 10*maxAliases {",
+      "original": "followed+len(out.aliases) == maxAliases {",
+      "mutated": "followed+len(out.aliases) == 10*maxAliases {",
       "detecting_test": "TestOnlyRecordsOnTheAliasChainCount",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "nine aliases are followed"
@@ -656,11 +656,110 @@
       "milestone": "M1-C",
       "invariant": "NXDOMAIN and empty answers are recorded as such",
       "file": "internal/netguard/resolve.go",
-      "original": "outcome = replyOutcome(m)",
-      "mutated": "outcome = \"reply\"",
+      "original": "outcome = classify(m)\n\t\t}",
+      "mutated": "outcome = \"reply\"\n\t\t}\n\t\toutcome = \"reply\"",
       "detecting_test": "TestEveryDNSOutcomeIsRecordedDistinctly",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "outcomes are indistinguishable"
+    },
+    {
+      "id": "M1CR1-RELEASE-CANCEL",
+      "milestone": "M1-C-R1",
+      "invariant": "releasing a handle cancels what it has in flight",
+      "file": "internal/netguard/guard.go",
+      "original": "\t\tdelete(g.handles, h.h)\n\t\th.h.cancel()\n",
+      "mutated": "\t\tdelete(g.handles, h.h)\n",
+      "detecting_test": "TestReleaseDuringAHandshakeClosesTheSocket",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the handshake outlives its released handle"
+    },
+    {
+      "id": "M1CR1-FAIL-CANCEL",
+      "milestone": "M1-C-R1",
+      "invariant": "failing a handle cancels what it has in flight",
+      "file": "internal/netguard/guard.go",
+      "original": "\t\th.cancel()\n\t}\n}",
+      "mutated": "\t\t_ = h.cancel\n\t}\n}",
+      "detecting_test": "TestMisuseCancelsWhatTheHandleHasInFlightAndNothingElse",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the operation outlives the failure"
+    },
+    {
+      "id": "M1CR1-AUTHORITY",
+      "milestone": "M1-C-R1",
+      "invariant": "the check before sending asks about the handle",
+      "file": "internal/netguard/guard.go",
+      "original": "\t\treturn err\n\t}\n\treturn g.authority(h)",
+      "mutated": "\t\treturn err\n\t}\n\treturn nil",
+      "detecting_test": "TestTheCheckBeforeSendingRefusesAnEndedHandle",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an ended handle passes the check"
+    },
+    {
+      "id": "M1CR1-DNS-FINAL-CHECK",
+      "milestone": "M1-C-R1",
+      "invariant": "authorization is checked after the DNS intent write",
+      "file": "internal/netguard/resolve.go",
+      "original": "\tif err := mayAct(); err != nil {",
+      "mutated": "\tif err := error(nil); err != nil {",
+      "detecting_test": "TestNothingIsSentIfAuthorityEndsDuringTheAuditWrite",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a datagram leaves after revocation"
+    },
+    {
+      "id": "M1CR1-DNS-TCP-CHECK",
+      "milestone": "M1-C-R1",
+      "invariant": "authorization is checked before connecting to the resolver over TCP",
+      "file": "internal/netguard/resolve.go",
+      "original": "\tif network == \"tcp\" {\n\t\tdialer.Control",
+      "mutated": "\tif network == \"none\" {\n\t\tdialer.Control",
+      "detecting_test": "TestNothingIsSentIfAuthorityEndsDuringTheAuditWrite",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a connection is made after revocation"
+    },
+    {
+      "id": "M1CR1-HELLO-CHECK",
+      "milestone": "M1-C-R1",
+      "invariant": "authorization is checked before the TLS handshake",
+      "file": "internal/netguard/dial.go",
+      "original": "\tif err := g.mayAct(h); err != nil {\n\t\tdone()",
+      "mutated": "\tif err := error(nil); err != nil {\n\t\tdone()",
+      "detecting_test": "TestNothingIsSentIfAuthorityEndsDuringTheAuditWrite",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a ClientHello leaves after revocation"
+    },
+    {
+      "id": "M1CR1-CNAME-CONFLICT",
+      "milestone": "M1-C-R1",
+      "invariant": "an alias owner with address data is refused",
+      "file": "internal/netguard/resolve.go",
+      "original": "len(owned(m, out.name, other)) > 0 {",
+      "mutated": "len(owned(m, out.name, other)) < 0 {",
+      "detecting_test": "TestAliasWithAddressDataIsRefused",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the address data is silently ignored"
+    },
+    {
+      "id": "M1CR1-OUTCOME-VALIDATED",
+      "milestone": "M1-C-R1",
+      "invariant": "the recorded outcome is the validated reading",
+      "file": "internal/netguard/resolve.go",
+      "original": "outcome = classify(m)",
+      "mutated": "outcome = \"answer\"",
+      "detecting_test": "TestRecordedDNSOutcomeMatchesWhatWasAccepted",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a reply that gave nothing is recorded as an answer"
+    },
+    {
+      "id": "M1CR1-OUTCOME-TIMEOUT",
+      "milestone": "M1-C-R1",
+      "invariant": "running out of time is recorded as such",
+      "file": "internal/netguard/resolve.go",
+      "original": "outcome = \"timeout\"",
+      "mutated": "outcome = \"failed\"",
+      "detecting_test": "TestNoUsableDNSReplyIsRecordedAsSuch",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a timeout is recorded as failed"
     }
   ]
 }
