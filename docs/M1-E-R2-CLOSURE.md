@@ -6,9 +6,9 @@ Date: 2026-12-07. **Not an acceptance.** Branch `remediation/m1-e-r1`; PR #1 sta
 |---|---|
 | Previously reviewed state | `bc7973a` (focused diff baseline for R2: `9ecb1cb`) |
 | Fix | `bbc0707` |
-| Production code | Final at `99cc643` |
-| **Candidate for CI** | **`f7895cb`**: adds a test and longer workflow time limits; later commits are documents only. `b464f34` was documents only over `99cc643` |
-| Remediation diff | `git diff bc7973a f7895cb`; focused against `9ecb1cb` in the package |
+| Production code | Final at `6261e90` (review fixes IG-R2-01 to 03) |
+| **Candidate for CI** | **`6261e90`**; later commits are documents only. Supersedes `f7895cb` |
+| Remediation diff | `git diff bc7973a 6261e90`; review fixes alone: `git diff 3bed21a 6261e90` |
 
 ## Closure matrix
 | ID | Disposition | Evidence |
@@ -23,6 +23,13 @@ Date: 2026-12-07. **Not an acceptance.** Branch `remediation/m1-e-r1`; PR #1 sta
 | R2-M01 | Verified not reachable | `TestNoAuditRecordBetweenAnnouncementAndEnd` |
 | R2-M02 | Verified | `TestOmissionCounterSaturates` |
 | B01-R2, B02-R2 | Still closed | existing regressions and mutations |
+| IG-R2-01 omission sum could overflow | Fixed: each counter tested alone; `summary()` saturates | `TestOmissionsAtMaxIntAreNeverCompleteOrClean`, `TestSummaryOmissionCountSaturates`, 2 mutations |
+| IG-R2-02 Unicode-folded key aliases accepted | Fixed: struct keys matched exactly, then by `strings.EqualFold`; map keys stay exact | `TestDecodeRefusesUnicodeFoldedAliases`, mutation |
+| IG-R2-03 scan before size check; token errors ignored | Fixed: size checked first; any token error is incomplete and rejected | `TestDecodeChecksSizeBeforeScanning`, `TestScanTokenErrorIsIncompleteAndRefused`, 2 mutations |
+
+**IG-R2-02 and 03, behaviour changes.** Unknown (newer-minor) keys are now compared exactly,
+as the decoder ignores them; before, two that differed only in case were rejected. A document
+with a number the tokenizer cannot hold (such as `1e400`) in an unknown field is now rejected.
 
 **Cancellation, precisely.** The logical cutoff is the last `parent.Err()` check before the
 `report-publishing` record. A cancellation after it does not retract the report. Separately,
@@ -40,7 +47,18 @@ CI:** accept the cancellation cutoff behaviour; accept current large-report perf
 pre-release, optimisation tracked for M1-Q. The cancellation window's duration has not been
 measured, and this does not relax M1-C's cancellation requirements.
 
-## Local verification (linux/amd64, go1.27.4; `evidence/m1-e-r2/final/`)
+## Local verification of `6261e90` (linux/amd64, go1.27.4)
+| Check | Result |
+|---|---|
+| gofmt, build, vet (amd64; vet also arm64) | Pass |
+| `go test ./internal/findings ./internal/store`, no `-race`, no opt-in tests | Pass (`findings` 57 s), including the maximum-size report test |
+| Mutation catalogue | 18 of 18 caught |
+
+Failing-first: the new tests for IG-R2-01 to 03 failed before the fix. **Not re-run on
+`6261e90`:** `-race`, ext4 store qualification, `govulncheck`, fuzzing. The results below
+are for the earlier commits.
+
+## Earlier local verification (linux/amd64, go1.27.4; `evidence/m1-e-r2/final/`)
 | Check | Result | Commit |
 |---|---|---|
 | gofmt, build, vet (amd64, arm64) | Pass | `bbc0707` |
