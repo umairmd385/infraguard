@@ -278,6 +278,10 @@ acceptance of M1-C or of any step is recorded.
 
 Owner decision: "Start step 3". No acceptance of M1-C or of any step is recorded.
 
+## M1-C step 4 authorisation (2026-12-07)
+
+Owner decision: "Start step 4". No acceptance of M1-C or of any step is recorded.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

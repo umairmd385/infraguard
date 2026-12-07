@@ -370,8 +370,8 @@
       "milestone": "M1-C",
       "invariant": "Resolved addresses face the destination policy",
       "file": "internal/netguard/resolve.go",
-      "original": "if !g.run.ScopePermitsAll(out) {",
-      "mutated": "if !g.run.ScopePermitsAll(out) && len(out) == 0 {",
+      "original": "if !g.permit(out) {",
+      "mutated": "if !g.permit(out) && len(out) == 0 {",
       "detecting_test": "TestOneForbiddenOrFailedFamilyBlocksTheTarget",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a forbidden address is returned"
@@ -419,6 +419,127 @@
       "detecting_test": "TestOnlyNetguardImportsNetworking",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "another package imports a refused API"
+    },
+    {
+      "id": "M1C-DIAL-PINNED",
+      "milestone": "M1-C",
+      "invariant": "Only a pinned address is dialled",
+      "file": "internal/netguard/dial.go",
+      "original": "if !slices.Contains(pinned, addr) {",
+      "mutated": "if !slices.Contains(pinned, addr) && len(pinned) == 0 {",
+      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an unresolved address is dialled"
+    },
+    {
+      "id": "M1C-DIAL-CONTROL",
+      "milestone": "M1-C",
+      "invariant": "The address is re-checked at dial time",
+      "file": "internal/netguard/dial.go",
+      "original": "|| !g.permit([]netip.Addr{got.Addr()}):",
+      "mutated": "|| !got.IsValid():",
+      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a no longer permitted address is dialled"
+    },
+    {
+      "id": "M1C-DIAL-OPS",
+      "milestone": "M1-C",
+      "invariant": "Every operation involved must be granted",
+      "file": "internal/netguard/dial.go",
+      "original": "for _, op := range ops {",
+      "mutated": "for _, op := range ops[:0] {",
+      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "TCP is used without the tcp operation"
+    },
+    {
+      "id": "M1C-DIAL-AUDIT",
+      "milestone": "M1-C",
+      "invariant": "Nothing is dialled unless recorded",
+      "file": "internal/netguard/dial.go",
+      "original": "if err := g.store.Audit(\"connection\", record); err != nil {",
+      "mutated": "if err := g.store.Audit(\"connection\", record); err != nil && h == nil {",
+      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a connection is made with a failed audit"
+    },
+    {
+      "id": "M1C-DIAL-BUDGET",
+      "milestone": "M1-C",
+      "invariant": "Connections per target are capped",
+      "file": "internal/netguard/dial.go",
+      "original": "if counts[asset] >= limit {",
+      "mutated": "if counts[asset] >= limit+maxConnections {",
+      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the cap is not applied"
+    },
+    {
+      "id": "M1C-TLS-VERIFY",
+      "milestone": "M1-C",
+      "invariant": "No data over an unverified connection",
+      "file": "internal/netguard/dial.go",
+      "original": "InsecureSkipVerify:     observe,",
+      "mutated": "InsecureSkipVerify:     observe || h != nil,",
+      "detecting_test": "TestUnverifiedConnectionCarriesNoApplicationData",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a request is sent to an untrusted peer"
+    },
+    {
+      "id": "M1C-TLS-NAME",
+      "milestone": "M1-C",
+      "invariant": "The certificate must be for the asset",
+      "file": "internal/netguard/dial.go",
+      "original": "DNSName: h.h.asset, Roots",
+      "mutated": "Roots",
+      "detecting_test": "TestCertificateForAnotherNameIsNotVerified",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "another name's certificate is reported verified"
+    },
+    {
+      "id": "M1C-TLS-CHAIN",
+      "milestone": "M1-C",
+      "invariant": "The chain length is bounded",
+      "file": "internal/netguard/dial.go",
+      "original": "len(s.PeerCertificates) > maxChain {",
+      "mutated": "len(s.PeerCertificates) > 10*maxChain {",
+      "detecting_test": "TestRemoteInputIsBounded",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a long chain is accepted"
+    },
+    {
+      "id": "M1C-TLS-BYTES",
+      "milestone": "M1-C",
+      "invariant": "Handshake bytes are bounded",
+      "file": "internal/netguard/dial.go",
+      "original": "c.left -= n\n",
+      "mutated": "c.left -= 0 * n\n",
+      "detecting_test": "TestRemoteInputIsBounded",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the handshake may read without limit"
+    },
+    {
+      "id": "M1C-HTTP-HEADER",
+      "milestone": "M1-C",
+      "invariant": "Header bytes are bounded",
+      "file": "internal/netguard/dial.go",
+      "original": "if total++; total > maxHeader {",
+      "mutated": "if total++; total > 100*maxHeader {",
+      "detecting_test": "TestRemoteInputIsBounded",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "oversized headers are accepted"
+    },
+    {
+      "id": "M1C-ENV",
+      "milestone": "M1-C",
+      "invariant": "Startup is refused when the environment changes TLS",
+      "file": "internal/netguard/guard.go",
+      "original": "if _, set := os.LookupEnv(name); set {",
+      "mutated": "if _, set := os.LookupEnv(name); set && name == \"\" {",
+      "detecting_test": "TestOpenRefusesEnvironmentThatChangesTLS",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the guard opens anyway"
     }
   ]
 }

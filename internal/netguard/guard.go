@@ -1,12 +1,13 @@
 // Package netguard is the only way to the network (ADR-0002, 0011). Nothing in
-// it connects to a target yet: it issues scoped handles, gates every action and
-// resolves names.
+// it is linked into the command yet (M1-D).
 package netguard
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +53,14 @@ type Guard struct {
 	maxQueries int64
 	queries    atomic.Int64
 
+	// Fixed in production; only this package's tests change them.
+	permit                      func([]netip.Addr) bool
+	port                        uint16
+	roots                       *x509.CertPool // nil: the system trust store
+	maxConnections, maxRequests int
+
+	connections, requests map[string]int // per target; guarded by mu
+
 	mu      sync.Mutex
 	handles map[*handle]bool  // issued and not released
 	answers map[string]Answer // first answer per name and type; guarded by mu
@@ -85,6 +94,14 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
 	}
+	for _, name := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if _, set := os.LookupEnv(name); set {
+			return nil, ErrEnvironment
+		}
+	}
+	if _, err := x509.SystemCertPool(); err != nil {
+		return nil, errors.New("system trust store cannot be loaded")
+	}
 	resolver := run.Settings().Resolver
 	if !resolver.IsValid() {
 		var err error
@@ -97,9 +114,11 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 		return nil, err
 	}
 	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
-		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}}
+		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{},
+		permit: run.ScopePermitsAll, port: 443, maxConnections: maxConnections, maxRequests: maxRequests,
+		connections: map[string]int{}, requests: map[string]int{}}
 	g.ctx, g.cancel = context.WithCancel(s.Context())
-	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String()}
+	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String(), "trust_store": "system"}
 	if id := run.GrantID(); id != "" {
 		data["grant"] = id
 	}

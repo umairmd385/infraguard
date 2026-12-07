@@ -1,5 +1,11 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 to 3 implemented. The only traffic is DNS to the one resolver.
+Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 to 4 implemented. `netguard` is not linked into the command (M1-D).
+
+Step 4 notes: the per-target TCP (30) and HTTP (10) caps are in; rate limits are step 5.
+The trust store is recorded as "system" only: the bundle in use is not identified.
+Cancellation is tested during handshake and header read, not yet during TCP connect.
+TLS protocol-version probing for `tls.protocols` is not built (M2). Loopback is reachable
+only through unexported fields set by this package's tests.
 
 Step 3 notes: `miekg/dns` v1.1.74 added; `govulncheck` v1.6.0 found no vulnerabilities.
 DNS rate limits arrive at step 5 (the 50,000 per-run cap is in). Reply fuzzing is step 6.

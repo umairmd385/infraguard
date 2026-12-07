@@ -137,7 +137,7 @@ func (g *Guard) Addresses(ctx context.Context, h Handle) ([]netip.Addr, error) {
 	if len(out) == 0 {
 		return nil, ErrDNS
 	}
-	if !g.run.ScopePermitsAll(out) {
+	if !g.permit(out) {
 		return nil, errors.Join(ErrBlocked, g.store.Audit("blocked",
 			map[string]string{"check": h.h.check, "asset": h.h.asset, "reason": "destination"}))
 	}

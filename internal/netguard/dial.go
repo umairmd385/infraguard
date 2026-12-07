@@ -1,0 +1,273 @@
+package netguard
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"syscall"
+)
+
+// RESOURCE-LIMITS.
+const (
+	maxConnections = 30        // TCP connections per target per run
+	maxRequests    = 10        // HTTP requests per target per run
+	maxHandshake   = 256 << 10 // bytes read during a TLS handshake
+	maxChain       = 10
+	maxHeader      = 64 << 10 // response header bytes, interim responses included
+)
+
+// Connection errors. None carries remote text.
+var (
+	ErrConnect      = errors.New("connection failed")
+	ErrTLS          = errors.New("TLS handshake failed")
+	ErrUntrusted    = errors.New("certificate is not trusted for this name; nothing was sent")
+	ErrHTTP         = errors.New("no usable HTTP response")
+	ErrTargetBudget = errors.New("connection or request limit for this target is spent")
+	ErrEnvironment  = errors.New("GODEBUG, SSL_CERT_FILE and SSL_CERT_DIR must not be set")
+)
+
+// TLSInfo is what a handshake showed. An unverified certificate is reported,
+// and no application data goes over such a connection.
+type TLSInfo struct {
+	Version, CipherSuite string
+	Chain                []*x509.Certificate
+	Verified             bool
+	Problem              string // why not verified
+}
+
+// Response is the status line and headers of one GET /. The body is not read.
+type Response struct {
+	Status int
+	Proto  string
+	Header map[string][]string
+}
+
+// boundedConn limits what may be read until it is lifted.
+type boundedConn struct {
+	net.Conn
+	left   int
+	lifted bool
+}
+
+func (c *boundedConn) Read(p []byte) (int, error) {
+	if c.lifted {
+		return c.Conn.Read(p)
+	}
+	if c.left <= 0 {
+		return 0, ErrTLS
+	}
+	n, err := c.Conn.Read(p[:min(len(p), c.left)])
+	c.left -= n
+	return n, err
+}
+
+// Handshake connects to one pinned address and reports the TLS session. It
+// sends no application data.
+func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSInfo, error) {
+	if err := g.reachable(ctx, h, addr, "tcp:443", "tls"); err != nil {
+		return TLSInfo{}, err
+	}
+	return perform(ctx, g, h, "tls", func(ctx context.Context) (TLSInfo, error) {
+		// Verification is done below so that a bad certificate can be described.
+		conn, done, err := g.connect(ctx, h.h, addr, true)
+		if err != nil {
+			return TLSInfo{}, err
+		}
+		defer done()
+		state := conn.ConnectionState()
+		info := TLSInfo{Version: tls.VersionName(state.Version), CipherSuite: tls.CipherSuiteName(state.CipherSuite),
+			Chain: state.PeerCertificates}
+		opts := x509.VerifyOptions{DNSName: h.h.asset, Roots: g.roots, Intermediates: x509.NewCertPool()}
+		for _, c := range state.PeerCertificates[1:] {
+			opts.Intermediates.AddCert(c)
+		}
+		if _, err := state.PeerCertificates[0].Verify(opts); err != nil {
+			info.Problem = clip(err.Error())
+		} else {
+			info.Verified = true
+		}
+		return info, nil
+	})
+}
+
+// Get makes one GET / over a verified connection of its own. No proxy, no
+// reuse, no redirect.
+func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, error) {
+	if err := g.reachable(ctx, h, addr, "tcp:443", "tls", "http:GET"); err != nil {
+		return Response{}, err
+	}
+	return perform(ctx, g, h, "http:GET", func(ctx context.Context) (Response, error) {
+		if !g.take(g.requests, h.h.asset, g.maxRequests) {
+			return Response{}, ErrTargetBudget
+		}
+		conn, done, err := g.connect(ctx, h.h, addr, false)
+		if err != nil {
+			return Response{}, err
+		}
+		defer done()
+		// The asset is a canonical hostname: it cannot break out of the header.
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+h.h.asset+
+			"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
+			return Response{}, ErrHTTP
+		}
+		return readHead(conn)
+	})
+}
+
+// reachable checks, before anything is dialled, that the handle grants every
+// operation involved and that addr is one pinned for its asset.
+func (g *Guard) reachable(ctx context.Context, h Handle, addr netip.Addr, ops ...string) error {
+	if err := g.healthy(); err != nil {
+		return err
+	}
+	for _, op := range ops {
+		if err := g.use(h, op); err != nil {
+			return err
+		}
+	}
+	pinned, err := g.Addresses(ctx, h)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(pinned, addr) {
+		g.mu.Lock()
+		h.h.failed = ErrRefused
+		g.mu.Unlock()
+		return g.refuse(h.h.check, h.h.asset, "address")
+	}
+	return nil
+}
+
+// take counts one use against a per-target limit.
+func (g *Guard) take(counts map[string]int, asset string, limit int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if counts[asset] >= limit {
+		return false
+	}
+	counts[asset]++
+	return true
+}
+
+// connect dials the pinned address literal and completes a handshake for the
+// asset's name. done closes the socket.
+func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe bool) (*tls.Conn, func(), error) {
+	to := netip.AddrPortFrom(addr, g.port)
+	var raw net.Conn
+	for attempt := 0; ; attempt++ {
+		var err error
+		if raw, err = g.dial(ctx, h, to); err == nil {
+			break
+		}
+		if !errors.Is(err, ErrConnect) || attempt >= g.run.Settings().Assessment.Retries || ctx.Err() != nil {
+			return nil, nil, err
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	done := func() { stop(); _ = raw.Close() }
+	bounded := &boundedConn{Conn: raw, left: maxHandshake}
+	long := false
+	conn := tls.Client(bounded, &tls.Config{
+		ServerName: h.asset, RootCAs: g.roots, NextProtos: []string{"http/1.1"},
+		InsecureSkipVerify:     observe, // only where nothing is ever written
+		SessionTicketsDisabled: true,
+		VerifyConnection: func(s tls.ConnectionState) error {
+			if len(s.PeerCertificates) == 0 || len(s.PeerCertificates) > maxChain {
+				long = true
+				return ErrTLS
+			}
+			return nil
+		},
+	})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		done()
+		var untrusted *tls.CertificateVerificationError
+		if !long && errors.As(err, &untrusted) {
+			return nil, nil, ErrUntrusted
+		}
+		return nil, nil, ErrTLS
+	}
+	bounded.lifted = true
+	return conn, done, nil
+}
+
+// dial is one TCP connection, recorded before and after, with the address and
+// authorization checked again just before the system call.
+func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Conn, error) {
+	if err := g.healthy(); err != nil {
+		return nil, err
+	}
+	if !g.take(g.connections, h.asset, g.maxConnections) {
+		return nil, ErrTargetBudget
+	}
+	record := map[string]string{"check": h.check, "asset": h.asset, "address": to.String(), "transport": "tcp"}
+	if err := g.store.Audit("connection", record); err != nil {
+		return nil, err
+	}
+	var refused error
+	dialer := net.Dialer{KeepAlive: -1, Control: func(_, address string, _ syscall.RawConn) error {
+		got, err := netip.ParseAddrPort(address)
+		switch {
+		case err != nil || got != to || !g.permit([]netip.Addr{got.Addr()}):
+			refused = ErrBlocked
+		default:
+			refused = g.healthy()
+		}
+		return refused
+	}}
+	conn, err := dialer.DialContext(ctx, "tcp", to.String())
+	record["outcome"] = "connected"
+	if err != nil {
+		record["outcome"] = "failed"
+	}
+	if aerr := g.store.Audit("connection", record); aerr != nil {
+		err = aerr
+	} else if refused != nil {
+		err = refused
+	} else if err != nil {
+		err = ErrConnect
+	}
+	if err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, err
+	}
+	return conn, nil
+}
+
+// readHead reads up to the end of the headers one byte at a time, so that no
+// byte of the body is taken.
+func readHead(conn io.Reader) (Response, error) {
+	var head []byte
+	total, one := 0, make([]byte, 1)
+	for {
+		for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+			if total++; total > maxHeader {
+				return Response{}, ErrHTTP
+			}
+			if _, err := io.ReadFull(conn, one); err != nil {
+				return Response{}, ErrHTTP
+			}
+			head = append(head, one[0])
+		}
+		r, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), &http.Request{Method: http.MethodHead})
+		if err != nil || r.ProtoMajor != 1 {
+			return Response{}, ErrHTTP
+		}
+		_ = r.Body.Close() // empty: a HEAD reading of the headers alone
+		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols {
+			head = head[:0]
+			continue
+		}
+		return Response{Status: r.StatusCode, Proto: r.Proto, Header: r.Header}, nil
+	}
+}

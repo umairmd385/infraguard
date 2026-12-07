@@ -22,6 +22,7 @@ type fakeStore struct {
 	records    []string // "type operation"
 	fail       error
 	noSend     bool     // appends naming a transport fail
+	noDial     bool     // appends naming a destination address fail
 	transports []string // one per datagram or connection intended
 	full       error    // the next append fails while the store still looks healthy
 }
@@ -35,11 +36,14 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	if f.full != nil {
 		return f.full
 	}
+	if f.noDial && data["address"] != "" {
+		return store.ErrWrite
+	}
 	if f.noSend && data["transport"] != "" {
 		return store.ErrWrite
 	}
 	f.records = append(f.records, typ+" "+data["operation"])
-	if data["transport"] != "" && data["outcome"] == "" {
+	if data["transport"] != "" && data["address"] == "" && data["outcome"] == "" {
 		f.transports = append(f.transports, data["transport"])
 	}
 	return nil
@@ -59,7 +63,7 @@ func (f *fakeStore) log() []string { f.mu.Lock(); defer f.mu.Unlock(); return sl
 const baseConfig = `version: 1
 project: {name: p, environment: e}
 scope:
-  domains: [app.example.com, other.example.com]
+  domains: [app.example.com, other.example.com, mismatch.example.net]
   dkim_selectors: {app.example.com: [s1]}
 assessment: {activity: baseline, network: public, modules: [dns, email, tls, http], dns_timeout: 1s}
 `
