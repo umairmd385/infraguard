@@ -3,7 +3,6 @@ package netguard
 import (
 	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -222,14 +221,8 @@ func TestSlowAuditWritesCannotBunchWhatIsSent(t *testing.T) {
 		t.Errorf("queries %v apart", gap)
 	}
 
-	var accepted []time.Time
-	var mu sync.Mutex
-	web := newTarget(t, 1, func(c net.Conn) {
-		mu.Lock()
-		accepted = append(accepted, time.Now())
-		mu.Unlock()
-		reply(ok)(c)
-	})
+	// Timed at accept: later points move with how long each handshake takes.
+	web := newTarget(t, 1, reply(ok))
 	g, fs, h = reaching(t, web)
 	g.rates.tcp, fs.slow = 5, slowFirst("address")
 	for range 2 {
@@ -237,9 +230,9 @@ func TestSlowAuditWritesCannotBunchWhatIsSent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if gap := accepted[1].Sub(accepted[0]); gap < 200*time.Millisecond-slack {
+	web.mu.Lock()
+	defer web.mu.Unlock()
+	if gap := web.arrived[1].Sub(web.arrived[0]); gap < 200*time.Millisecond-slack {
 		t.Errorf("connections %v apart", gap)
 	}
 }

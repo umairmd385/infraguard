@@ -29,7 +29,8 @@ type target struct {
 	roots    *x509.CertPool
 	accepted atomic.Int32
 	mu       sync.Mutex
-	got      []string // request bytes, one entry per connection
+	got      []string    // request bytes, one entry per connection
+	arrived  []time.Time // when each connection was accepted
 }
 
 func (s *target) requests() string { s.mu.Lock(); defer s.mu.Unlock(); return strings.Join(s.got, "|") }
@@ -60,6 +61,9 @@ func newTarget(t *testing.T, chain int, serve func(net.Conn), listen ...string) 
 			if err != nil {
 				return
 			}
+			s.mu.Lock()
+			s.arrived = append(s.arrived, time.Now())
+			s.mu.Unlock()
 			s.accepted.Add(1)
 			go func() {
 				c := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{cert}})
