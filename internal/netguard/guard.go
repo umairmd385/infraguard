@@ -61,6 +61,10 @@ type Guard struct {
 
 	connections, requests map[string]int // per target; guarded by mu
 
+	rates   rates
+	pace    pacer
+	watcher sync.WaitGroup
+
 	mu      sync.Mutex
 	handles map[*handle]bool  // issued and not released
 	answers map[string]Answer // first answer per name and type; guarded by mu
@@ -117,6 +121,9 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{},
 		permit: run.ScopePermitsAll, port: 443, maxConnections: maxConnections, maxRequests: maxRequests,
 		connections: map[string]int{}, requests: map[string]int{}}
+	a := run.Settings().Assessment
+	g.rates = rates{dns: a.DNSPerSecond, tcp: a.TCPPerSecond, tcpEach: a.PerTargetTCPPerSecond,
+		http: a.HTTPPerSecond, httpEach: a.PerTargetHTTPPerSecond}
 	g.ctx, g.cancel = context.WithCancel(s.Context())
 	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String(), "trust_store": "system"}
 	if id := run.GrantID(); id != "" {
@@ -126,11 +133,34 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 		g.Close()
 		return nil, err
 	}
+	g.watcher.Add(1)
+	go g.watch()
 	return g, nil
+}
+
+// watchEvery is how often authorization is re-read while the guard is open, so
+// that revocation interrupts an operation already in flight.
+const watchEvery = 500 * time.Millisecond
+
+// watch ends with the guard. A failed check ends the run, which cancels every
+// context an operation runs under.
+func (g *Guard) watch() {
+	defer g.watcher.Done()
+	tick := time.NewTicker(watchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-g.ctx.Done():
+			return
+		case <-tick.C:
+			_ = g.run.Check()
+		}
+	}
 }
 
 // Close releases every handle, interrupts actions and closes the storage.
 func (g *Guard) Close() {
+	defer g.watcher.Wait()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.cancel()

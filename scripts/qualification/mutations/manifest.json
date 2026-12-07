@@ -540,6 +540,83 @@
       "detecting_test": "TestOpenRefusesEnvironmentThatChangesTLS",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "the guard opens anyway"
+    },
+    {
+      "id": "M1C-PACE-INTERVAL",
+      "milestone": "M1-C",
+      "invariant": "Releases are spaced by the rate",
+      "file": "internal/netguard/pace.go",
+      "original": "p.next[l.key] = now.Add(time.Second / time.Duration(l.perSecond))",
+      "mutated": "p.next[l.key] = now.Add(time.Second / time.Duration(l.perSecond) / 10)",
+      "detecting_test": "TestRatesAreNeverExceededByConcurrentWaiters",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "releases come faster than the rate"
+    },
+    {
+      "id": "M1C-PACE-ALL",
+      "milestone": "M1-C",
+      "invariant": "Every named limit applies",
+      "file": "internal/netguard/pace.go",
+      "original": "for _, l := range limits {\n\t\t\tif at",
+      "mutated": "for _, l := range limits[:1] {\n\t\t\tif at",
+      "detecting_test": "TestEveryLimitNamedMustAllow",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "only the first limit is waited for"
+    },
+    {
+      "id": "M1C-PACE-ADDRESS",
+      "milestone": "M1-C",
+      "invariant": "Names sharing an address share its budget",
+      "file": "internal/netguard/dial.go",
+      "original": "limit{\"tcp address \" + to.Addr().String(), g.rates.tcpEach}",
+      "mutated": "limit{\"tcp address \" + h.asset, g.rates.tcpEach}",
+      "detecting_test": "TestNamesSharingAnAddressShareItsRate",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "two names double the rate to one host"
+    },
+    {
+      "id": "M1C-PACE-DNS",
+      "milestone": "M1-C",
+      "invariant": "DNS queries are paced",
+      "file": "internal/netguard/resolve.go",
+      "original": "limit{\"dns\", g.rates.dns}",
+      "mutated": "limit{\"dns\", 1000000}",
+      "detecting_test": "TestDNSRateIsHeldAndWaitingSendsNothingWhenStopped",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "queries are not paced"
+    },
+    {
+      "id": "M1C-PACE-HTTP",
+      "milestone": "M1-C",
+      "invariant": "HTTP requests are paced",
+      "file": "internal/netguard/dial.go",
+      "original": "limit{\"http name \" + h.h.asset, g.rates.httpEach}",
+      "mutated": "limit{\"http name \" + h.h.asset, 1000000}",
+      "detecting_test": "TestConnectionAndRequestRatesHoldAcrossHandlesAndNames",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "requests to one name are not paced"
+    },
+    {
+      "id": "M1C-PACE-RECHECK",
+      "milestone": "M1-C",
+      "invariant": "Authorization is re-checked after waiting",
+      "file": "internal/netguard/dial.go",
+      "original": "\treturn g.healthy()\n}\n\n// take",
+      "mutated": "\treturn nil\n}\n\n// take",
+      "detecting_test": "TestBudgetRechecksAuthorizationAfterWaiting",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a revoked run proceeds after waiting"
+    },
+    {
+      "id": "M1C-WATCH",
+      "milestone": "M1-C",
+      "invariant": "Revocation interrupts work in flight",
+      "file": "internal/netguard/guard.go",
+      "original": "case <-tick.C:\n\t\t\t_ = g.run.Check()",
+      "mutated": "case <-tick.C:",
+      "detecting_test": "TestExpiryAndRevocationInterruptWhatIsInFlight",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a revoked run's operation runs on"
     }
   ]
 }

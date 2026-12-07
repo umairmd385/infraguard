@@ -231,7 +231,7 @@ var errNoReply = errors.New("no reply")
 
 // send is one datagram or connection, recorded before and after.
 func (g *Guard) send(ctx context.Context, h *handle, network string, packed []byte, q *dns.Msg) (*dns.Msg, verdict, error) {
-	if err := g.healthy(); err != nil {
+	if err := g.budget(ctx, limit{"dns", g.rates.dns}); err != nil {
 		return nil, discard, err
 	}
 	if g.queries.Add(1) > g.maxQueries {

@@ -98,6 +98,13 @@ func newGuard(t *testing.T) (*Guard, *fakeStore, *authz.Run, string) {
 
 func newGuardFor(t *testing.T, config string) (*Guard, *fakeStore, *authz.Run, string) {
 	t.Helper()
+	_, path := newRun(t, config)
+	return newGuardAt(t, path)
+}
+
+// newGuardAt opens a run from a configuration on disk with a fake store.
+func newGuardAt(t *testing.T, path string) (*Guard, *fakeStore, *authz.Run, string) {
+	t.Helper()
 	fs := &fakeStore{}
 	old := createStore
 	createStore = func(parent context.Context, _, _ string) (ledger, error) {
@@ -105,12 +112,17 @@ func newGuardFor(t *testing.T, config string) (*Guard, *fakeStore, *authz.Run, s
 		return fs, nil
 	}
 	t.Cleanup(func() { createStore = old })
-	run, path := newRun(t, config)
+	run, err := authz.Open(t.Context(), path, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(run.Cancel)
 	g, err := Open(run, "unused")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.Close)
+	g.rates = unpaced // pacing has tests of its own
 	return g, fs, run, path
 }
 

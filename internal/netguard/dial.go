@@ -113,6 +113,11 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 			return Response{}, err
 		}
 		defer done()
+		// Paced here, just before the request leaves.
+		if err := g.budget(ctx, limit{"http", g.rates.http},
+			limit{"http name " + h.h.asset, g.rates.httpEach}, limit{"http address " + addr.String(), g.rates.httpEach}); err != nil {
+			return Response{}, err
+		}
 		// The asset is a canonical hostname: it cannot break out of the header.
 		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+h.h.asset+
 			"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
@@ -144,6 +149,15 @@ func (g *Guard) reachable(ctx context.Context, h Handle, addr netip.Addr, ops ..
 		return g.refuse(h.h.check, h.h.asset, "address")
 	}
 	return nil
+}
+
+// budget waits for the rates and then, because time has passed, checks again
+// that anything may still be done. ctx ends with the run and the guard.
+func (g *Guard) budget(ctx context.Context, limits ...limit) error {
+	if err := g.pace.wait(ctx, limits...); err != nil {
+		return errors.Join(g.healthy(), err)
+	}
+	return g.healthy()
 }
 
 // take counts one use against a per-target limit.
@@ -202,7 +216,8 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe
 // dial is one TCP connection, recorded before and after, with the address and
 // authorization checked again just before the system call.
 func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Conn, error) {
-	if err := g.healthy(); err != nil {
+	if err := g.budget(ctx, limit{"tcp", g.rates.tcp},
+		limit{"tcp name " + h.asset, g.rates.tcpEach}, limit{"tcp address " + to.Addr().String(), g.rates.tcpEach}); err != nil {
 		return nil, err
 	}
 	if !g.take(g.connections, h.asset, g.maxConnections) {
