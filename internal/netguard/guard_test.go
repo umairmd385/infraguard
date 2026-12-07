@@ -21,6 +21,7 @@ type fakeStore struct {
 	cancel  context.CancelFunc
 	records []string // "type operation"
 	fail    error
+	full    error // the next append fails while the store still looks healthy
 }
 
 func (f *fakeStore) Audit(typ string, data map[string]string) error {
@@ -28,6 +29,9 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return f.fail
+	}
+	if f.full != nil {
+		return f.full
 	}
 	f.records = append(f.records, typ+" "+data["operation"])
 	return nil
@@ -187,7 +191,7 @@ func TestIntentIsRecordedBeforeTheActionAndFailureSendsNothing(t *testing.T) { /
 		}
 	}
 	fs.mu.Lock()
-	fs.fail = store.ErrWrite
+	fs.full = store.ErrWrite // the intent's own write is the first failure
 	fs.mu.Unlock()
 	if ran, err := act(g, h, "tcp:443"); ran || !errors.Is(err, store.ErrWrite) {
 		t.Fatalf("ran=%v err=%v", ran, err)
