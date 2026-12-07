@@ -40,8 +40,8 @@
       "milestone": "M1-E-R1",
       "invariant": "Publish must re-check failure/cancellation immediately before the report-publishing commit record for a complete report",
       "file": "internal/store/store_linux.go",
-      "original": "\tif rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
-      "mutated": "\tif false && rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "original": "\tif rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "mutated": "\tif false && rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
       "detecting_test": "TestCancellationAtEachPublicationStagePinsTheCommitPoint",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a complete report whose run was cancelled while writing the partial file still crosses the commit point and is accepted as published"
