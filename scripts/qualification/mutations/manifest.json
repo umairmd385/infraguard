@@ -592,7 +592,7 @@
       "file": "internal/netguard/dial.go",
       "original": "limit{\"http name \" + h.h.asset, g.rates.httpEach}",
       "mutated": "limit{\"http name \" + h.h.asset, 1000000}",
-      "detecting_test": "TestConnectionAndRequestRatesHoldAcrossHandlesAndNames",
+      "detecting_test": "TestAddressesSharingANameShareItsRate",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "requests to one name are not paced"
     },

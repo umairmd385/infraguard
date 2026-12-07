@@ -35,7 +35,7 @@ type target struct {
 func (s *target) requests() string { s.mu.Lock(); defer s.mu.Unlock(); return strings.Join(s.got, "|") }
 
 // newTarget answers each connection with serve, after reading the request head.
-func newTarget(t *testing.T, chain int, serve func(net.Conn)) *target {
+func newTarget(t *testing.T, chain int, serve func(net.Conn), listen ...string) *target {
 	t.Helper()
 	h := httptest.NewTLSServer(nil)
 	h.Close()
@@ -43,7 +43,11 @@ func newTarget(t *testing.T, chain int, serve func(net.Conn)) *target {
 	for len(cert.Certificate) < chain {
 		cert.Certificate = append(cert.Certificate, cert.Certificate[0])
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	at := "127.0.0.1:0"
+	if len(listen) > 0 {
+		at = listen[0]
+	}
+	l, err := net.Listen("tcp", at)
 	if err != nil {
 		t.Fatal(err)
 	}

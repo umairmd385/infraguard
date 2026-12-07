@@ -134,3 +134,29 @@ func TestExpiryAndRevocationInterruptWhatIsInFlight(t *testing.T) {
 		}
 	}
 }
+
+// One name with two addresses is still one name. Linux serves all of 127/8.
+func TestAddressesSharingANameShareItsRate(t *testing.T) {
+	second := netip.MustParseAddr("127.0.0.2")
+	for name, set := range map[string]func(*rates){
+		"tcp":  func(r *rates) { r.tcpEach = 4 },
+		"http": func(r *rates) { r.httpEach = 4 },
+	} {
+		s := newTarget(t, 1, reply(ok))
+		newTarget(t, 1, reply(ok), netip.AddrPortFrom(second, s.port).String())
+		g, _, h := reaching(t, s)
+		d := newServer(t)
+		d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1", app + ". 60 IN A 127.0.0.2"}}))
+		g.resolver = netip.MustParseAddrPort(d.addr)
+		set(&g.rates)
+		start := time.Now()
+		for _, addr := range []netip.Addr{loopback, second} {
+			if _, err := g.Get(context.Background(), h, addr); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if took := time.Since(start); took < 250*time.Millisecond-slack {
+			t.Errorf("%s: one name, two addresses, in %v", name, took)
+		}
+	}
+}
