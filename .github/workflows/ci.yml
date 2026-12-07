@@ -13,7 +13,8 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    # internal/findings alone took 16 min under -race on 12 cores.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +36,7 @@ jobs:
       # each re-verified) now takes close to Go's default 10m test
       # timeout under -race. 20m gives it headroom without touching any
       # assertion.
-      - run: go test -race -count=1 -timeout 20m ./...
+      - run: go test -race -count=1 -timeout 40m ./...
       - run: GOOS=darwin GOARCH=arm64 go build ./...
       - run: GOOS=windows GOARCH=amd64 go build ./...
       - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/config

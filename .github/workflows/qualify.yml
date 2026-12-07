@@ -16,7 +16,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +75,7 @@ jobs:
           # synthetic workload now runs close to Go's default 10m
           # timeout under -race. 20m gives it headroom, no assertion
           # changed.
-          go test -race -count=1 -timeout 20m ./...
+          go test -race -count=1 -timeout 40m ./...
 
       - name: Repeated storage and authorization tests (flake/race surfacing)
         run: go test -race -count=20 ./internal/store/... ./internal/authz/...
@@ -83,7 +83,7 @@ jobs:
       - name: Opt-in real-filesystem, crash-kill and cross-process qualification
         run: |
           INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
-            go test -race ./internal/store/... -v -timeout 30m
+            go test -race ./internal/store/... -v -timeout 90m
 
       - name: govulncheck (pinned, matching ci.yml)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

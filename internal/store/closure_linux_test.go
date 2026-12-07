@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"example.invalid/infraguard/internal/audit"
 	"example.invalid/infraguard/internal/findings"
 )
 
@@ -211,5 +212,18 @@ func TestQualifyFullReportLifecycle(t *testing.T) {
 	if !res.Succeeded() || len(decoded.Checks) != checks || len(decoded.Findings) != findings.MaxFindings ||
 		embedded < findings.MaxEvidenceTotal*9/10 {
 		t.Fatalf("succeeded=%v reason=%q embedded=%d", res.Succeeded(), res.Reason, embedded)
+	}
+}
+
+// Bytes left by a short write or an unremovable partial file are not counted, so
+// the disk budget alone could be exceeded by that much. With the production
+// ceilings the budget is out of reach even so: this fails if a ceiling is ever
+// raised enough to change that.
+func TestCeilingsCannotReachTheDiskBudgetEvenWithLeftovers(t *testing.T) {
+	const slack = maxEvidence * 4096      // one filesystem block per evidence file
+	leftover := int64(findings.MaxReport) // one abandoned report that stayed
+	worst := int64(findings.MaxEvidenceTotal) + findings.MaxReport + audit.MaxSize + reserveSize + slack + leftover
+	if worst >= MaxDisk {
+		t.Fatalf("worst case %d bytes can reach the %d byte budget", worst, int64(MaxDisk))
 	}
 }
