@@ -50,7 +50,7 @@ func (c *fakeClock) skew(d time.Duration) {
 }
 
 type fixture struct {
-	t                           *testing.T
+	t                           testing.TB
 	dir, config, grants, doc    string
 	configBody, grantsBody, txt string
 }
@@ -82,7 +82,7 @@ func grantRecord(id, assets, cidrs, digest string) string {
     document_sha256: ` + digest + "\n"
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

@@ -1,5 +1,9 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); step 1 implemented. No network code yet.
+Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 and 2 implemented. No network code yet.
+
+Step 2 notes: budgets, and the re-check after waiting for them, arrive at step 5. `Check()`
+cost (O-C1) measured on the 12-core development host: about 44 us with a small approval
+document, 27 ms with a 10 MiB one; each action checks twice. No optimisation made.
 Spec: ADR-0002, 0010, 0011, 0013; SAFETY-CONTRACT; CAPABILITY-MATRIX; RESOURCE-LIMITS.
 
 ## Structure

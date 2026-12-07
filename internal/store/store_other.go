@@ -20,5 +20,17 @@ func Create(context.Context, string, string, func() time.Time) (*Run, error) {
 // Publish refuses.
 func (*Run) Publish(findings.Report) (string, error) { return "", ErrUnsupported }
 
+// Audit refuses.
+func (*Run) Audit(string, map[string]string) error { return ErrUnsupported }
+
+// Context is already irrelevant: no Run can exist here.
+func (*Run) Context() context.Context { return context.Background() }
+
+// Err reports the platform.
+func (*Run) Err() error { return ErrUnsupported }
+
+// Close does nothing.
+func (*Run) Close() error { return nil }
+
 // Inspect refuses.
 func Inspect(string, string) (Result, error) { return Result{}, ErrUnsupported }

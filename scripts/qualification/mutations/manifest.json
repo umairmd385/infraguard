@@ -254,6 +254,61 @@
       "detecting_test": "TestOneForbiddenAnswerBlocksTheTarget",
       "detecting_package": "./internal/authz/...",
       "expected_failure_mode": "a mixed answer is permitted"
+    },
+    {
+      "id": "M1C-HANDLE-OWNER",
+      "milestone": "M1-C",
+      "invariant": "A handle must be this guard's and still open",
+      "file": "internal/netguard/guard.go",
+      "original": "open := h.h != nil && g.handles[h.h]",
+      "mutated": "open := h.h != nil",
+      "detecting_test": "TestRunsCannotShareHandles",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "another run's handle is honoured"
+    },
+    {
+      "id": "M1C-HANDLE-OP",
+      "milestone": "M1-C",
+      "invariant": "A handle permits only its declared operations",
+      "file": "internal/netguard/guard.go",
+      "original": "&& slices.Contains(h.h.ops, op)",
+      "mutated": "&& (slices.Contains(h.h.ops, op) || op != \"\")",
+      "detecting_test": "TestZeroClosedForeignAndWrongOperationHandles",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an undeclared operation runs"
+    },
+    {
+      "id": "M1C-ISSUE-MATRIX",
+      "milestone": "M1-C",
+      "invariant": "Issue grants only what the module may do",
+      "file": "internal/netguard/guard.go",
+      "original": "if !allowed(op) {",
+      "mutated": "if !allowed(op) && op == \"\" {",
+      "detecting_test": "TestIssueAllowsOnlyTheModulesOperations",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a handle is issued for a forbidden operation"
+    },
+    {
+      "id": "M1C-AUDIT-FIRST",
+      "milestone": "M1-C",
+      "invariant": "No action unless its intent is recorded",
+      "file": "internal/netguard/guard.go",
+      "original": "\"operation\": op}); err != nil {\n\t\treturn zero, err\n\t}",
+      "mutated": "\"operation\": op}); err != nil && op == \"\" {\n\t\treturn zero, err\n\t}",
+      "detecting_test": "TestIntentIsRecordedBeforeTheActionAndFailureSendsNothing",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the action runs with a failed audit"
+    },
+    {
+      "id": "M1C-LATE-RESULT",
+      "milestone": "M1-C",
+      "invariant": "A result is released only if everything still holds",
+      "file": "internal/netguard/guard.go",
+      "original": "actx.Err()); late != nil {",
+      "mutated": "actx.Err()); late != nil && op == \"\" {",
+      "detecting_test": "TestEndedOrRevokedRunActsOnNothingAndDiscardsLateResults",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a result arriving after revocation is used"
     }
   ]
 }

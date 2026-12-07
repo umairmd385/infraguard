@@ -1,0 +1,233 @@
+// Package netguard is the only way to the network (ADR-0002, 0011). Nothing in
+// it connects yet: it issues scoped handles and gates every action.
+package netguard
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/planner"
+	"example.invalid/infraguard/internal/store"
+)
+
+// Errors.
+var (
+	ErrRefused = errors.New("operation refused: no handle permits it")
+	ErrClosed  = errors.New("network guard is closed")
+)
+
+// ledger is what the guard needs of a run's storage.
+type ledger interface {
+	Audit(typ string, data map[string]string) error
+	Context() context.Context
+	Err() error
+	Close() error
+}
+
+// createStore is replaced only by this package's tests.
+var createStore = func(parent context.Context, root, runID string) (ledger, error) {
+	s, err := store.Create(parent, root, runID, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Guard belongs to one run and the storage it created for that run.
+type Guard struct {
+	run    *authz.Run
+	store  ledger
+	ctx    context.Context // ends with the run, the storage or Close
+	cancel context.CancelFunc
+
+	mu      sync.Mutex
+	handles map[*handle]bool // issued and not released
+}
+
+// Handle permits one check on one asset to perform declared operations. The
+// zero value permits nothing.
+type Handle struct{ h *handle }
+
+type handle struct {
+	check, asset string
+	ops          []string
+	deadline     time.Time
+	failed       error // guarded by Guard.mu
+	guard        *Guard
+}
+
+// Err is why the handle's check has failed, or nil.
+func (h Handle) Err() error {
+	if h.h == nil {
+		return ErrRefused
+	}
+	h.h.guard.mu.Lock()
+	defer h.h.guard.mu.Unlock()
+	return h.h.failed
+}
+
+// Open creates the run's storage from the run itself. No caller supplies a
+// store or an identifier.
+func Open(run *authz.Run, root string) (*Guard, error) {
+	if err := run.Check(); err != nil {
+		return nil, err
+	}
+	s, err := createStore(run.Context(), root, run.RunID())
+	if err != nil {
+		return nil, err
+	}
+	g := &Guard{run: run, store: s, handles: map[*handle]bool{}}
+	g.ctx, g.cancel = context.WithCancel(s.Context())
+	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"]}
+	if id := run.GrantID(); id != "" {
+		data["grant"] = id
+	}
+	if err := s.Audit("authorization", data); err != nil {
+		g.Close()
+		return nil, err
+	}
+	return g, nil
+}
+
+// Close releases every handle, interrupts actions and closes the storage.
+func (g *Guard) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cancel()
+	clear(g.handles)
+	_ = g.store.Close()
+}
+
+// healthy reports whether anything at all may still be done.
+func (g *Guard) healthy() error {
+	if err := g.run.Check(); err != nil {
+		return err
+	}
+	if err := g.store.Err(); err != nil {
+		return err
+	}
+	if g.ctx.Err() != nil {
+		return ErrClosed
+	}
+	return nil
+}
+
+// refuse records a refusal. The refusal stands even if recording fails.
+func (g *Guard) refuse(check, asset, op string) error {
+	err := g.store.Audit("blocked", map[string]string{
+		"check": clip(check), "asset": clip(asset), "operation": clip(op)})
+	return errors.Join(ErrRefused, err)
+}
+
+func clip(s string) string { return strings.ToValidUTF8(s[:min(len(s), 512)], "?") }
+
+// Issue grants ops to one planned check on one asset. Every operation must be
+// one the check's module may perform on that asset; the guard decides that
+// from the run, not from anything the caller says.
+func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
+	if err := g.healthy(); err != nil {
+		return Handle{}, err
+	}
+	checks := planner.Build(g.run).Checks
+	i := slices.IndexFunc(checks, func(c planner.Check) bool { return c.ID == check && c.Target == asset })
+	if i < 0 || len(ops) == 0 {
+		return Handle{}, g.refuse(check, asset, "")
+	}
+	settings := g.run.Settings()
+	allowed := permitted(checks[i].Module, asset, settings.Scope.DKIMSelectors[asset])
+	for _, op := range ops {
+		if !allowed(op) {
+			return Handle{}, g.refuse(check, asset, op)
+		}
+	}
+	h := &handle{check: check, asset: asset, ops: slices.Clone(ops), guard: g,
+		deadline: time.Now().Add(settings.Assessment.CheckTimeout)}
+	if err := g.store.Audit("handle", map[string]string{"check": check, "asset": asset}); err != nil {
+		return Handle{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ctx.Err() != nil {
+		return Handle{}, ErrClosed
+	}
+	g.handles[h] = true
+	return Handle{h}, nil
+}
+
+// Release ends a handle.
+func (g *Guard) Release(h Handle) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.handles, h.h)
+}
+
+// use checks that h is this guard's, still open, unfailed and grants op.
+// Misusing an open handle fails its check.
+func (g *Guard) use(h Handle, op string) error {
+	g.mu.Lock()
+	open := h.h != nil && g.handles[h.h]
+	ok := open && h.h.failed == nil && slices.Contains(h.h.ops, op)
+	if open && !ok {
+		h.h.failed = ErrRefused
+	}
+	g.mu.Unlock()
+	switch {
+	case ok:
+		return nil
+	case open:
+		return g.refuse(h.h.check, h.h.asset, op)
+	}
+	return g.refuse("", "", op)
+}
+
+// perform runs one network action in the required order: handle, run and
+// storage healthy; intent recorded durably; act under a context that every one
+// of them can cancel; and release the result only if all still holds.
+func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action func(context.Context) (T, error)) (T, error) {
+	var zero T
+	// Health first, so a closed guard or ended run is reported as such.
+	if err := g.healthy(); err != nil {
+		return zero, err
+	}
+	if err := g.use(h, op); err != nil {
+		return zero, err
+	}
+	settings := g.run.Settings().Assessment
+	record, timeout := "connection", settings.OperationTimeout
+	if isDNS(op) {
+		record, timeout = "query", settings.DNSTimeout
+	}
+	if err := g.store.Audit(record, map[string]string{"check": h.h.check, "asset": h.h.asset, "operation": op}); err != nil {
+		return zero, err
+	}
+
+	actx, cancel := context.WithDeadline(g.ctx, h.h.deadline)
+	defer cancel()
+	actx, stop := context.WithTimeout(actx, timeout)
+	defer stop()
+	defer context.AfterFunc(ctx, stop)()
+	if err := errors.Join(ctx.Err(), actx.Err()); err != nil {
+		return zero, err
+	}
+
+	result, err := action(actx)
+
+	if late := errors.Join(g.healthy(), ctx.Err(), actx.Err()); late != nil {
+		return zero, late
+	}
+	g.mu.Lock()
+	open := g.handles[h.h] && h.h.failed == nil
+	g.mu.Unlock()
+	if !open {
+		return zero, ErrRefused
+	}
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
