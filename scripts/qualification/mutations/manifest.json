@@ -309,6 +309,116 @@
       "detecting_test": "TestEndedOrRevokedRunActsOnNothingAndDiscardsLateResults",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a result arriving after revocation is used"
+    },
+    {
+      "id": "M1C-DNS-ID",
+      "milestone": "M1-C",
+      "invariant": "A reply must carry the query's ID",
+      "file": "internal/netguard/wire.go",
+      "original": "binary.BigEndian.Uint16(buf) != id || !response",
+      "mutated": "(binary.BigEndian.Uint16(buf) != id && id == 0) || !response",
+      "detecting_test": "TestBadRepliesYieldNothingAndAreWaitedPast",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a spoofed reply is used"
+    },
+    {
+      "id": "M1C-DNS-COMPLETE",
+      "milestone": "M1-C",
+      "invariant": "A reply must parse completely",
+      "file": "internal/netguard/wire.go",
+      "original": "if off != len(buf) || m.Unpack",
+      "mutated": "if off > len(buf) || m.Unpack",
+      "detecting_test": "TestBadRepliesYieldNothingAndAreWaitedPast",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "trailing bytes are accepted"
+    },
+    {
+      "id": "M1C-DNS-RECORDS",
+      "milestone": "M1-C",
+      "invariant": "Records per response are bounded",
+      "file": "internal/netguard/wire.go",
+      "original": "if records > maxRecords {",
+      "mutated": "if records > 10*maxRecords {",
+      "detecting_test": "TestOnlyRecordsOnTheAliasChainCount",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an oversized reply is used"
+    },
+    {
+      "id": "M1C-DNS-ALIASES",
+      "milestone": "M1-C",
+      "invariant": "The alias chain is bounded",
+      "file": "internal/netguard/resolve.go",
+      "original": "|| len(out.Aliases) == maxAliases {",
+      "mutated": "|| len(out.Aliases) == 10*maxAliases {",
+      "detecting_test": "TestOnlyRecordsOnTheAliasChainCount",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "nine aliases are followed"
+    },
+    {
+      "id": "M1C-DNS-PIN",
+      "milestone": "M1-C",
+      "invariant": "A kept answer is not asked again",
+      "file": "internal/netguard/resolve.go",
+      "original": "if ok {\n\t\t\treturn kept.clone(), nil",
+      "mutated": "if ok && key == \"\" {\n\t\t\treturn kept.clone(), nil",
+      "detecting_test": "TestPinnedAnswersDoNotChange",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the name is resolved again"
+    },
+    {
+      "id": "M1C-DNS-DESTINATION",
+      "milestone": "M1-C",
+      "invariant": "Resolved addresses face the destination policy",
+      "file": "internal/netguard/resolve.go",
+      "original": "if !g.run.ScopePermitsAll(out) {",
+      "mutated": "if !g.run.ScopePermitsAll(out) && len(out) == 0 {",
+      "detecting_test": "TestOneForbiddenOrFailedFamilyBlocksTheTarget",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a forbidden address is returned"
+    },
+    {
+      "id": "M1C-DNS-AUDIT",
+      "milestone": "M1-C",
+      "invariant": "Nothing is sent unless recorded",
+      "file": "internal/netguard/resolve.go",
+      "original": "if err := g.store.Audit(\"query\", record); err != nil {",
+      "mutated": "if err := g.store.Audit(\"query\", record); err != nil && network == \"\" {",
+      "detecting_test": "TestQueriesAreAuditedBoundedAndInterruptible",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a query is sent with a failed audit"
+    },
+    {
+      "id": "M1C-DNS-BUDGET",
+      "milestone": "M1-C",
+      "invariant": "Queries per run are capped",
+      "file": "internal/netguard/resolve.go",
+      "original": "if g.queries.Add(1) > g.maxQueries {",
+      "mutated": "if g.queries.Add(1) > g.maxQueries+maxDNSQueries {",
+      "detecting_test": "TestQueriesAreAuditedBoundedAndInterruptible",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the cap is not applied"
+    },
+    {
+      "id": "M1C-DNS-NO-FALLBACK",
+      "milestone": "M1-C",
+      "invariant": "A bad first nameserver is not skipped",
+      "file": "internal/netguard/resolve.go",
+      "original": "if len(fields) < 2 {\n\t\t\treturn none, ErrResolver",
+      "mutated": "if len(fields) < 2 {\n\t\t\tcontinue",
+      "detecting_test": "TestSystemResolver",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "the next nameserver is used"
+    },
+    {
+      "id": "M1C-BOUNDARY",
+      "milestone": "M1-C",
+      "invariant": "Only netguard imports networking",
+      "file": "internal/netaddr/netaddr.go",
+      "original": "\"net/netip\"\n)",
+      "mutated": "\"net/netip\"\n\t_ \"os/exec\"\n)",
+      "detecting_test": "TestOnlyNetguardImportsNetworking",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "another package imports a refused API"
     }
   ]
 }

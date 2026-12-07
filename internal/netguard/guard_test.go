@@ -16,12 +16,14 @@ import (
 )
 
 type fakeStore struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	cancel  context.CancelFunc
-	records []string // "type operation"
-	fail    error
-	full    error // the next append fails while the store still looks healthy
+	mu         sync.Mutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	records    []string // "type operation"
+	fail       error
+	noSend     bool     // appends naming a transport fail
+	transports []string // one per datagram or connection intended
+	full       error    // the next append fails while the store still looks healthy
 }
 
 func (f *fakeStore) Audit(typ string, data map[string]string) error {
@@ -33,12 +35,24 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	if f.full != nil {
 		return f.full
 	}
+	if f.noSend && data["transport"] != "" {
+		return store.ErrWrite
+	}
 	f.records = append(f.records, typ+" "+data["operation"])
+	if data["transport"] != "" && data["outcome"] == "" {
+		f.transports = append(f.transports, data["transport"])
+	}
 	return nil
 }
 func (f *fakeStore) Context() context.Context { return f.ctx }
 func (f *fakeStore) Err() error               { f.mu.Lock(); defer f.mu.Unlock(); return f.fail }
 func (f *fakeStore) Close() error             { f.cancel(); return nil }
+
+func (f *fakeStore) sent() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.transports)
+}
 
 func (f *fakeStore) log() []string { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.records) }
 
@@ -47,17 +61,22 @@ project: {name: p, environment: e}
 scope:
   domains: [app.example.com, other.example.com]
   dkim_selectors: {app.example.com: [s1]}
-assessment: {activity: baseline, network: public, modules: [dns, email, tls, http]}
+assessment: {activity: baseline, network: public, modules: [dns, email, tls, http], dns_timeout: 1s}
 `
 
-func newRun(t *testing.T) (*authz.Run, string) {
+// Never contacted: tests that query supply their own resolver.
+const unusedResolver = "192.0.2.1:53"
+
+func withResolver(addr string) string { return baseConfig + "dns: {resolver: \"" + addr + "\"}\n" }
+
+func newRun(t *testing.T, config string) (*authz.Run, string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "c.yaml")
-	if err := errors.Join(os.Chmod(dir, 0o700), os.WriteFile(path, []byte(baseConfig), 0o600)); err != nil {
+	if err := errors.Join(os.Chmod(dir, 0o700), os.WriteFile(path, []byte(config), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	run, err := authz.Open(t.Context(), path, authz.SystemClock())
@@ -70,6 +89,11 @@ func newRun(t *testing.T) (*authz.Run, string) {
 
 func newGuard(t *testing.T) (*Guard, *fakeStore, *authz.Run, string) {
 	t.Helper()
+	return newGuardFor(t, withResolver(unusedResolver))
+}
+
+func newGuardFor(t *testing.T, config string) (*Guard, *fakeStore, *authz.Run, string) {
+	t.Helper()
 	fs := &fakeStore{}
 	old := createStore
 	createStore = func(parent context.Context, _, _ string) (ledger, error) {
@@ -77,7 +101,7 @@ func newGuard(t *testing.T) (*Guard, *fakeStore, *authz.Run, string) {
 		return fs, nil
 	}
 	t.Cleanup(func() { createStore = old })
-	run, path := newRun(t)
+	run, path := newRun(t, config)
 	g, err := Open(run, "unused")
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +288,7 @@ func TestOpenUsesTheRunsOwnStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _ := newRun(t)
+	run, _ := newRun(t, withResolver(unusedResolver))
 	root := filepath.Join(base, "reports")
 	g, err := Open(run, root)
 	if errors.Is(err, store.ErrFilesystem) || errors.Is(err, store.ErrUnsupported) {
@@ -296,7 +320,7 @@ func TestOpenUsesTheRunsOwnStorage(t *testing.T) {
 }
 
 func TestOpenRefusesAnEndedRun(t *testing.T) {
-	run, _ := newRun(t)
+	run, _ := newRun(t, withResolver(unusedResolver))
 	run.Cancel()
 	for _, r := range []*authz.Run{run, nil} {
 		if _, err := Open(r, "unused"); err == nil {

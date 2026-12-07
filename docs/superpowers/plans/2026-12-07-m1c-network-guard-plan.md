@@ -1,5 +1,9 @@
 # M1-C: guarded networking, implementation plan (revision 2)
-Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 and 2 implemented. No network code yet.
+Status: **authorised 2026-12-07** (M1-E-R2 accepted). Step 0 approved (ADR-0014, `docs/M1-C-DESTINATIONS.md`); steps 1 to 3 implemented. The only traffic is DNS to the one resolver.
+
+Step 3 notes: `miekg/dns` v1.1.74 added; `govulncheck` v1.6.0 found no vulnerabilities.
+DNS rate limits arrive at step 5 (the 50,000 per-run cap is in). Reply fuzzing is step 6.
+The import rule is enforced by a test in `netguard`.
 
 Step 2 notes: budgets, and the re-check after waiting for them, arrive at step 5. `Check()`
 cost (O-C1) measured on the 12-core development host: about 44 us with a small approval

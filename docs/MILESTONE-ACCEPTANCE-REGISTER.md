@@ -274,6 +274,10 @@ authorised. M1-C itself is not accepted.
 Owner decision: "Start step 2". Step 1 was reported to the owner as committed; no
 acceptance of M1-C or of any step is recorded.
 
+## M1-C step 3 authorisation (2026-12-07)
+
+Owner decision: "Start step 3". No acceptance of M1-C or of any step is recorded.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

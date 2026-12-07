@@ -1,13 +1,16 @@
 // Package netguard is the only way to the network (ADR-0002, 0011). Nothing in
-// it connects yet: it issues scoped handles and gates every action.
+// it connects to a target yet: it issues scoped handles, gates every action and
+// resolves names.
 package netguard
 
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"example.invalid/infraguard/internal/authz"
@@ -45,8 +48,13 @@ type Guard struct {
 	ctx    context.Context // ends with the run, the storage or Close
 	cancel context.CancelFunc
 
+	resolver   netip.AddrPort
+	maxQueries int64
+	queries    atomic.Int64
+
 	mu      sync.Mutex
-	handles map[*handle]bool // issued and not released
+	handles map[*handle]bool  // issued and not released
+	answers map[string]Answer // first answer per name and type; guarded by mu
 }
 
 // Handle permits one check on one asset to perform declared operations. The
@@ -77,13 +85,21 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
 	}
+	resolver := run.Settings().Resolver
+	if !resolver.IsValid() {
+		var err error
+		if resolver, err = systemResolver(); err != nil {
+			return nil, err
+		}
+	}
 	s, err := createStore(run.Context(), root, run.RunID())
 	if err != nil {
 		return nil, err
 	}
-	g := &Guard{run: run, store: s, handles: map[*handle]bool{}}
+	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
+		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}}
 	g.ctx, g.cancel = context.WithCancel(s.Context())
-	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"]}
+	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String()}
 	if id := run.GrantID(); id != "" {
 		data["grant"] = id
 	}
@@ -198,9 +214,10 @@ func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action f
 		return zero, err
 	}
 	settings := g.run.Settings().Assessment
+	// For DNS this bounds the whole resolution; each exchange has its own timeout.
 	record, timeout := "connection", settings.OperationTimeout
 	if isDNS(op) {
-		record, timeout = "query", settings.DNSTimeout
+		record = "query"
 	}
 	if err := g.store.Audit(record, map[string]string{"check": h.h.check, "asset": h.h.asset, "operation": op}); err != nil {
 		return zero, err
