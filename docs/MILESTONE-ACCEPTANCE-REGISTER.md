@@ -302,6 +302,12 @@ An independent review of `79ce787`, supplied by the owner, held M1-C with findin
 IG-M1C-IR-01 to 06. Remediation candidate `f6cf0f9`, qualified locally on linux/amd64.
 CI and arm64: NOT RUN. **M1-C status: PENDING. Not accepted.** See `docs/M1-C-R1-CLOSURE.md`.
 
+## M1-C re-review and final corrections (2026-12-08)
+
+The re-review of `f6cf0f9`, supplied by the owner, raised IG-M1C-R1-01 to 03. Final
+candidate `e261a8f`, focused local checks only; full qualification on both architectures is
+to run in CI. CI and arm64: NOT RUN. **M1-C status: PENDING. Not accepted.**
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

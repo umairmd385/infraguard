@@ -29,3 +29,18 @@ Mutation names are prefixed `M1CR1-`.
 - A gap remains between the last check and the system call.
 - The new workflow has never run on GitHub.
 - The author of the fixes wrote this; it is not an independent review.
+
+## Re-review of `f6cf0f9` (2026-12-08): final corrections in `e261a8f`
+All three reproduced first (`evidence/m1-c-r2/red-*.log`).
+
+| ID | Reproduced | Change | Test | Mutations |
+|---|---|---|---|---|
+| IG-M1C-R1-01 | Handle expiring during an audit write still sent queries and a ClientHello | The send-time check reads the handle deadline and the operation context; expiry is recorded and fails the check | `r2_test.go` | `M1CR2-EXPIRY`, `M1CR2-OPERATION-CONTEXT` |
+| IG-M1C-R1-02 | Two CNAMEs were returned and kept as an answer | One alias required before it is returned or followed | `TestDirectCNAMEQueryNeedsExactlyOneAlias` | `M1CR2-CNAME-ONE` |
+| IG-M1C-R1-03 | Prerequisite steps not counted; exit code 2 passed on for capture only | Prerequisites counted; `mandatory.sh` reports each code | `test-gating.sh` | none (shell) |
+
+Focused checks on `e261a8f`: format, build, vet (amd64, arm64 cross only), `netguard` and
+`authz` race x5, gating tests, packet capture, 72 of 72 mutations caught.
+**Not repeated on this candidate:** the full local qualification (fuzzing, store tests,
+cancellation repetitions, vulnerability scan). The re-review directs that CI provide the
+consolidated qualification. Until it does, those results belong to `f6cf0f9`.
