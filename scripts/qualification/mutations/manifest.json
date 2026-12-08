@@ -793,6 +793,17 @@
       "detecting_test": "TestDirectCNAMEQueryNeedsExactlyOneAlias",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "conflicting aliases are accepted"
+    },
+    {
+      "id": "M1C-HOSTNAME-STABLE",
+      "milestone": "M1-C",
+      "invariant": "a canonical hostname is accepted again unchanged",
+      "file": "internal/hostname/hostname.go",
+      "original": "err != nil || again != name {",
+      "mutated": "err != nil && again != name {",
+      "detecting_test": "TestRefusesNamesWhoseCanonicalFormIsNotAName",
+      "detecting_package": "./internal/hostname/...",
+      "expected_failure_mode": "an unusable canonical form is returned"
     }
   ]
 }

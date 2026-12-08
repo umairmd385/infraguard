@@ -55,3 +55,11 @@ consolidated qualification. Until it does, those results belong to `f6cf0f9`.
 
 The workflow was changed (no production code): no fail-fast, the restriction is lifted on
 the disposable runner before the capture, and the reason for NOT RUN is reported.
+
+## Second CI qualification (2026-12-08), commit `7c9995a`
+https://github.com/umairmd385/infraguard/actions/runs/48012414758
+- Packet capture passed on both architectures.
+- amd64 FAILED: `FuzzCanonical` found that `hostname.Canonical` accepted "0ℵ" and returned
+  "xn--0-0hc", which it then refused. Code unchanged since before M1-C. By reading the
+  callers it failed closed (later components canonicalise again and refuse); not tested end
+  to end. Fixed: the result must convert to itself. Test, corpus entry and mutation added.
