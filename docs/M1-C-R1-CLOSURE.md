@@ -44,3 +44,14 @@ Focused checks on `e261a8f`: format, build, vet (amd64, arm64 cross only), `netg
 **Not repeated on this candidate:** the full local qualification (fuzzing, store tests,
 cancellation repetitions, vulnerability scan). The re-review directs that CI provide the
 consolidated qualification. Until it does, those results belong to `f6cf0f9`.
+
+## First CI qualification (2026-12-08), commit `5379c21`
+- `ci` passed on both architectures: https://github.com/umairmd385/infraguard/actions/runs/47997228628
+- `qualify` FAILED: https://github.com/umairmd385/infraguard/actions/runs/47997862594
+  - Packet capture could not run on either runner (INCOMPLETE). The cause was not read from
+    the logs; the namespace restriction of Ubuntu 24.04 is assumed.
+  - arm64 fuzzing was cancelled by the matrix when amd64 failed.
+  - Every other step passed on amd64; on arm64 every other step before fuzzing passed.
+
+The workflow was changed (no production code): no fail-fast, the restriction is lifted on
+the disposable runner before the capture, and the reason for NOT RUN is reported.

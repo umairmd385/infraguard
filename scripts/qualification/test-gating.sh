@@ -91,5 +91,11 @@ for id in environment ext4 ledger store cancellation packet; do
   grep -q "steps\.$id\.outputs\.code" "$workflow" || { echo "FAIL workflow: no exit code from $id"; failed=1; }
 done
 
+# One architecture's failure must not cancel the other, and a capture that
+# cannot run must say why where it can be read without the logs.
+grep -q '^      fail-fast: false$' "$workflow" || { echo "FAIL workflow: one architecture can cancel the other"; failed=1; }
+grep -q 'kernel.apparmor_restrict_unprivileged_userns=0' "$workflow" || { echo "FAIL workflow: namespaces are not enabled for the capture"; failed=1; }
+grep -qF 'NOT RUN on this runner ($reason)' "$workflow" || { echo "FAIL workflow: the reason for NOT RUN is not reported"; failed=1; }
+
 [ "$failed" -eq 0 ] && echo "gating tests passed"
 exit "$failed"
