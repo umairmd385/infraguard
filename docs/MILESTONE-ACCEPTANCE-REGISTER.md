@@ -321,3 +321,9 @@ from an explicit owner decision.
 
 `a45c846`: `ci` and `qualify` passed on amd64 and arm64
 (runs 48028662122 and 48033565502). **M1-C status: PENDING. Not accepted.**
+
+## M1-C final independent review (2026-12-08)
+
+Reviewer recommends GO for implementation-level acceptance of `a45c846`, with IG-M1C-F01
+(low) to be resolved before M2. Owner acceptance has **not** been given.
+**M1-C status: PENDING. Not accepted.** Production NO-GO.

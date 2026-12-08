@@ -80,3 +80,23 @@ No external scanner execution is part of M1-D or M2.
 | Planner destination-policy mismatch | Resolve before operational assessments |
 | Authorization polling overhead | M1-Q |
 | Longer fuzzing | M1-Q |
+
+## 6. Final independent review of `a45c846` (2026-12-08, supplied by the owner)
+Recommendation: **GO for implementation-level acceptance, subject to explicit owner
+approval.** Production NO-GO. The reviewer verified the package checksums, bundle, source,
+CI artifacts and metadata, mutation logs, packet captures and the carried M1-E-R2 fixes,
+and reran the gating tests. The reviewer did not rerun the Go tests and did not
+authenticate the live GitHub runs. This review covers the items listed as unreviewed in
+section 3.
+
+### IG-M1C-F01 (low, open): expiry is not always accounted for
+Confirmed by reading `internal/netguard/guard.go`. A handle that expires during the first
+operation audit in `perform`, or between the two checks in `mayAct`, is refused by
+`authority` without the "expired" refusal record and without marking the handle failed.
+The check after the action in `perform` reads `authority` the same way. The action or its
+result is still refused: no unauthorised traffic path is established. **Resolve before M2
+networking integration**, with one expiry decision and deterministic tests at each audit
+boundary.
+
+The hostname defect's earlier fail-closed behaviour rests on source inspection, not an
+end-to-end test.
