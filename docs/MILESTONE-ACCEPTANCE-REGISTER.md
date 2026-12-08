@@ -327,3 +327,15 @@ from an explicit owner decision.
 Reviewer recommends GO for implementation-level acceptance of `a45c846`, with IG-M1C-F01
 (low) to be resolved before M2. Owner acceptance has **not** been given.
 **M1-C status: PENDING. Not accepted.** Production NO-GO.
+
+## M1-C acceptance (2026-12-08)
+
+**M1-C status: ACCEPTED by the owner** ("Accept M1-C"), at implementation level. This
+supersedes the PENDING statuses above.
+
+- Qualified code candidate: `a45c8461725979ed94f8737e7f70449ad5377ea4`. Later commits on
+  `m1-c/network-guard` change documents only and were not separately qualified.
+- Condition: IG-M1C-F01 (low, audit accounting) resolved before M2 networking integration.
+- M1-D steps 1 to 3 may resume on `m1-d/supervisor`, reviewed first against this baseline.
+- Not authorised: merging PR #1, linking networking into the shipped command, external
+  scanners, assessment of real infrastructure. **Production: NO-GO.**

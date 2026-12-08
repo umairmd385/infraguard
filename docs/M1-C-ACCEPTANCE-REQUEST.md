@@ -2,7 +2,7 @@
 Date: 2026-12-08. Candidate `a45c8461725979ed94f8737e7f70449ad5377ea4`; full local
 qualification was of `f6cf0f9`. Baseline: accepted M1-E-R2 code `6261e90`.
 
-**M1-C is PENDING until the owner accepts it. Production is NO-GO.**
+**M1-C ACCEPTED by the owner on 2026-12-08 (see the register). Production is NO-GO.**
 
 ## 1. Confirmed defects
 None known to be open.
