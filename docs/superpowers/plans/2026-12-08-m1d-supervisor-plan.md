@@ -2,8 +2,8 @@
 Status: **started 2026-12-08 on branch `m1-d/supervisor`, by owner decision**, while M1-C
 qualification is pending. Steps 1 to 3 done. D-1 to D-4 approved as recommended
 (2026-12-08); D-1 alternative not taken.
-M1-D is not accepted, is not linked into the command, and does not merge before M1-C is
-accepted.
+M1-C was accepted on 2026-12-08 (`a45c846`). M1-D is not accepted and is not linked into
+the command.
 Spec: ROADMAP (M1-D); ADR-0008, 0011, 0013; CLI-SPECIFICATION; FINDINGS-SCHEMA;
 RESOURCE-LIMITS; TEST-STRATEGY (AT-03, 22, 23; N37, N39).
 
@@ -76,6 +76,16 @@ Step 3: cancel, revocation and expiry were tested with the real guard and ledger
 repetition per run; the 100-repetition measurement is step 6. A storage failure is noticed
 when the guard is next asked for a handle; after the last handle it surfaces at publication
 (step 4). Signals are step 5. These tests skip without a qualified filesystem.
+
+## Review of steps 1 to 3 against the accepted M1-C (2026-12-08)
+`netguard` and `hostname` on this branch equal `a45c846`.
+
+**M1D-R01 (open, fix before step 4).** The supervisor never reads `Handle.Err()`. A check
+whose handle was refused, and which ignores the error, is reported with the state it
+claims. Reproduced with the real guard: a query the handle did not grant, then PASS, gave
+PASS. ADR-0011 says the refusal fails the check. No traffic is involved and no check ships
+yet. The fix must also change the test double, whose zero handle always reports an error.
+Expiry noticed by the other path of IG-M1C-F01 would still not mark the handle.
 
 ## Changes to existing safeguards
 - `cmd/infraguard/main_test.go` bans `net` in the binary. Linking `netguard` breaks it
