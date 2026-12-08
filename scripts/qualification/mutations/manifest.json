@@ -689,8 +689,8 @@
       "milestone": "M1-C-R1",
       "invariant": "the check before sending asks about the handle",
       "file": "internal/netguard/guard.go",
-      "original": "\t\treturn err\n\t}\n\treturn g.authority(h)",
-      "mutated": "\t\treturn err\n\t}\n\treturn nil",
+      "original": "\tif err := g.authority(h); err != nil {\n\t\treturn err\n\t}\n\treturn ctx.Err()",
+      "mutated": "\treturn ctx.Err()",
       "detecting_test": "TestTheCheckBeforeSendingRefusesAnEndedHandle",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "an ended handle passes the check"
@@ -700,7 +700,7 @@
       "milestone": "M1-C-R1",
       "invariant": "authorization is checked after the DNS intent write",
       "file": "internal/netguard/resolve.go",
-      "original": "\tif err := mayAct(); err != nil {",
+      "original": "\tif err := mayAct(ctx); err != nil {",
       "mutated": "\tif err := error(nil); err != nil {",
       "detecting_test": "TestNothingIsSentIfAuthorityEndsDuringTheAuditWrite",
       "detecting_package": "./internal/netguard/...",
@@ -722,7 +722,7 @@
       "milestone": "M1-C-R1",
       "invariant": "authorization is checked before the TLS handshake",
       "file": "internal/netguard/dial.go",
-      "original": "\tif err := g.mayAct(h); err != nil {\n\t\tdone()",
+      "original": "\tif err := g.mayAct(ctx, h); err != nil {\n\t\tdone()",
       "mutated": "\tif err := error(nil); err != nil {\n\t\tdone()",
       "detecting_test": "TestNothingIsSentIfAuthorityEndsDuringTheAuditWrite",
       "detecting_package": "./internal/netguard/...",
@@ -760,6 +760,39 @@
       "detecting_test": "TestNoUsableDNSReplyIsRecordedAsSuch",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a timeout is recorded as failed"
+    },
+    {
+      "id": "M1CR2-EXPIRY",
+      "milestone": "M1-C-R2",
+      "invariant": "the check before sending refuses an expired handle",
+      "file": "internal/netguard/guard.go",
+      "original": "expired := g.handles[h] && h.failed == nil && !time.Now().Before(h.deadline)\n",
+      "mutated": "expired := false\n",
+      "detecting_test": "TestNothingIsSentOnceAHandleExpiresDuringTheAuditWrite",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an expired handle is not recorded or failed"
+    },
+    {
+      "id": "M1CR2-OPERATION-CONTEXT",
+      "milestone": "M1-C-R2",
+      "invariant": "the check before sending refuses a cancelled operation",
+      "file": "internal/netguard/guard.go",
+      "original": "\treturn ctx.Err()\n}",
+      "mutated": "\treturn nil\n}",
+      "detecting_test": "TestTheCheckBeforeSendingRefusesACancelledOperation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a cancelled operation passes the check"
+    },
+    {
+      "id": "M1CR2-CNAME-ONE",
+      "milestone": "M1-C-R2",
+      "invariant": "a direct CNAME answer has exactly one alias",
+      "file": "internal/netguard/resolve.go",
+      "original": "if !ok || len(aliases) > 1 {",
+      "mutated": "if !ok || len(aliases) > 100 {",
+      "detecting_test": "TestDirectCNAMEQueryNeedsExactlyOneAlias",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "conflicting aliases are accepted"
     }
   ]
 }

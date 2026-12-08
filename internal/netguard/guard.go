@@ -245,23 +245,37 @@ func (h *handle) fail() {
 	}
 }
 
-// authority is nil while h may still be used.
+// authority is nil while h may still be used. The deadline is read here too:
+// the context's timer may not have acted yet.
 func (g *Guard) authority(h *handle) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.handles[h] || h.failed != nil {
+	if !g.handles[h] || h.failed != nil || !time.Now().Before(h.deadline) {
 		return ErrRefused
 	}
 	return nil
 }
 
 // mayAct is asked immediately before something leaves: time has passed since
-// the intent was recorded. A gap to the system call remains.
-func (g *Guard) mayAct(h *handle) error {
+// the intent was recorded. A gap to the system call remains. An expired handle
+// is refused, recorded and fails its check (ADR-0011).
+func (g *Guard) mayAct(ctx context.Context, h *handle) error {
 	if err := g.healthy(); err != nil {
 		return err
 	}
-	return g.authority(h)
+	g.mu.Lock()
+	expired := g.handles[h] && h.failed == nil && !time.Now().Before(h.deadline)
+	if expired {
+		h.fail()
+	}
+	g.mu.Unlock()
+	if expired {
+		return g.refuse(h.check, h.asset, "expired")
+	}
+	if err := g.authority(h); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // use checks that h is this guard's, still open, unfailed, unexpired and grants op.

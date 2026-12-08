@@ -197,11 +197,15 @@ func read(m *dns.Msg, name string, qtype uint16, seen map[string]bool, followed 
 				return invalid
 			}
 		}
-		if qtype == dns.TypeCNAME {
-			break // the alias is the answer
-		}
+		// A name has one alias, whether it is followed or is the answer.
 		cname, ok := aliases[0].(*dns.CNAME)
-		if !ok || len(aliases) > 1 || seen[strings.ToLower(cname.Target)] || followed+len(out.aliases) == maxAliases {
+		if !ok || len(aliases) > 1 {
+			return invalid
+		}
+		if qtype == dns.TypeCNAME {
+			break
+		}
+		if seen[strings.ToLower(cname.Target)] || followed+len(out.aliases) == maxAliases {
 			return invalid
 		}
 		out.name = cname.Target
@@ -297,8 +301,8 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 		return nil, discard, err
 	}
 	var refused error
-	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent, func() error {
-		refused = g.mayAct(h)
+	m, v, discarded, err := g.roundTrip(ctx, network, packed, q, sent, func(ctx context.Context) error {
+		refused = g.mayAct(ctx, h)
 		return refused
 	})
 	outcome := "failed"
@@ -330,13 +334,13 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 
 // roundTrip talks to the resolver on a socket of its own. A connected socket
 // receives only from that address and port.
-func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg, sent func(), mayAct func() error) (*dns.Msg, verdict, int, error) {
+func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q *dns.Msg, sent func(), mayAct func(context.Context) error) (*dns.Msg, verdict, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.run.Settings().Assessment.DNSTimeout)
 	defer cancel()
 	// A TCP connection is itself traffic; a UDP socket sends only on Write.
 	var dialer net.Dialer
 	if network == "tcp" {
-		dialer.Control = func(string, string, syscall.RawConn) error { return mayAct() }
+		dialer.Control = func(string, string, syscall.RawConn) error { return mayAct(ctx) }
 	}
 	conn, err := dialer.DialContext(ctx, network, g.resolver.String())
 	if err != nil {
@@ -349,7 +353,7 @@ func (g *Guard) roundTrip(ctx context.Context, network string, packed []byte, q 
 	if network == "tcp" {
 		out = append(binary.BigEndian.AppendUint16(nil, uint16(len(packed))), packed...)
 	}
-	if err := mayAct(); err != nil {
+	if err := mayAct(ctx); err != nil {
 		return nil, discard, 0, err
 	}
 	_, err = conn.Write(out)

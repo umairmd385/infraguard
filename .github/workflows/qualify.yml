@@ -29,15 +29,20 @@ jobs:
           check-latest: false
 
       - name: Record environment
+        id: environment
         run: |
+          # A prerequisite that cannot be established is INCOMPLETE, not FAIL.
+          trap 'rc=$?; [ "$rc" -eq 0 ] || rc=2; echo "code=$rc" >> "$GITHUB_OUTPUT"; exit "$rc"' EXIT
           uname -a
           go version
           df -hT / || df -h /
           stat -f -c 'root fstype=%T' / || true
 
       - name: Create and confirm the ext4 qualification directory
+        id: ext4
         run: |
           set -euo pipefail
+          trap 'rc=$?; [ "$rc" -eq 0 ] || rc=2; echo "code=$rc" >> "$GITHUB_OUTPUT"; exit "$rc"' EXIT
           # t.TempDir() resolves under $TMPDIR, so every later Go test in this
           # job must use the directory verified here, not a different one it
           # might otherwise pick on its own. `stat -f -c %T` reports a magic
@@ -102,44 +107,33 @@ jobs:
         id: ledger
         if: ${{ !cancelled() }}
         run: |
-          set -o pipefail
-          mkdir -p evidence
-          go test -count=1 -v -run '^TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded$' ./internal/netguard | tee evidence/ledger.log
-          bash scripts/qualification/require-pass.sh evidence/ledger.log TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded
+          bash scripts/qualification/mandatory.sh evidence/ledger.log TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded -- \
+            go test -count=1 -v -run '^TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded$' ./internal/netguard
 
       - name: Opt-in real-filesystem, crash-kill and cross-process qualification
         id: store
         if: ${{ !cancelled() }}
         run: |
-          set -o pipefail
-          mkdir -p evidence
           INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
-            go test -race ./internal/store/... -v -timeout 90m | tee evidence/store-opt-in.log
-          bash scripts/qualification/require-pass.sh evidence/store-opt-in.log \
-            TestQualifyFullReportLifecycle TestQualifyResourceLimits TestConcurrentOSProcessesDoNotCorruptEachOthersRun
+            bash scripts/qualification/mandatory.sh evidence/store-opt-in.log \
+            "TestQualifyFullReportLifecycle TestQualifyResourceLimits TestConcurrentOSProcessesDoNotCorruptEachOthersRun" -- \
+            go test -race ./internal/store/... -v -timeout 90m
 
       - name: Network guard repeated cancellation
         id: cancellation
         if: ${{ !cancelled() }}
         run: |
-          set -o pipefail
-          mkdir -p evidence
-          INFRAGUARD_QUALIFY=1 go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard | tee evidence/cancellation.log
-          bash scripts/qualification/require-pass.sh evidence/cancellation.log TestQualifyCancellationRepeated
+          INFRAGUARD_QUALIFY=1 bash scripts/qualification/mandatory.sh evidence/cancellation.log TestQualifyCancellationRepeated -- \
+            go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard
 
       - name: Network guard packet capture
         id: packet
         if: ${{ !cancelled() }}
         run: |
-          set -o pipefail
-          mkdir -p evidence
           rc=0
           INFRAGUARD_PACKET_EVIDENCE="$PWD/evidence/packet-capture" \
-            bash scripts/qualification/packet-capture.sh 2>&1 | tee evidence/packet-capture.log || rc=$?
-          if [ "$rc" -eq 0 ]; then
-            bash scripts/qualification/require-pass.sh evidence/packet-capture.log TestQualifyPackets || rc=$?
-          fi
-          echo "code=$rc" >> "$GITHUB_OUTPUT"
+            bash scripts/qualification/mandatory.sh evidence/packet-capture.log TestQualifyPackets -- \
+            bash scripts/qualification/packet-capture.sh || rc=$?
           if [ "$rc" -eq 2 ]; then
             echo "::error::Packet capture NOT RUN on this runner: qualification is INCOMPLETE"
           fi
@@ -166,13 +160,15 @@ jobs:
         if: always()
         env:
           RESULTS: >-
+            environment:${{ steps.environment.outcome }}:${{ steps.environment.outputs.code }}
+            ext4:${{ steps.ext4.outcome }}:${{ steps.ext4.outputs.code }}
             gating:${{ steps.gating.outcome }}:
             race:${{ steps.race.outcome }}:
             repeat-store:${{ steps.repeat_store.outcome }}:
             repeat-netguard:${{ steps.repeat_netguard.outcome }}:
-            ledger:${{ steps.ledger.outcome }}:
-            store:${{ steps.store.outcome }}:
-            cancellation:${{ steps.cancellation.outcome }}:
+            ledger:${{ steps.ledger.outcome }}:${{ steps.ledger.outputs.code }}
+            store:${{ steps.store.outcome }}:${{ steps.store.outputs.code }}
+            cancellation:${{ steps.cancellation.outcome }}:${{ steps.cancellation.outputs.code }}
             packet:${{ steps.packet.outcome }}:${{ steps.packet.outputs.code }}
             vulnerability:${{ steps.vulnerability.outcome }}:
             mutations:${{ steps.mutations.outcome }}:

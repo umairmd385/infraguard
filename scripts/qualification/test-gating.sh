@@ -60,5 +60,36 @@ check INCOMPLETE 2 a::
 check FAIL 1 a:failure:1 b:failure:2
 check INCOMPLETE 2
 
+# A mandatory command: its failure is 1, being unable to run it is 2, and the
+# code is reported to the workflow.
+mandatory() {
+  rm -f "$tmp/output"
+  GITHUB_OUTPUT="$tmp/output" bash ./mandatory.sh "$tmp/log" "$@"
+}
+code() { sed -n 's/^code=//p' "$tmp/output" 2>/dev/null; }
+step() { # wanted code, required tests, command...
+  local want=$1
+  shift
+  expect "mandatory $*" "$want" mandatory "$@"
+  [ "$(code)" = "$want" ] || { echo "FAIL mandatory $*: reported $(code), want $want"; failed=1; }
+}
+step 0 TestA -- cat "$tmp/good"
+step 2 TestA -- cat "$tmp/skip"
+step 2 TestMissing -- cat "$tmp/good"
+step 1 TestA -- cat "$tmp/fail"
+step 1 TestA -- sh -c 'cat "$0"; exit 1' "$tmp/good"
+step 2 TestA -- sh -c 'echo "NOT RUN"; exit 2'
+step 0 "" -- true
+
+# Every step of the workflow, prerequisites included, counts toward the status,
+# and each exit code a step reports is passed on.
+workflow=../../.github/workflows/qualify.yml
+for id in $(sed -n 's/^        id: //p' "$workflow"); do
+  grep -q "steps\.$id\.outcome" "$workflow" || { echo "FAIL workflow: $id is not counted"; failed=1; }
+done
+for id in environment ext4 ledger store cancellation packet; do
+  grep -q "steps\.$id\.outputs\.code" "$workflow" || { echo "FAIL workflow: no exit code from $id"; failed=1; }
+done
+
 [ "$failed" -eq 0 ] && echo "gating tests passed"
 exit "$failed"

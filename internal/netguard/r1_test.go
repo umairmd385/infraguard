@@ -330,11 +330,11 @@ func TestTheCheckBeforeSendingRefusesAnEndedHandle(t *testing.T) {
 	g.Release(released)
 	_, _ = act(g, failed, "tcp:22")
 	for name, h := range map[string]Handle{"released": released, "failed": failed} {
-		if err := g.mayAct(h.h); !errors.Is(err, ErrRefused) {
+		if err := g.mayAct(context.Background(), h.h); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := g.mayAct(open.h); err != nil {
+	if err := g.mayAct(context.Background(), open.h); err != nil {
 		t.Errorf("open: %v", err)
 	}
 }

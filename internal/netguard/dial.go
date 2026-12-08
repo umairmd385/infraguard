@@ -120,7 +120,7 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 			return Response{}, err
 		}
 		defer sent()
-		if err := g.mayAct(h.h); err != nil {
+		if err := g.mayAct(ctx, h.h); err != nil {
 			return Response{}, err
 		}
 		// The asset is a canonical hostname: it cannot break out of the header.
@@ -212,7 +212,7 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe
 			return nil
 		},
 	})
-	if err := g.mayAct(h); err != nil {
+	if err := g.mayAct(ctx, h); err != nil {
 		done()
 		return nil, nil, err
 	}
@@ -251,7 +251,7 @@ func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Con
 		case err != nil || got != to || !g.permit([]netip.Addr{got.Addr()}):
 			refused = ErrBlocked
 		default:
-			refused = g.mayAct(h)
+			refused = g.mayAct(ctx, h)
 		}
 		sent() // the connect system call follows
 		return refused
