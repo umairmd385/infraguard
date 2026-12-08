@@ -69,7 +69,9 @@ func found(t *testing.T, id, target, key string) findings.Finding {
 
 func supervisor(checks map[string]Check) (*Supervisor, *fakeGuard) {
 	g := &fakeGuard{}
-	return &Supervisor{Guard: g, Checks: checks, Concurrency: 2, CheckTimeout: time.Second}, g
+	// The fake's handles are zero values, which the real method calls failed.
+	healthy := func(netguard.Handle) error { return nil }
+	return &Supervisor{Guard: g, Checks: checks, Concurrency: 2, CheckTimeout: time.Second, handleErr: healthy}, g
 }
 
 func states(r Results) []string {
@@ -310,4 +312,20 @@ func (g *failingGuard) Issue(check, asset string, ops ...string) (netguard.Handl
 		return netguard.Handle{}, g.err
 	}
 	return g.fakeGuard.Issue(check, asset, ops...)
+}
+
+// Nothing a check with a failed handle says or found is kept (M1D-R01).
+func TestFailedHandleDiscardsWhatTheCheckClaims(t *testing.T) {
+	f := found(t, "fail", "app.example.com", "k")
+	s, _ := supervisor(map[string]Check{
+		"fail": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.Fail, Findings: []findings.Finding{f}}, nil
+		}),
+		"error": fake(func(context.Context, string) (Result, error) { return Result{}, netguard.ErrRefused }),
+	})
+	s.handleErr = func(netguard.Handle) error { return netguard.ErrRefused }
+	got, err := s.Run(context.Background(), planned("fail", "error"))
+	if want := []string{"fail=ERROR refused", "error=ERROR refused"}; err != nil || !slices.Equal(states(got), want) || len(got.Findings) != 0 {
+		t.Fatalf("%v %v findings=%d", err, states(got), len(got.Findings))
+	}
 }

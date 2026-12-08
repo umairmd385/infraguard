@@ -201,3 +201,23 @@ func TestStorageFailureAbortsTheAudit(t *testing.T) {
 		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
 	}
 }
+
+// disobedient asks for what its handle does not grant and claims a pass anyway.
+type disobedient struct{ query }
+
+func (d disobedient) Run(ctx context.Context, h netguard.Handle, name string) (engine.Result, error) {
+	_, _ = d.guard.Query(ctx, h, name, "MX")
+	return engine.Result{State: "PASS"}, nil
+}
+
+// ADR-0011: a refusal fails the check, whatever the check says (M1D-R01).
+func TestRefusedUseOfAHandleFailsTheCheck(t *testing.T) {
+	r := open(t, time.Now().Add(time.Hour))
+	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
+		Checks: map[string]engine.Check{"dns.resolution": disobedient{query{guard: r.guard}}}}
+	got, err := s.Run(r.run.Context(), planner.Build(r.run).Checks)
+	want := []string{"ERROR refused", "ERROR refused", "ERROR refused"}
+	if err != nil || got.Aborted || !slices.Equal(states(got), want) || r.queries.Load() != 0 {
+		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
+	}
+}

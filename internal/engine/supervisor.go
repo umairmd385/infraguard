@@ -34,7 +34,8 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
-	now func() time.Time // nil: the clock; replaced only by tests
+	now       func() time.Time            // nil: the clock; replaced only by tests
+	handleErr func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
 
 	mu        sync.Mutex
 	collector findings.Collector
@@ -141,12 +142,23 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 		return end(findings.Error, "cancelled")
 	case cctx.Err() != nil || s.expired(cctx):
 		return end(findings.Error, "timeout")
+	case s.handleFailed(h):
+		// ADR-0011: a refusal fails the check, even if the check ignored it.
+		return end(findings.Error, "refused")
 	case r.err != nil:
 		return end(findings.Error, "failed")
 	case !s.accept(p, r.result):
 		return end(findings.Error, "invalid_result")
 	}
 	return end(r.result.State, r.result.Reason)
+}
+
+func (s *Supervisor) handleFailed(h netguard.Handle) bool {
+	read := netguard.Handle.Err
+	if s.handleErr != nil {
+		read = s.handleErr
+	}
+	return read(h) != nil
 }
 
 // expired reads the deadline against the clock.

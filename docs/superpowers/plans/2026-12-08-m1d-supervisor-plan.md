@@ -80,11 +80,11 @@ when the guard is next asked for a handle; after the last handle it surfaces at 
 ## Review of steps 1 to 3 against the accepted M1-C (2026-12-08)
 `netguard` and `hostname` on this branch equal `a45c846`.
 
-**M1D-R01 (open, fix before step 4).** The supervisor never reads `Handle.Err()`. A check
+**M1D-R01 (fixed 2026-12-08).** The supervisor never reads `Handle.Err()`. A check
 whose handle was refused, and which ignores the error, is reported with the state it
 claims. Reproduced with the real guard: a query the handle did not grant, then PASS, gave
 PASS. ADR-0011 says the refusal fails the check. No traffic is involved and no check ships
-yet. The fix must also change the test double, whose zero handle always reports an error.
+yet. Now such a check is ERROR `refused` and its findings are dropped. Remaining:
 Expiry noticed by the other path of IG-M1C-F01 would still not mark the handle.
 
 ## Changes to existing safeguards
