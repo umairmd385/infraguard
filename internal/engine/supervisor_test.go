@@ -241,3 +241,15 @@ func TestPlanAndSettingsAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// The deadline is read from the clock too: a result can arrive after it and
+// before the context's timer has acted.
+func TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs(t *testing.T) {
+	s, _ := supervisor(map[string]Check{"a": fake(passing)})
+	s.CheckTimeout = time.Hour
+	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	got, _ := s.Run(context.Background(), planned("a"))
+	if !slices.Equal(states(got), []string{"a=ERROR timeout"}) {
+		t.Fatal(states(got))
+	}
+}

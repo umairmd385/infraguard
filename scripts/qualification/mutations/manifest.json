@@ -865,11 +865,11 @@
       "milestone": "M1-D",
       "invariant": "a result after the check deadline is not believed",
       "file": "internal/engine/supervisor.go",
-      "original": "case cctx.Err() != nil:",
-      "mutated": "case cctx.Err() != nil && r.result.State == \"\":",
-      "detecting_test": "TestCheckDeadline",
+      "original": "case cctx.Err() != nil || s.expired(cctx):",
+      "mutated": "case cctx.Err() != nil:",
+      "detecting_test": "TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs",
       "detecting_package": "./internal/engine/...",
-      "expected_failure_mode": "a late PASS is accepted"
+      "expected_failure_mode": "a result past the deadline is believed"
     },
     {
       "id": "M1D-CANCEL-DISCARD",

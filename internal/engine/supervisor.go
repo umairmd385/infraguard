@@ -34,6 +34,8 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
+	now func() time.Time // nil: the clock; replaced only by tests
+
 	mu        sync.Mutex
 	collector findings.Collector
 	omitted   int // beyond a single check's limit
@@ -130,7 +132,7 @@ func (s *Supervisor) one(ctx context.Context, p planner.Check) (c findings.Check
 		return end(findings.Error, "panic")
 	case ctx.Err() != nil:
 		return end(findings.Error, "cancelled")
-	case cctx.Err() != nil:
+	case cctx.Err() != nil || s.expired(cctx):
 		return end(findings.Error, "timeout")
 	case r.err != nil:
 		return end(findings.Error, "failed")
@@ -138,6 +140,16 @@ func (s *Supervisor) one(ctx context.Context, p planner.Check) (c findings.Check
 		return end(findings.Error, "invalid_result")
 	}
 	return end(r.result.State, r.result.Reason)
+}
+
+// expired reads the deadline against the clock.
+func (s *Supervisor) expired(ctx context.Context) bool {
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !now().Before(deadline)
 }
 
 func (s *Supervisor) failed() {
