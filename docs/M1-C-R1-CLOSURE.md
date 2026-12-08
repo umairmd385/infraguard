@@ -63,3 +63,8 @@ https://github.com/umairmd385/infraguard/actions/runs/48012414758
   "xn--0-0hc", which it then refused. Code unchanged since before M1-C. By reading the
   callers it failed closed (later components canonicalise again and refuse); not tested end
   to end. Fixed: the result must convert to itself. Test, corpus entry and mutation added.
+
+## Third CI qualification (2026-12-08), commit `a45c846`
+`ci` (run 48028662122) and `qualify` (run 48033565502) passed on amd64 and arm64.
+Details: `M1-C-ACCEPTANCE-REQUEST.md`. Hostname analysis: `M1-C-HOSTNAME-ANALYSIS.md`.
+

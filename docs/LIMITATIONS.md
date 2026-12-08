@@ -110,3 +110,5 @@ None open. Approved by the owner 2026-12-04:
   (M2) must not treat them as the named header.
 - Each `Check()` re-reads the authorization files, and an open guard does so every 500 ms.
 - The import rule and the unexported test settings are development safeguards, not a sandbox.
+- IG-M1C-F01 (low): a handle expiring between checks is refused, but the "expired" refusal
+  record and the failed-handle state are not guaranteed. To be fixed before M2.

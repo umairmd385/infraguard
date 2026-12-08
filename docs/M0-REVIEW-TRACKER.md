@@ -134,3 +134,8 @@ then fixed). Unit, race, vet and 29 authorization plus 9 M1-A mutations passed.
 Reviewed package: `6ece313`. The reviewer verified the archive and 132 manifest entries and
 inspected relevant source, and **did not run the Go tests**. Fuzzing was not repeated for
 the follow-up. M1-E is authorised; M1-C, M1-D, M1-Q and later are not.
+
+## M1-C (2026-12-08)
+Accepted by the owner after independent review of `a45c846`. Open: IG-M1C-F01 (low), due
+before M2. M1-E-R2 findings IG-R2-01 to 03: closure verified by the same review.
+M1-D resumed. M1-Q, M2 and production: not authorised.
