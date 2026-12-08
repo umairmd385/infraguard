@@ -320,6 +320,10 @@ Owner decision: "Approve all four": D-1 no network traffic in M1-D; D-2 narrow
 `Guard.AddEvidence` and `Guard.Publish`; D-3 no `audit --activity`; D-4 `audit` refuses an
 unusable report directory. Step 2 authorised. No acceptance is recorded.
 
+## M1-D step 3 authorisation (2026-12-08)
+
+Owner decision: "Start step 3". No acceptance of M1-D or of any step is recorded.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

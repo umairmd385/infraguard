@@ -1,0 +1,203 @@
+//go:build linux
+
+// The supervisor over the real authorization, guard and ledger. The only
+// traffic is DNS to a resolver on loopback that never answers.
+package engine_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/engine"
+	"example.invalid/infraguard/internal/netguard"
+	"example.invalid/infraguard/internal/planner"
+	"example.invalid/infraguard/internal/store"
+)
+
+type real struct {
+	run     *authz.Run
+	guard   *netguard.Guard
+	config  string
+	ledger  string
+	queries atomic.Int32
+}
+
+// open builds a run granted until notAfter, with its own report directory.
+func open(t *testing.T, notAfter time.Time) *real {
+	t.Helper()
+	r := &real{}
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			if _, _, err := silent.ReadFrom(buf); err != nil {
+				return
+			}
+			r.queries.Add(1)
+		}
+	}()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := []byte("approved\n")
+	sum := sha256.Sum256(doc)
+	grants := `version: 1
+grants:
+  - id: GR-1
+    activity: baseline
+    network: private
+    assets: [a.example.com, b.example.com, c.example.com]
+    cidrs: [10.0.0.0/24]
+    activities: [private-baseline]
+    not_before: ` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `
+    not_after: ` + notAfter.UTC().Format(time.RFC3339) + `
+    approved_by: Name
+    reference: T-1
+    document: a.txt
+    document_sha256: ` + hex.EncodeToString(sum[:]) + "\n"
+	r.config = filepath.Join(dir, "c.yaml")
+	config := `version: 1
+project: {name: p, environment: e}
+scope: {domains: [a.example.com, b.example.com, c.example.com]}
+assessment: {activity: baseline, network: private, modules: [dns], dns_timeout: 10s}
+authorization: {grants_file: grants.yaml, grant_id: GR-1}
+dns: {resolver: "` + silent.LocalAddr().String() + `"}
+`
+	if err := errors.Join(os.Chmod(dir, 0o700),
+		os.WriteFile(filepath.Join(dir, "a.txt"), doc, 0o600),
+		os.WriteFile(filepath.Join(dir, "grants.yaml"), []byte(grants), 0o600),
+		os.WriteFile(r.config, []byte(config), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if r.run, err = authz.Open(t.Context(), r.config, authz.SystemClock()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.run.Cancel)
+	root := filepath.Join(dir, "reports")
+	r.guard, err = netguard.Open(r.run, root)
+	if errors.Is(err, store.ErrFilesystem) {
+		t.Skipf("no qualified filesystem here: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.guard.Close)
+	r.ledger = filepath.Join(root, r.run.RunID(), "audit.jsonl")
+	return r
+}
+
+// query asks the silent resolver, so it is in flight until something stops it.
+type query struct {
+	guard  *netguard.Guard
+	before func()
+}
+
+func (query) Version() string                 { return "1" }
+func (query) Operations(name string) []string { return []string{"dns:" + name + ":A"} }
+func (q query) Run(ctx context.Context, h netguard.Handle, name string) (engine.Result, error) {
+	if q.before != nil {
+		q.before()
+	}
+	_, err := q.guard.Query(ctx, h, name, "A")
+	return engine.Result{State: "UNKNOWN"}, err
+}
+
+func (r *real) audit(ctx context.Context, before func()) (engine.Results, error) {
+	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
+		Checks: map[string]engine.Check{"dns.resolution": query{r.guard, before}}}
+	return s.Run(ctx, planner.Build(r.run).Checks)
+}
+
+func states(r engine.Results) []string {
+	var out []string
+	for _, c := range r.Checks {
+		out = append(out, string(c.State)+" "+c.Reason)
+	}
+	return out
+}
+
+// AT-03, AT-22, N37: whatever ends the run, the check in flight is interrupted
+// within a second, nothing more starts and nothing more is sent.
+func TestRunEndingStopsTheAudit(t *testing.T) {
+	stopped := []string{"ERROR cancelled", "SKIPPED cancelled", "SKIPPED cancelled"}
+	for _, how := range []string{"cancelled", "revoked", "expired"} {
+		t.Run(how, func(t *testing.T) {
+			notAfter := time.Now().Add(time.Hour)
+			if how == "expired" {
+				notAfter = time.Now().Add(3 * time.Second).Truncate(time.Second)
+			}
+			r := open(t, notAfter)
+			before := runtime.NumGoroutine()
+			end := notAfter
+			switch how {
+			case "cancelled":
+				end = time.Now().Add(300 * time.Millisecond)
+				defer time.AfterFunc(300*time.Millisecond, r.run.Cancel).Stop()
+			case "revoked":
+				end = time.Now().Add(300 * time.Millisecond)
+				defer time.AfterFunc(300*time.Millisecond, func() { _ = os.WriteFile(r.config, []byte("changed"), 0o600) }).Stop()
+			}
+			got, err := r.audit(r.run.Context(), nil)
+			late := time.Since(end)
+			if err != nil || !got.Aborted || !slices.Equal(states(got), stopped) || late < 0 || late > time.Second {
+				t.Fatalf("%v aborted=%v %v, %v after the run stopped", err, got.Aborted, states(got), late)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if n := r.queries.Load(); n != 1 {
+				t.Errorf("%d queries", n)
+			}
+			for i := 0; runtime.NumGoroutine() > before && i < 100; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if n := runtime.NumGoroutine() - before; n > 0 {
+				t.Errorf("%d goroutines left", n)
+			}
+		})
+	}
+}
+
+// The real ledger becoming unable to grow: nothing is sent and the run aborts.
+func TestStorageFailureAbortsTheAudit(t *testing.T) {
+	signal.Ignore(syscall.SIGXFSZ)
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() { _ = unix.Setrlimit(unix.RLIMIT_FSIZE, &old) }
+	defer restore()
+	r := open(t, time.Now().Add(time.Hour))
+	got, err := r.audit(r.run.Context(), func() {
+		info, err := os.Stat(r.ledger)
+		if err == nil {
+			err = unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: uint64(info.Size()), Max: old.Max})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	restore()
+	want := []string{"ERROR failed", "ERROR guard", "SKIPPED cancelled"}
+	if err != nil || !got.Aborted || !slices.Equal(states(got), want) || r.queries.Load() != 0 {
+		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
+	}
+}

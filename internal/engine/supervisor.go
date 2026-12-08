@@ -43,20 +43,23 @@ type Supervisor struct {
 }
 
 // Run accounts for every planned check, in plan order. ctx ends with the run:
-// its timeout, a signal, revocation or storage failure. The caller sets
-// MinRatio on the results.
+// its timeout, a signal, expiry or revocation. A guard that can no longer grant
+// anything, as after a storage failure, also ends it. The caller sets MinRatio
+// on the results.
 func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, error) {
 	if len(plan) > MaxChecks || s.Concurrency < 1 || s.Concurrency > maxConcurrency || s.CheckTimeout <= 0 {
 		return Results{}, ErrPlan
 	}
 	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
+	ctx, abort := context.WithCancel(ctx)
+	defer abort()
 	out := make([]findings.Check, len(plan))
 	queue := make(chan int, maxQueue)
 	var workers sync.WaitGroup
 	for range s.Concurrency {
 		workers.Go(func() {
 			for i := range queue {
-				out[i] = s.one(ctx, plan[i])
+				out[i] = s.one(ctx, abort, plan[i])
 			}
 		})
 	}
@@ -79,7 +82,7 @@ type returned struct {
 }
 
 // one runs a planned check and decides its state. It never fails to return one.
-func (s *Supervisor) one(ctx context.Context, p planner.Check) (c findings.Check) {
+func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planner.Check) (c findings.Check) {
 	c = findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory}
 	end := func(state findings.State, reason string) findings.Check {
 		c.State, c.Reason = state, reason
@@ -101,8 +104,12 @@ func (s *Supervisor) one(ctx context.Context, p planner.Check) (c findings.Check
 	}
 	c.Version = check.Version()
 	h, err := s.Guard.Issue(p.ID, p.Target, check.Operations(p.Target)...)
-	if err != nil {
+	switch {
+	case errors.Is(err, netguard.ErrRefused):
 		return end(findings.Error, "refused")
+	case err != nil:
+		abort() // nothing further can be granted or recorded
+		return end(findings.Error, "guard")
 	}
 	defer s.Guard.Release(h) // also stops whatever the check left in flight
 

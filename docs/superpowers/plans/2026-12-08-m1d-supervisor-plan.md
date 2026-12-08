@@ -1,6 +1,6 @@
 # M1-D: assessment supervisor, implementation plan (draft 1)
 Status: **started 2026-12-08 on branch `m1-d/supervisor`, by owner decision**, while M1-C
-qualification is pending. Steps 1 and 2 done. D-1 to D-4 approved as recommended
+qualification is pending. Steps 1 to 3 done. D-1 to D-4 approved as recommended
 (2026-12-08); D-1 alternative not taken.
 M1-D is not accepted, is not linked into the command, and does not merge before M1-C is
 accepted.
@@ -70,6 +70,12 @@ combination tested.
 | 4 | Report assembly and publication (D-2) | Report passes `Validate`, `Decode`, `Inspect`; resolver and trust store recorded |
 | 5 | `audit` command, signals, summary | Built-binary tests for each exit code and both signals |
 | 6 | Boundary and qualification | Mutation per rule; amd64 and arm64 CI; measurements below |
+
+## Step notes
+Step 3: cancel, revocation and expiry were tested with the real guard and ledger, one
+repetition per run; the 100-repetition measurement is step 6. A storage failure is noticed
+when the guard is next asked for a handle; after the last handle it surfaces at publication
+(step 4). Signals are step 5. These tests skip without a qualified filesystem.
 
 ## Changes to existing safeguards
 - `cmd/infraguard/main_test.go` bans `net` in the binary. Linking `netguard` breaks it

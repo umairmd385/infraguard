@@ -253,3 +253,57 @@ func TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs(t *testing.T) {
 		t.Fatal(states(got))
 	}
 }
+
+// A guard that can no longer grant anything (storage failed, run over, closed)
+// ends the run; a refusal of one operation does not.
+func TestGuardFailureAbortsAndStopsWhatIsInFlight(t *testing.T) {
+	var cancelled atomic.Bool
+	started := make(chan struct{})
+	s, g := supervisor(map[string]Check{
+		"slow": fake(func(ctx context.Context, _ string) (Result, error) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				cancelled.Store(true)
+			case <-time.After(2 * time.Second):
+			}
+			return Result{State: findings.Pass}, nil
+		}),
+		"next": fake(passing), "later": fake(passing),
+	})
+	s.CheckTimeout = 5 * time.Second
+	s.Guard = &failingGuard{fakeGuard: g, from: "next", wait: started, err: errors.New("storage write failed")}
+	start := time.Now()
+	got, err := s.Run(context.Background(), planned("slow", "next", "later"))
+	want := []string{"slow=ERROR cancelled", "next=ERROR guard", "later=SKIPPED cancelled"}
+	if err != nil || !got.Aborted || !cancelled.Load() || time.Since(start) > time.Second {
+		t.Fatalf("%v aborted=%v cancelled=%v after %v: %v", err, got.Aborted, cancelled.Load(), time.Since(start), states(got))
+	}
+	if !slices.Equal(states(got), want) {
+		t.Fatal(states(got))
+	}
+}
+
+func TestRefusalDoesNotAbort(t *testing.T) {
+	s, g := supervisor(map[string]Check{"a": fake(passing), "b": fake(passing)})
+	g.refuse = true
+	got, _ := s.Run(context.Background(), planned("a", "b"))
+	if got.Aborted || !slices.Equal(states(got), []string{"a=ERROR refused", "b=ERROR refused"}) {
+		t.Fatal(got.Aborted, states(got))
+	}
+}
+
+type failingGuard struct {
+	*fakeGuard
+	from string
+	wait chan struct{}
+	err  error
+}
+
+func (g *failingGuard) Issue(check, asset string, ops ...string) (netguard.Handle, error) {
+	if check == g.from {
+		<-g.wait
+		return netguard.Handle{}, g.err
+	}
+	return g.fakeGuard.Issue(check, asset, ops...)
+}

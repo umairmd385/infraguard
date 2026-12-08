@@ -936,6 +936,17 @@
       "detecting_test": "TestPanicIsAnErrorAndAnInternalFailure",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "the run is not marked failed"
+    },
+    {
+      "id": "M1D-GUARD-ABORT",
+      "milestone": "M1-D",
+      "invariant": "a guard that can no longer grant ends the run",
+      "file": "internal/engine/supervisor.go",
+      "original": "abort() // nothing further can be granted or recorded",
+      "mutated": "_ = abort",
+      "detecting_test": "TestGuardFailureAbortsAndStopsWhatIsInFlight",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "the run carries on after a storage failure"
     }
   ]
 }
