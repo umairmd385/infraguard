@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/findings"
 	"example.invalid/infraguard/internal/planner"
 	"example.invalid/infraguard/internal/store"
 )
@@ -30,6 +31,8 @@ type ledger interface {
 	Audit(typ string, data map[string]string) error
 	Context() context.Context
 	Err() error
+	AddEvidence(findings.Evidence) error
+	Publish(findings.Report) (string, error)
 	Close() error
 }
 

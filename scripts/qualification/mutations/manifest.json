@@ -969,6 +969,39 @@
       "detecting_test": "TestRefusedUseOfAHandleFailsTheCheck",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a refused check is reported as PASS"
+    },
+    {
+      "id": "M1D-PUBLISH-RECHECK",
+      "milestone": "M1-D",
+      "invariant": "a run revoked before publication cannot be published as complete",
+      "file": "internal/netguard/publish.go",
+      "original": "_ = g.run.Check() //",
+      "mutated": "_ = g.run //",
+      "detecting_test": "TestRevocationBeforePublicationRefusesACompleteReport",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a revoked run is published as complete"
+    },
+    {
+      "id": "M1D-PUBLISH-RESOLVER",
+      "milestone": "M1-D",
+      "invariant": "the report names the resolver the guard used",
+      "file": "internal/netguard/publish.go",
+      "original": "rep.Resolver, rep.TrustStore = g.resolver.String(), \"system\"",
+      "mutated": "rep.TrustStore = \"system\"",
+      "detecting_test": "TestPublishedReportVerifies",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "the caller's resolver is published"
+    },
+    {
+      "id": "M1D-POLICY-RATIO",
+      "milestone": "M1-D",
+      "invariant": "coverage is judged by the run's own threshold",
+      "file": "internal/engine/report.go",
+      "original": "r.MinRatio = policy.MinConclusiveRatio",
+      "mutated": "r.MinRatio = 0",
+      "detecting_test": "TestCoverageThresholdComesFromTheRunsPolicy",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "half-covered runs are called sufficient"
     }
   ]
 }

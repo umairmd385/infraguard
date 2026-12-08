@@ -1,6 +1,6 @@
 # M1-D: assessment supervisor, implementation plan (draft 1)
 Status: **started 2026-12-08 on branch `m1-d/supervisor`, by owner decision**, while M1-C
-qualification is pending. Steps 1 to 3 done. D-1 to D-4 approved as recommended
+qualification is pending. Steps 1 to 4 done. D-1 to D-4 approved as recommended
 (2026-12-08); D-1 alternative not taken.
 M1-C was accepted on 2026-12-08 (`a45c846`). M1-D is not accepted and is not linked into
 the command.
@@ -76,6 +76,14 @@ Step 3: cancel, revocation and expiry were tested with the real guard and ledger
 repetition per run; the 100-repetition measurement is step 6. A storage failure is noticed
 when the guard is next asked for a handle; after the last handle it surfaces at publication
 (step 4). Signals are step 5. These tests skip without a qualified filesystem.
+
+Step 4: `engine.Assemble` builds the report; `netguard/publish.go` adds `AddEvidence` and
+`Publish` (D-2), the only change to accepted M1-C code besides two methods on its internal
+storage interface. `Publish` re-reads authorization and records the guard's own resolver
+and trust store ("system"; the bundle is still not identified). No check produces separate
+evidence before M2. **For step 5:** a complete report refused with `ErrNotComplete` must be
+published again as aborted; and a report over 64 MiB is cut to a summary by the storage, so
+the exit code must follow the published report, not the earlier summary.
 
 ## Review of steps 1 to 3 against the accepted M1-C (2026-12-08)
 `netguard` and `hostname` on this branch equal `a45c846`.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/findings"
 	"example.invalid/infraguard/internal/store"
 )
 
@@ -28,6 +29,10 @@ type fakeStore struct {
 	transports []string                     // one per datagram or connection intended
 	full       error                        // the next append fails while the store still looks healthy
 }
+
+// Publication is tested over the real store, in the engine package.
+func (f *fakeStore) AddEvidence(findings.Evidence) error     { return f.fail }
+func (f *fakeStore) Publish(findings.Report) (string, error) { return "", f.fail }
 
 func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	if f.slow != nil {
