@@ -1,0 +1,180 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/netguard"
+	"example.invalid/infraguard/internal/planner"
+)
+
+// RESOURCE-LIMITS.
+const (
+	MaxChecks      = 30000
+	maxQueue       = 100
+	maxConcurrency = 10
+)
+
+// ErrPlan reports a plan or settings outside the limits; nothing was run.
+var ErrPlan = errors.New("plan or supervisor settings are outside the limits")
+
+// Guard grants and withdraws permission. *netguard.Guard is the real one.
+type Guard interface {
+	Issue(check, asset string, ops ...string) (netguard.Handle, error)
+	Release(netguard.Handle)
+}
+
+// Supervisor runs a plan.
+type Supervisor struct {
+	Guard        Guard
+	Checks       map[string]Check // by ID; a missing one is not implemented
+	Concurrency  int
+	CheckTimeout time.Duration
+
+	mu        sync.Mutex
+	collector findings.Collector
+	omitted   int // beyond a single check's limit
+	internal  bool
+}
+
+// Run accounts for every planned check, in plan order. ctx ends with the run:
+// its timeout, a signal, revocation or storage failure. The caller sets
+// MinRatio on the results.
+func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, error) {
+	if len(plan) > MaxChecks || s.Concurrency < 1 || s.Concurrency > maxConcurrency || s.CheckTimeout <= 0 {
+		return Results{}, ErrPlan
+	}
+	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
+	out := make([]findings.Check, len(plan))
+	queue := make(chan int, maxQueue)
+	var workers sync.WaitGroup
+	for range s.Concurrency {
+		workers.Go(func() {
+			for i := range queue {
+				out[i] = s.one(ctx, plan[i])
+			}
+		})
+	}
+	for i := range plan {
+		queue <- i // blocks when the queue is full
+	}
+	close(queue)
+	workers.Wait()
+
+	omitted := s.collector.Omitted()
+	omitted.Findings += s.omitted
+	return Results{Checks: out, Findings: s.collector.Findings(), Omitted: omitted,
+		Aborted: ctx.Err() != nil, Internal: s.internal}, nil
+}
+
+type returned struct {
+	result   Result
+	err      error
+	panicked bool
+}
+
+// one runs a planned check and decides its state. It never fails to return one.
+func (s *Supervisor) one(ctx context.Context, p planner.Check) (c findings.Check) {
+	c = findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory}
+	end := func(state findings.State, reason string) findings.Check {
+		c.State, c.Reason = state, reason
+		return c
+	}
+	defer func() {
+		// The panic value may contain input, so it is not kept.
+		if recover() != nil {
+			s.failed()
+			c = end(findings.Error, "panic")
+		}
+	}()
+	if ctx.Err() != nil {
+		return end(findings.Skipped, "cancelled")
+	}
+	check, ok := s.Checks[p.ID]
+	if !ok {
+		return end(findings.Skipped, "not_implemented")
+	}
+	c.Version = check.Version()
+	h, err := s.Guard.Issue(p.ID, p.Target, check.Operations(p.Target)...)
+	if err != nil {
+		return end(findings.Error, "refused")
+	}
+	defer s.Guard.Release(h) // also stops whatever the check left in flight
+
+	cctx, cancel := context.WithTimeout(ctx, s.CheckTimeout)
+	defer cancel()
+	// A goroutine of its own, so that a check that ignores its context cannot
+	// hold the run. Releasing its handle leaves it no way to the network.
+	done := make(chan returned, 1)
+	go func() {
+		var r returned
+		defer func() {
+			if recover() != nil {
+				r.panicked = true
+			}
+			done <- r
+		}()
+		r.result, r.err = check.Run(cctx, h, p.Target)
+	}()
+	var r returned
+	select {
+	case r = <-done:
+	case <-cctx.Done():
+	}
+	switch {
+	case r.panicked:
+		s.failed()
+		return end(findings.Error, "panic")
+	case ctx.Err() != nil:
+		return end(findings.Error, "cancelled")
+	case cctx.Err() != nil:
+		return end(findings.Error, "timeout")
+	case r.err != nil:
+		return end(findings.Error, "failed")
+	case !s.accept(p, r.result):
+		return end(findings.Error, "invalid_result")
+	}
+	return end(r.result.State, r.result.Reason)
+}
+
+func (s *Supervisor) failed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.internal = true
+}
+
+// accept checks what a check claims and, only if all of it holds, keeps its
+// findings.
+func (s *Supervisor) accept(p planner.Check, r Result) bool {
+	switch r.State {
+	case findings.Pass, findings.Unknown:
+		return len(r.Findings) == 0
+	case findings.NotApplicable:
+		return len(r.Findings) == 0 && findings.NotApplicableReason(r.Reason)
+	case findings.Fail, findings.Warning:
+	default:
+		return false
+	}
+	if len(r.Findings) == 0 {
+		return false
+	}
+	var trial findings.Collector // validity, duplicates and the per-check limit
+	for _, f := range r.Findings {
+		if f.CheckID != p.ID || f.Asset.Name != p.Target {
+			return false
+		}
+		if err := trial.Add(f); err != nil && !errors.Is(err, findings.ErrOmitted) {
+			return false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.omitted += trial.Omitted().Findings
+	for _, f := range trial.Findings() {
+		_ = s.collector.Add(f) // over a run limit: counted by the collector
+	}
+	return true
+}

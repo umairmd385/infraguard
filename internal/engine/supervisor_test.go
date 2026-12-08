@@ -1,0 +1,243 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/netguard"
+	"example.invalid/infraguard/internal/planner"
+)
+
+type fakeGuard struct {
+	mu               sync.Mutex
+	issued, released []string
+	refuse           bool
+}
+
+func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refuse {
+		return netguard.Handle{}, netguard.ErrRefused
+	}
+	g.issued = append(g.issued, check+" "+asset+" "+ops[0])
+	return netguard.Handle{}, nil
+}
+
+func (g *fakeGuard) Release(netguard.Handle) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.released = append(g.released, "")
+}
+
+type fake func(ctx context.Context, target string) (Result, error)
+
+func (fake) Version() string              { return "1" }
+func (fake) Operations(t string) []string { return []string{"dns:" + t + ":A"} }
+func (f fake) Run(ctx context.Context, _ netguard.Handle, target string) (Result, error) {
+	return f(ctx, target)
+}
+
+func passing(context.Context, string) (Result, error) { return Result{State: findings.Pass}, nil }
+
+func planned(ids ...string) []planner.Check {
+	var out []planner.Check
+	for _, id := range ids {
+		out = append(out, planner.Check{ID: id, Module: "dns", Target: "app.example.com", Mandatory: true})
+	}
+	return out
+}
+
+func found(t *testing.T, id, target, key string) findings.Finding {
+	t.Helper()
+	f, err := findings.New(findings.Input{CheckID: id, CheckVersion: "1",
+		Asset: findings.Asset{Kind: "domain", Name: target}, Key: key, State: findings.Fail,
+		Severity: "high", Confidence: "high", Title: "t", Remediation: findings.Remediation{General: "g"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func supervisor(checks map[string]Check) (*Supervisor, *fakeGuard) {
+	g := &fakeGuard{}
+	return &Supervisor{Guard: g, Checks: checks, Concurrency: 2, CheckTimeout: time.Second}, g
+}
+
+func states(r Results) []string {
+	var out []string
+	for _, c := range r.Checks {
+		out = append(out, c.ID+"="+string(c.State)+" "+c.Reason)
+	}
+	return out
+}
+
+// Every planned check is in the results once, in plan order, whatever happened.
+func TestEveryPlannedCheckIsAccountedFor(t *testing.T) {
+	bad := found(t, "other", "app.example.com", "k")
+	s, g := supervisor(map[string]Check{
+		"pass":  fake(passing),
+		"error": fake(func(context.Context, string) (Result, error) { return Result{State: findings.Pass}, errors.New("x") }),
+		"na": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.NotApplicable, Reason: "no_mx"}, nil
+		}),
+		"badna": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.NotApplicable, Reason: "timed out"}, nil
+		}),
+		"skip": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.Skipped, Reason: "r"}, nil
+		}),
+		"zero":   fake(func(context.Context, string) (Result, error) { return Result{}, nil }),
+		"nofind": fake(func(context.Context, string) (Result, error) { return Result{State: findings.Fail}, nil }),
+		"foreign": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.Fail, Findings: []findings.Finding{bad}}, nil
+		}),
+		"onpass": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.Pass, Findings: []findings.Finding{bad}}, nil
+		}),
+	})
+	got, err := s.Run(context.Background(), planned("pass", "error", "na", "badna", "skip", "zero", "nofind", "foreign", "onpass", "absent"))
+	want := []string{"pass=PASS ", "error=ERROR failed", "na=NOT_APPLICABLE no_mx", "badna=ERROR invalid_result",
+		"skip=ERROR invalid_result", "zero=ERROR invalid_result", "nofind=ERROR invalid_result",
+		"foreign=ERROR invalid_result", "onpass=ERROR invalid_result", "absent=SKIPPED not_implemented"}
+	if err != nil || !slices.Equal(states(got), want) || got.Internal || got.Aborted || len(got.Findings) != 0 {
+		t.Fatalf("%v %v %+v", err, states(got), got)
+	}
+	// A check that is not implemented is given nothing.
+	if len(g.issued) != 9 || len(g.released) != 9 {
+		t.Errorf("issued %d released %d", len(g.issued), len(g.released))
+	}
+	if !got.Checks[0].Mandatory || got.Checks[0].Version != "1" || got.Checks[0].Target != "app.example.com" {
+		t.Errorf("%+v", got.Checks[0])
+	}
+}
+
+func TestFindingsAreKeptWithinLimitsAndTheRestCounted(t *testing.T) {
+	s, _ := supervisor(map[string]Check{"many": fake(func(_ context.Context, target string) (Result, error) {
+		r := Result{State: findings.Fail}
+		for i := range findings.MaxFindingsPerCheck + 3 {
+			r.Findings = append(r.Findings, found(t, "many", target, strconv.Itoa(i)))
+		}
+		return r, nil
+	})})
+	got, err := s.Run(context.Background(), planned("many"))
+	if err != nil || got.Checks[0].State != findings.Fail || len(got.Findings) != findings.MaxFindingsPerCheck || got.Omitted.Findings != 3 {
+		t.Fatalf("%v %d %+v", states(got), len(got.Findings), got.Omitted)
+	}
+}
+
+func TestRefusedHandleIsAnErrorAndNothingRuns(t *testing.T) {
+	var ran atomic.Bool
+	s, g := supervisor(map[string]Check{"a": fake(func(context.Context, string) (Result, error) {
+		ran.Store(true)
+		return Result{State: findings.Pass}, nil
+	})})
+	g.refuse = true
+	got, _ := s.Run(context.Background(), planned("a"))
+	if ran.Load() || !slices.Equal(states(got), []string{"a=ERROR refused"}) {
+		t.Fatal(ran.Load(), states(got))
+	}
+}
+
+func TestPanicIsAnErrorAndAnInternalFailure(t *testing.T) {
+	s, g := supervisor(map[string]Check{"boom": fake(func(context.Context, string) (Result, error) { panic("secret") }), "ok": fake(passing)})
+	got, err := s.Run(context.Background(), planned("boom", "ok"))
+	if err != nil || !got.Internal || !slices.Equal(states(got), []string{"boom=ERROR panic", "ok=PASS "}) || len(g.released) != 2 {
+		t.Fatalf("%v %v %+v", err, states(got), got)
+	}
+}
+
+// A check that overruns is ERROR, even if it ignores its context and later
+// claims to have passed.
+func TestCheckDeadline(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	s, g := supervisor(map[string]Check{
+		"polite": fake(func(ctx context.Context, _ string) (Result, error) {
+			<-ctx.Done()
+			return Result{State: findings.Pass}, nil
+		}),
+		"deaf": fake(func(context.Context, string) (Result, error) { <-release; return Result{State: findings.Pass}, nil }),
+	})
+	s.CheckTimeout = 50 * time.Millisecond
+	start := time.Now()
+	got, _ := s.Run(context.Background(), planned("polite", "deaf"))
+	if !slices.Equal(states(got), []string{"polite=ERROR timeout", "deaf=ERROR timeout"}) || got.Aborted ||
+		time.Since(start) > time.Second || len(g.released) != 2 {
+		t.Fatal(states(got), time.Since(start), len(g.released))
+	}
+}
+
+func TestConcurrencyIsNeverExceeded(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		var running, most atomic.Int32
+		s, _ := supervisor(map[string]Check{})
+		var ids []string
+		for i := range 250 { // more than the queue holds
+			id := "c" + strconv.Itoa(i)
+			ids = append(ids, id)
+			s.Checks[id] = fake(func(context.Context, string) (Result, error) {
+				n := running.Add(1)
+				for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+				}
+				time.Sleep(time.Millisecond)
+				running.Add(-1)
+				return Result{State: findings.Pass}, nil
+			})
+		}
+		s.Concurrency = limit
+		before := runtime.NumGoroutine()
+		got, err := s.Run(context.Background(), planned(ids...))
+		if err != nil || len(got.Checks) != 250 || most.Load() != int32(limit) {
+			t.Fatalf("limit %d: %d at once, %d results, %v", limit, most.Load(), len(got.Checks), err)
+		}
+		for i := 0; runtime.NumGoroutine() > before && i < 100; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if n := runtime.NumGoroutine() - before; n > 0 {
+			t.Errorf("%d goroutines left", n)
+		}
+	}
+}
+
+// When the run ends, nothing more starts and nothing in flight is believed.
+func TestEndedRunStopsSchedulingAndDiscardsLateResults(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var ran atomic.Int32
+	s, g := supervisor(map[string]Check{
+		"a": fake(func(context.Context, string) (Result, error) {
+			ran.Add(1)
+			cancel()
+			return Result{State: findings.Pass}, nil
+		}),
+		"b": fake(passing), "c": fake(passing),
+	})
+	s.Concurrency = 1
+	got, err := s.Run(ctx, planned("a", "b", "c"))
+	want := []string{"a=ERROR cancelled", "b=SKIPPED cancelled", "c=SKIPPED cancelled"}
+	if err != nil || !got.Aborted || !slices.Equal(states(got), want) || len(g.issued) != 1 {
+		t.Fatalf("%v %v issued=%d", err, states(got), len(g.issued))
+	}
+}
+
+func TestPlanAndSettingsAreBounded(t *testing.T) {
+	s, _ := supervisor(nil)
+	if _, err := s.Run(context.Background(), make([]planner.Check, MaxChecks+1)); !errors.Is(err, ErrPlan) {
+		t.Error(err)
+	}
+	for _, change := range []func(){func() { s.Concurrency = 0 }, func() { s.Concurrency = 11 }, func() { s.CheckTimeout = 0 }} {
+		s, _ = supervisor(nil)
+		change()
+		if _, err := s.Run(context.Background(), planned("a")); !errors.Is(err, ErrPlan) {
+			t.Error(err)
+		}
+	}
+}

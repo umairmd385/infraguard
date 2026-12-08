@@ -15,6 +15,7 @@ type Results struct {
 	Omitted  findings.Omitted
 	MinRatio float64 // policy.min_conclusive_ratio
 	Aborted  bool    // cancelled, revoked, expired or an internal failure
+	Internal bool    // a check panicked: exit 1
 }
 
 // Summary is the three dimensions of ADR-0008.

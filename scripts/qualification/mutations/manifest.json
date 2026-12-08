@@ -859,6 +859,83 @@
       "detecting_test": "TestExitCodePrecedence",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "low confidence fails the run"
+    },
+    {
+      "id": "M1D-TIMEOUT-DISCARD",
+      "milestone": "M1-D",
+      "invariant": "a result after the check deadline is not believed",
+      "file": "internal/engine/supervisor.go",
+      "original": "case cctx.Err() != nil:",
+      "mutated": "case cctx.Err() != nil && r.result.State == \"\":",
+      "detecting_test": "TestCheckDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a late PASS is accepted"
+    },
+    {
+      "id": "M1D-CANCEL-DISCARD",
+      "milestone": "M1-D",
+      "invariant": "a result after the run ends is not believed",
+      "file": "internal/engine/supervisor.go",
+      "original": "case ctx.Err() != nil:\n\t\treturn end(findings.Error, \"cancelled\")",
+      "mutated": "case ctx.Err() != nil && r.err != nil:\n\t\treturn end(findings.Error, \"cancelled\")",
+      "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a late PASS is accepted"
+    },
+    {
+      "id": "M1D-RELEASE",
+      "milestone": "M1-D",
+      "invariant": "a handle is released when its check ends",
+      "file": "internal/engine/supervisor.go",
+      "original": "defer s.Guard.Release(h) // also stops whatever the check left in flight",
+      "mutated": "_ = h",
+      "detecting_test": "TestEveryPlannedCheckIsAccountedFor",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "handles stay open"
+    },
+    {
+      "id": "M1D-CONCURRENCY",
+      "milestone": "M1-D",
+      "invariant": "no more than the configured checks run at once",
+      "file": "internal/engine/supervisor.go",
+      "original": "for range s.Concurrency {",
+      "mutated": "for range maxConcurrency {",
+      "detecting_test": "TestConcurrencyIsNeverExceeded",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "more run at once"
+    },
+    {
+      "id": "M1D-NA-LISTED",
+      "milestone": "M1-D",
+      "invariant": "a check may claim not applicable only with a listed reason",
+      "file": "internal/engine/supervisor.go",
+      "original": "return len(r.Findings) == 0 && findings.NotApplicableReason(r.Reason)",
+      "mutated": "return len(r.Findings) == 0",
+      "detecting_test": "TestEveryPlannedCheckIsAccountedFor",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "any reason is accepted"
+    },
+    {
+      "id": "M1D-FINDING-OWNER",
+      "milestone": "M1-D",
+      "invariant": "a check reports only on its own target",
+      "file": "internal/engine/supervisor.go",
+      "original": "if f.CheckID != p.ID || f.Asset.Name != p.Target {",
+      "mutated": "if f.CheckID == \"\" {",
+      "detecting_test": "TestEveryPlannedCheckIsAccountedFor",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a foreign finding is kept"
+    },
+    {
+      "id": "M1D-PANIC-INTERNAL",
+      "milestone": "M1-D",
+      "invariant": "a panicking check is an internal failure",
+      "file": "internal/engine/supervisor.go",
+      "original": "case r.panicked:\n\t\ts.failed()",
+      "mutated": "case r.panicked:",
+      "detecting_test": "TestPanicIsAnErrorAndAnInternalFailure",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "the run is not marked failed"
     }
   ]
 }

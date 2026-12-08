@@ -314,6 +314,12 @@ Owner decision: start M1-D on a separate branch while M1-C qualification runs, a
 later. This lifts the earlier hold on beginning M1-D only. **M1-C: PENDING. M1-D: not
 accepted.** Plan: `docs/superpowers/plans/2026-12-08-m1d-supervisor-plan.md`.
 
+## M1-D decisions (2026-12-08)
+
+Owner decision: "Approve all four": D-1 no network traffic in M1-D; D-2 narrow
+`Guard.AddEvidence` and `Guard.Publish`; D-3 no `audit --activity`; D-4 `audit` refuses an
+unusable report directory. Step 2 authorised. No acceptance is recorded.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

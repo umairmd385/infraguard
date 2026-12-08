@@ -1,6 +1,7 @@
 # M1-D: assessment supervisor, implementation plan (draft 1)
 Status: **started 2026-12-08 on branch `m1-d/supervisor`, by owner decision**, while M1-C
-qualification is pending. Step 1 done. D-1 to D-4 are open and are needed before step 2.
+qualification is pending. Steps 1 and 2 done. D-1 to D-4 approved as recommended
+(2026-12-08); D-1 alternative not taken.
 M1-D is not accepted, is not linked into the command, and does not merge before M1-C is
 accepted.
 Spec: ROADMAP (M1-D); ADR-0008, 0011, 0013; CLI-SPECIFICATION; FINDINGS-SCHEMA;
@@ -10,7 +11,7 @@ RESOURCE-LIMITS; TEST-STRATEGY (AT-03, 22, 23; N37, N39).
 `infraguard audit --config F` runs a plan under supervision, records what happened and
 publishes an honest report with the right exit code. The four check modules stay in M2.
 
-## Owner decisions needed first
+## Owner decisions (approved 2026-12-08)
 | ID | Question | Recommendation | Consequence |
 |---|---|---|---|
 | D-1 | Does M1-D send traffic? | **No.** No check is implemented; each is SKIPPED with reason `not_implemented`. The supervisor is tested with fake checks | `audit` always ends incomplete (exit 4) until M2. The shipped-binary loopback-refusal test moves to M2, because nothing in the binary resolves a name |
