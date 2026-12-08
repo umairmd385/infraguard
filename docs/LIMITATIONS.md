@@ -104,6 +104,7 @@ None open. Approved by the owner 2026-12-04:
   TCP connection. A TLS handshake or HTTP request has no outcome record of its own. A DNS
   answer served from the run's cache still writes a "query" record, without a transport.
 - A failed lookup is not pinned: a later check may ask again. A successful answer never changes.
+- A CNAME query checks the asked name for conflicting records, not later aliases in the reply.
 - The trust store is recorded as "system"; the certificate bundle is not identified.
 - Response header names with space before the colon are accepted as written. Header checks
   (M2) must not treat them as the named header.

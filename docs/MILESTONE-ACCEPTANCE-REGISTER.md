@@ -296,6 +296,12 @@ Owner decision: "Start step 6". **M1-C status: PENDING. Not accepted.** Evidence
 Candidate `79ce787`, qualified locally on linux/amd64. CI, arm64 and independent review:
 NOT RUN. **M1-C status: PENDING. Not accepted.** See `docs/M1-C-ACCEPTANCE-REQUEST.md`.
 
+## M1-C independent review and M1-C-R1 (2026-12-08)
+
+An independent review of `79ce787`, supplied by the owner, held M1-C with findings
+IG-M1C-IR-01 to 06. Remediation candidate `f6cf0f9`, qualified locally on linux/amd64.
+CI and arm64: NOT RUN. **M1-C status: PENDING. Not accepted.** See `docs/M1-C-R1-CLOSURE.md`.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

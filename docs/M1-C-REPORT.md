@@ -41,6 +41,10 @@ rates; the differences are a fixture root certificate and a loopback resolver. 5
 
 HTTP request rate is not measured on the wire (it is encrypted); tests cover it.
 
+## After independent review (M1-C-R1)
+Six findings, all reproduced and fixed. Candidate `f6cf0f9` replaces `79ce787`; the figures
+above describe `79ce787`. See `M1-C-R1-CLOSURE.md` and `M1-C-ACCEPTANCE-REQUEST.md`.
+
 ## Defects found and fixed
 | # | Found at | Defect |
 |---|---|---|
