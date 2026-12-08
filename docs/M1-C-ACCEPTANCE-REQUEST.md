@@ -20,11 +20,26 @@ handling (`M1-C-R1-CLOSURE.md`).
 | `qualify`, amd64 and arm64 | PASS, every step, first attempt: https://github.com/umairmd385/infraguard/actions/runs/48033565502 |
 | Packet capture, both architectures | PASS (a step of `qualify`) |
 
-Evidence artifacts of the `qualify` run (read from the GitHub API; their contents were not
-downloaded or inspected by the author):
+Both `qualify` evidence archives were downloaded; their SHA-256 values equal the digests
+GitHub reports:
 
 - `qualification-evidence-ubuntu-24.04`: `sha256:1439b58eb0d3bc1c6bdb39a6cd166f0f166975ec5c07b990ba8e94b4bcfaaaef`
 - `qualification-evidence-ubuntu-24.04-arm`: `sha256:039ce7aec613b93fbd1426715826fa7c2f2372b9a5e88516e535a106923481cb`
+
+On each architecture: 13 of 13 mandatory results PASS, 73 of 73 mutations CAUGHT,
+`govulncheck` "No vulnerabilities found", nine fuzz targets for 3 minutes each, no step
+skipped.
+
+For the reviewer to weigh:
+
+- Two tests report SKIP in verbose steps, `TestCrashHelper` and `TestCrossProcessHelper`:
+  child-process helpers run by their parent tests. The full race suite step is not verbose,
+  so its log does not show test-level skips; every `Skip` call is listed in the package.
+- Fuzzing was uneven. `FuzzNewEvidenceVerifies` (store writes) ran about 7,000 inputs on
+  amd64 and 21,000 on arm64, against millions for most targets, and several logs show
+  intervals at 0 per second. Longer fuzzing is deferred to M1-Q.
+- The author's reading of the captures is a count by address only (60 packets, to the
+  permitted test address and loopback); the assertions are `TestQualifyPackets`.
 
 Still open for the owner:
 
@@ -35,13 +50,16 @@ Still open for the owner:
   arm64 gaps of that acceptance are covered for `a45c846`, which contains that code, not
   for `6261e90` itself.
 - PR #1 is an unmerged draft at `275e859`.
+- **M1-D had already begun** when this review was asked not to begin it: the owner
+  authorised steps 1 to 3 on a separate branch, `m1-d/supervisor`. It is not pushed, not
+  merged, links no networking into the command, and is paused. It is not in this package.
 
 ## 4. Residual limitations
 `LIMITATIONS.md`, "M1-C". The main ones: rate and run budgets are per process; the trust
 store bundle is not identified; no outcome record for a TLS handshake or HTTP request;
 authorization can change between the last check and the system call.
 
-## 5. Deferred
+## 5. Deferred-work register
 | To | Work |
 |---|---|
 | M1-D | `assessment.concurrency`, report fields for resolver and trust store |
@@ -51,3 +69,14 @@ authorization can change between the last check and the system call.
 | M2 | TLS protocol-version probing |
 
 No external scanner execution is part of M1-D or M2.
+
+### Dispositions recommended by the final review (not yet owner decisions)
+| Limitation | Recommendation |
+|---|---|
+| Per-process rate limits and budgets | Accept for M1-C; address before concurrent operational assessments |
+| Trust store bundle not identified | M1-D |
+| No TLS or HTTP outcome audit records | Track; resolve before operational assessments |
+| Authorization check-to-system-call race | Keep as documented residual risk |
+| Planner destination-policy mismatch | Resolve before operational assessments |
+| Authorization polling overhead | M1-Q |
+| Longer fuzzing | M1-Q |
