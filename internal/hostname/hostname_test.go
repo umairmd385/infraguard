@@ -55,3 +55,17 @@ func FuzzCanonical(f *testing.F) {
 		}
 	})
 }
+
+// A name is accepted only in a form that is accepted again. Compatibility
+// characters can map to labels that break the rules once encoded.
+func TestRefusesNamesWhoseCanonicalFormIsNotAName(t *testing.T) {
+	for _, in := range []string{"0ℵ", "0ℵ.example.com", "a.0ℵ.example.com", "example.0ℵ"} {
+		if got, err := Canonical(in); err == nil {
+			t.Errorf("Canonical(%q) = %q, want error", in, got)
+		}
+	}
+	// The same character where the encoded label is valid stays accepted.
+	if got, err := Canonical("ℵ0.example.com"); err != nil || got != "xn--0-zhc.example.com" {
+		t.Errorf("%q %v", got, err)
+	}
+}

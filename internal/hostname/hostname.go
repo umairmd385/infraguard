@@ -25,6 +25,11 @@ func Canonical(in string) (string, error) {
 	if name == "" || len(name) > 253 {
 		return "", errInvalid
 	}
+	// The result must be a name in its own right: converting some compatibility
+	// characters yields labels that are refused once encoded.
+	if again, err := idna.Lookup.ToASCII(name); err != nil || again != name {
+		return "", errInvalid
+	}
 	if _, err := netip.ParseAddr(name); err == nil {
 		return "", errInvalid
 	}
