@@ -257,14 +257,13 @@ func TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs(t *testing.T) {
 // A guard that can no longer grant anything (storage failed, run over, closed)
 // ends the run; a refusal of one operation does not.
 func TestGuardFailureAbortsAndStopsWhatIsInFlight(t *testing.T) {
-	var cancelled atomic.Bool
-	started := make(chan struct{})
+	started, cancelled := make(chan struct{}), make(chan struct{})
 	s, g := supervisor(map[string]Check{
 		"slow": fake(func(ctx context.Context, _ string) (Result, error) {
 			close(started)
 			select {
 			case <-ctx.Done():
-				cancelled.Store(true)
+				close(cancelled)
 			case <-time.After(2 * time.Second):
 			}
 			return Result{State: findings.Pass}, nil
@@ -276,8 +275,13 @@ func TestGuardFailureAbortsAndStopsWhatIsInFlight(t *testing.T) {
 	start := time.Now()
 	got, err := s.Run(context.Background(), planned("slow", "next", "later"))
 	want := []string{"slow=ERROR cancelled", "next=ERROR guard", "later=SKIPPED cancelled"}
-	if err != nil || !got.Aborted || !cancelled.Load() || time.Since(start) > time.Second {
-		t.Fatalf("%v aborted=%v cancelled=%v after %v: %v", err, got.Aborted, cancelled.Load(), time.Since(start), states(got))
+	if err != nil || !got.Aborted || time.Since(start) > time.Second {
+		t.Fatalf("%v aborted=%v after %v: %v", err, got.Aborted, time.Since(start), states(got))
+	}
+	select { // the supervisor does not wait for a check it has given up on
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("the check in flight was not cancelled")
 	}
 	if !slices.Equal(states(got), want) {
 		t.Fatal(states(got))
