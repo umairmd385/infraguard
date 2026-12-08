@@ -793,6 +793,72 @@
       "detecting_test": "TestDirectCNAMEQueryNeedsExactlyOneAlias",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "conflicting aliases are accepted"
+    },
+    {
+      "id": "M1D-MANDATORY-OPEN",
+      "milestone": "M1-D",
+      "invariant": "an UNKNOWN mandatory check prevents sufficient coverage (AT-23)",
+      "file": "internal/engine/policy.go",
+      "original": "&& c.Ratio >= r.MinRatio && !mandatoryOpen",
+      "mutated": "&& c.Ratio >= r.MinRatio && (!mandatoryOpen || true)",
+      "detecting_test": "TestSummarise",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "coverage is sufficient with a mandatory check open"
+    },
+    {
+      "id": "M1D-REASON-LIST",
+      "milestone": "M1-D",
+      "invariant": "only a listed reason makes a check not applicable (N39)",
+      "file": "internal/engine/policy.go",
+      "original": "if findings.NotApplicableReason(check.Reason) {",
+      "mutated": "if check.Reason != \"\" || findings.NotApplicableReason(check.Reason) {",
+      "detecting_test": "TestUnlistedReasonsAndStatesExcuseNothing",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "an error text excuses a check"
+    },
+    {
+      "id": "M1D-NO-FINDINGS",
+      "milestone": "M1-D",
+      "invariant": "no_findings needs complete execution and sufficient coverage",
+      "file": "internal/engine/policy.go",
+      "original": "case s.Execution == \"complete\" && c.Status == \"sufficient\":",
+      "mutated": "case c.Status == \"sufficient\":",
+      "detecting_test": "TestSummarise",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a broken run reads as clean"
+    },
+    {
+      "id": "M1D-BROKEN",
+      "milestone": "M1-D",
+      "invariant": "errors and skips make execution incomplete",
+      "file": "internal/engine/policy.go",
+      "original": "default: // ERROR, SKIPPED and anything else\n\t\t\tbroken, mandatoryOpen = true,",
+      "mutated": "default: // ERROR, SKIPPED and anything else\n\t\t\tbroken, mandatoryOpen = broken,",
+      "detecting_test": "TestSummarise",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "an error leaves the run complete"
+    },
+    {
+      "id": "M1D-EXIT-ORDER",
+      "milestone": "M1-D",
+      "invariant": "incomplete outranks insufficient coverage",
+      "file": "internal/engine/policy.go",
+      "original": "case s.Execution == \"incomplete\" || s.Execution == \"aborted\":\n\t\treturn ExitIncomplete",
+      "mutated": "case s.Execution == \"aborted\":\n\t\treturn ExitIncomplete\n\tcase s.Execution == \"incomplete\" && s.Coverage.Status == \"sufficient\":\n\t\treturn ExitOK",
+      "detecting_test": "TestExitCodePrecedence",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "an incomplete run exits otherwise"
+    },
+    {
+      "id": "M1D-CONFIDENCE",
+      "milestone": "M1-D",
+      "invariant": "a finding below the confidence floor does not fail",
+      "file": "internal/engine/policy.go",
+      "original": "&& confidence >= minimum",
+      "mutated": "&& confidence >= 0*minimum",
+      "detecting_test": "TestExitCodePrecedence",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "low confidence fails the run"
     }
   ]
 }

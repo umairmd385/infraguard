@@ -308,6 +308,12 @@ The re-review of `f6cf0f9`, supplied by the owner, raised IG-M1C-R1-01 to 03. Fi
 candidate `e261a8f`, focused local checks only; full qualification on both architectures is
 to run in CI. CI and arm64: NOT RUN. **M1-C status: PENDING. Not accepted.**
 
+## M1-D start (2026-12-08)
+
+Owner decision: start M1-D on a separate branch while M1-C qualification runs, and merge it
+later. This lifts the earlier hold on beginning M1-D only. **M1-C: PENDING. M1-D: not
+accepted.** Plan: `docs/superpowers/plans/2026-12-08-m1d-supervisor-plan.md`.
+
 ## How to keep this current
 
 When the owner records a new acceptance decision (in a form equivalent to

@@ -415,3 +415,7 @@ func Decode(data []byte) (Report, error) {
 	}
 	return r, nil
 }
+
+// NotApplicableReason reports whether code is on the closed list of reasons a
+// check may be NOT_APPLICABLE (ADR-0008).
+func NotApplicableReason(code string) bool { return slices.Contains(notApplicable, code) }
