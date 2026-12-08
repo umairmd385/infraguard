@@ -316,3 +316,8 @@ naming the exact verified commit and the findings disposition, and update
 this file's milestone status. Do not infer acceptance from a self-report's
 own tone, from CI passing, or from this agent's own verification — only
 from an explicit owner decision.
+
+## M1-C CI qualification (2026-12-08)
+
+`a45c846`: `ci` and `qualify` passed on amd64 and arm64
+(runs 48028662122 and 48033565502). **M1-C status: PENDING. Not accepted.**
