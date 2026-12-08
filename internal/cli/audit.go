@@ -1,0 +1,168 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/engine"
+	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/netguard"
+	"example.invalid/infraguard/internal/output"
+	"example.invalid/infraguard/internal/planner"
+	"example.invalid/infraguard/internal/store"
+)
+
+// checksFor supplies the checks of a plan. This build has none (D-1): every
+// planned check is reported SKIPPED not_implemented and nothing is sent. Only
+// the infraguard_testchecks build replaces it.
+var checksFor = func([]planner.Check) map[string]engine.Check { return nil }
+
+// audit runs the plan under supervision and publishes what happened.
+func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
+	start := time.Now()
+	settings := run.Settings()
+	plan := planner.Build(run).Checks
+	if len(plan) > engine.MaxChecks {
+		diag.Line("refusing to audit: the plan exceeds %d checks", engine.MaxChecks)
+		return ExitUnmet
+	}
+
+	ctx, cancel := context.WithTimeout(run.Context(), settings.Assessment.RunTimeout)
+	defer cancel()
+	// The signal goroutine and this one share the diagnostics.
+	var mu sync.Mutex
+	say := func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		diag.Line(format, args...)
+	}
+	defer watchSignals(env, cancel, say)()
+
+	root := settings.Reporting.OutputDirectory
+	guard, err := netguard.Open(run, root)
+	if err != nil {
+		say("refusing to audit: %s", err)
+		switch {
+		case run.Check() != nil:
+			return ExitUnauthorized
+		case errors.Is(err, store.ErrWrite):
+			return ExitInternal
+		}
+		return ExitUnmet
+	}
+	defer guard.Close()
+	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
+
+	supervisor := &engine.Supervisor{Guard: guard, Checks: checksFor(plan),
+		Concurrency: settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
+	got, err := supervisor.Run(ctx, plan)
+	if err != nil {
+		say("internal error: %s", err)
+		return ExitInternal
+	}
+	during("before-publish", run)
+	got.Aborted = got.Aborted || ctx.Err() != nil || run.Check() != nil
+
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	assemble := func() (findings.Report, engine.Summary) {
+		return engine.Assemble(run, got, Version, platform, start, time.Now())
+	}
+	report, summary := assemble()
+	during("publishing", run)
+	_, err = guard.Publish(report)
+	if errors.Is(err, store.ErrNotComplete) {
+		got.Aborted = true // the run ended while the report was being written
+		report, summary = assemble()
+		_, err = guard.Publish(report)
+	}
+	// The summary and exit code describe what was actually published: the
+	// storage may cut an oversized report down.
+	var published store.Result
+	if err == nil {
+		published, err = store.Inspect(root, run.RunID())
+		if err == nil && !published.Published {
+			err = fmt.Errorf("published report does not verify: %s", published.Reason)
+		}
+	}
+	if err == nil {
+		p := published.Report
+		summary = engine.Summary{Execution: p.Execution, Outcome: p.Outcome, Coverage: p.Coverage}
+	}
+	policy := report.Policy
+	code := engine.ExitCode(summary, got.Findings, policy, got.Internal)
+
+	printSummary(out, run, summary, got)
+	if err != nil {
+		say("no verified report was written: %s", err)
+		if code == ExitOK {
+			return ExitInternal
+		}
+		return code
+	}
+	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
+	out.Line("report digest sha256 %s", published.Digest)
+	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")
+	return code
+}
+
+// watchSignals makes the first signal cancel the run and the second end the
+// process, which leaves no report. The returned function stops watching.
+func watchSignals(env Env, cancel context.CancelFunc, say func(string, ...any)) func() {
+	if env.Signals == nil {
+		return func() {}
+	}
+	signals, unsubscribe := env.Signals()
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		defer func() { _ = recover() }() // a panic here must not become exit 2
+		var first os.Signal
+		for {
+			select {
+			case <-done:
+				return
+			case s := <-signals:
+				if first != nil {
+					env.Exit(engine.ExitIncomplete)
+					return
+				}
+				first = s
+				cancel()
+				say("cancelling: writing an incomplete report; signal again to stop at once")
+			}
+		}
+	}()
+	return func() {
+		unsubscribe()
+		close(done)
+		<-stopped
+	}
+}
+
+func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine.Results) {
+	out.Line("execution: %s", s.Execution)
+	out.Line("outcome: %s", s.Outcome)
+	out.Line("coverage: %s, %d of %d applicable checks conclusive", s.Coverage.Status, s.Coverage.Conclusive, s.Coverage.Applicable)
+	coverage(out, run)
+	counts := map[string]int{}
+	for _, c := range got.Checks {
+		key := string(c.State)
+		if c.Reason != "" {
+			key += " " + c.Reason
+		}
+		counts[key]++
+	}
+	for _, key := range slices.Sorted(maps.Keys(counts)) {
+		out.Line("checks %s: %d", key, counts[key])
+	}
+	out.Line("findings: %d, omitted: %d", len(got.Findings), got.Omitted.Findings)
+}

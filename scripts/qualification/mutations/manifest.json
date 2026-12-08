@@ -1002,6 +1002,39 @@
       "detecting_test": "TestCoverageThresholdComesFromTheRunsPolicy",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "half-covered runs are called sufficient"
+    },
+    {
+      "id": "M1D-AUDIT-REPUBLISH",
+      "milestone": "M1-D",
+      "invariant": "a run ending during publication is published as aborted",
+      "file": "internal/cli/audit.go",
+      "original": "if errors.Is(err, store.ErrNotComplete) {",
+      "mutated": "if false && errors.Is(err, store.ErrNotComplete) {",
+      "detecting_test": "TestAuditOfAnEndedRunIsAborted",
+      "detecting_package": "./internal/cli/...",
+      "expected_failure_mode": "no report is written"
+    },
+    {
+      "id": "M1D-SIGNAL-SECOND",
+      "milestone": "M1-D",
+      "invariant": "a second signal ends the process at once",
+      "file": "internal/cli/audit.go",
+      "original": "if first != nil {",
+      "mutated": "if false && first != nil {",
+      "detecting_test": "TestAuditSignals",
+      "detecting_package": "./cmd/...",
+      "expected_failure_mode": "the second signal is ignored"
+    },
+    {
+      "id": "M1D-SIGNAL-FIRST",
+      "milestone": "M1-D",
+      "invariant": "the first signal cancels the run",
+      "file": "internal/cli/audit.go",
+      "original": "first = s\n\t\t\t\tcancel()",
+      "mutated": "first = s",
+      "detecting_test": "TestAuditSignals",
+      "detecting_package": "./cmd/...",
+      "expected_failure_mode": "the audit keeps running"
     }
   ]
 }

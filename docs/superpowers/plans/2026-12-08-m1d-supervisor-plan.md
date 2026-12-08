@@ -1,6 +1,6 @@
 # M1-D: assessment supervisor, implementation plan (draft 1)
 Status: **started 2026-12-08 on branch `m1-d/supervisor`, by owner decision**, while M1-C
-qualification is pending. Steps 1 to 4 done. D-1 to D-4 approved as recommended
+qualification is pending. Steps 1 to 5 done. D-1 to D-4 approved as recommended
 (2026-12-08); D-1 alternative not taken.
 M1-C was accepted on 2026-12-08 (`a45c846`). M1-D is not accepted and is not linked into
 the command.
@@ -84,6 +84,16 @@ and trust store ("system"; the bundle is still not identified). No check produce
 evidence before M2. **For step 5:** a complete report refused with `ErrNotComplete` must be
 published again as aborted; and a report over 64 MiB is cut to a summary by the storage, so
 the exit code must follow the published report, not the earlier summary.
+
+Step 5: `audit` links `netguard` into the command. It has no checks, so every planned check
+is SKIPPED and the exit is 4. The import ban was replaced by two tests: networking only
+through `netguard`, and `scripts/qualification/binary-no-traffic.sh` (loopback packet
+counter in a private network namespace, not a packet capture). That script's test skips
+where namespaces are unavailable, as on default Ubuntu 24.04 CI; making it mandatory in
+`qualify` is step 6. Exit codes other than 4 and signals are tested on a build with the
+`infraguard_testchecks` tag, whose checks send nothing. Also found and fixed: step 4 broke
+the macOS and Windows builds (a missing storage stub). Still open: the planner alignment
+below.
 
 ## Review of steps 1 to 3 against the accepted M1-C (2026-12-08)
 `netguard` and `hostname` on this branch equal `a45c846`.

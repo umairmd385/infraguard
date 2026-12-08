@@ -77,7 +77,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"validate", "--config", good, "--activity", "active"}, 2},
 		{[]string{"version", "x"}, 2},
 		{[]string{"doctor", "--fix"}, 2},
-		{[]string{"audit", "--config", good}, 2},
+		{[]string{"audit", "--config", good, "--activity", "active"}, 2},
 		{[]string{"plan"}, 2},
 		{[]string{"plan", "--config", good}, 0},
 		{[]string{"plan", "--config", private}, 3},

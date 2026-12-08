@@ -93,21 +93,33 @@ func TestBinaryExitCodesAndNoSecretLeak(t *testing.T) { // AT-17, N30
 	}
 }
 
-// AT-21 for M1-A: the shipped binary has no means to reach a target or run a
-// program.
-func TestShippedBinaryHasNoNetworkOrExecCapability(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".").Output()
+// AT-21: from M1-D the binary links netguard, so it holds networking code. It
+// must reach it only through netguard, and run no program. That the built
+// command sends nothing is shown by TestShippedAuditSendsNoPacket.
+func TestShippedBinaryNetworksOnlyThroughNetguard(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "-f", `{{.ImportPath}} {{join .Imports " "}}`, ".").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := strings.Fields(string(out))
-	if !slices.Contains(deps, "example.invalid/infraguard/internal/cli") {
-		t.Fatal("dependency list looks wrong")
-	}
-	for _, banned := range []string{"net", "net/http", "crypto/tls", "os/exec", "plugin"} {
-		if slices.Contains(deps, banned) {
-			t.Errorf("binary imports %s", banned)
+	const module = "example.invalid/infraguard/"
+	var seen []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pkg, imports, _ := strings.Cut(line, " ")
+		seen = append(seen, pkg)
+		if pkg == "os/exec" || pkg == "plugin" {
+			t.Errorf("binary imports %s", pkg)
 		}
+		if !strings.HasPrefix(pkg, module) || pkg == module+"internal/netguard" {
+			continue
+		}
+		for _, imp := range strings.Fields(imports) {
+			if slices.Contains([]string{"net", "net/http", "crypto/tls", "github.com/miekg/dns"}, imp) {
+				t.Errorf("%s imports %s", pkg, imp)
+			}
+		}
+	}
+	if !slices.Contains(seen, module+"internal/cli") || !slices.Contains(seen, module+"internal/netguard") {
+		t.Fatal("dependency list looks wrong")
 	}
 }
 

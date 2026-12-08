@@ -355,3 +355,10 @@ supersedes the PENDING statuses above.
 - M1-D steps 1 to 3 may resume on `m1-d/supervisor`, reviewed first against this baseline.
 - Not authorised: merging PR #1, linking networking into the shipped command, external
   scanners, assessment of real infrastructure. **Production: NO-GO.**
+
+## M1-D step 5 authorisation (2026-12-08)
+
+Owner decision: "Start step 5", given after being told that this step links the network
+guard into the shipped command and that this needs the owner's authorisation. It covers
+that linking on `m1-d/supervisor` only: no traffic, no merge, no release. **M1-D status:
+not accepted. Production: NO-GO.**

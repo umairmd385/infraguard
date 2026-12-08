@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -36,9 +37,13 @@ type Env struct {
 	System    platform.System
 	Open      func(context.Context, string, authz.Clock) (*authz.Run, error)
 	Clock     authz.Clock
+	// Signals subscribes to the signals that cancel an audit, and Exit ends
+	// the process on the second one. Both may be absent.
+	Signals func() (<-chan os.Signal, func())
+	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | doctor | help"
 
 // command is a parsed command line.
 type command struct{ name, config string }
@@ -50,7 +55,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan":
+	case "validate", "plan", "audit":
 		path, ok := configFlag(args[1:])
 		c.config = path
 		return c, ok
@@ -91,7 +96,7 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		return ExitUnmet
 	}
 	switch c.name {
-	case "validate", "plan":
+	case "validate", "plan", "audit":
 		// version and help are portable; reading files is not (ADR-0009).
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to %s: %s", c.name, err)
@@ -102,6 +107,9 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return refusal(diag, err)
 		}
 		defer authorized.Cancel()
+		if c.name == "audit" {
+			return audit(authorized, env, out, diag)
+		}
 		return report(c.name, authorized, out, diag)
 	case "version":
 		version(out)
@@ -195,7 +203,8 @@ func validate(out *output.Sink, run *authz.Run) {
 		run.Activity(), run.Network(), len(run.Domains()), len(run.CIDRs()), strings.Join(run.Modules(), ","))
 	status(out, run)
 	coverage(out, run)
-	out.Line("No assessment was performed; this build cannot perform one.")
+	out.Line("Not checked: the report directory; audit checks it before it starts.")
+	out.Line("No assessment was performed; this build implements no checks.")
 }
 
 func plan(out *output.Sink, s *authz.Run) {

@@ -95,7 +95,7 @@ None open. Approved by the owner 2026-12-04:
 - Redaction remains pattern and field-name based.
 
 ## M1-C
-- No command uses `netguard` yet (M1-D).
+- `audit` links `netguard` from M1-D step 5; no check is implemented, so it sends nothing.
 - Rate and run budgets are per process. Concurrent InfraGuard processes add up. Do not run
   concurrent assessments of one target until a shared control or single-run rule exists.
 - Authorization can change between the last check and the system call. Packets already sent

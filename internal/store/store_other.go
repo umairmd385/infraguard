@@ -20,6 +20,9 @@ func Create(context.Context, string, string, func() time.Time) (*Run, error) {
 // Publish refuses.
 func (*Run) Publish(findings.Report) (string, error) { return "", ErrUnsupported }
 
+// AddEvidence refuses.
+func (*Run) AddEvidence(findings.Evidence) error { return ErrUnsupported }
+
 // Audit refuses.
 func (*Run) Audit(string, map[string]string) error { return ErrUnsupported }
 

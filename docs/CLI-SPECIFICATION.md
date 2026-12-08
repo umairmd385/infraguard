@@ -52,3 +52,7 @@ domain control, destination addresses, resolver, reachability. `plan` lists plan
 names; none is implemented before M2. Neither resolves a name.
 
 Stdout carries requested output; diagnostics go to stderr; both pass through redaction.
+
+**M1-D.** `audit --config F` exists. `--activity` is not accepted (owner decision D-3). No
+check is implemented, so it sends nothing and ends with exit 4. A report directory that
+storage refuses is exit 6 (D-4); `validate` says it was not checked.

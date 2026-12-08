@@ -1,5 +1,6 @@
-// Command infraguard validates configuration and authorization and plans
-// offline. This build performs no assessment and no network activity.
+// Command infraguard validates configuration and authorization, plans offline
+// and runs an audit under supervision. This build implements no checks, so it
+// sends nothing.
 package main
 
 import (
@@ -20,5 +21,11 @@ func main() {
 		System:    platform.Host(),
 		Open:      authz.Open,
 		Clock:     authz.SystemClock(),
+		Signals: func() (<-chan os.Signal, func()) {
+			c := make(chan os.Signal, 2)
+			signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+			return c, func() { signal.Stop(c) }
+		},
+		Exit: os.Exit,
 	}))
 }
