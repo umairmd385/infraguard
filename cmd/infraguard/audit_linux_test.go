@@ -143,7 +143,7 @@ func TestAuditExitCodesFollowTheReport(t *testing.T) {
 		{"fail", "policy: {fail_on: never}\n", 0, "complete", "findings"},
 		{"unknown", "", 7, "complete", "undetermined"},
 		{"error", "", 4, "incomplete", "undetermined"},
-		{"panic", "", 1, "incomplete", "undetermined"},
+		{"panic", "", 1, "aborted", "undetermined"}, // ADR-0008, IG-M1D-F03
 	} {
 		config, reports := configDir(t, auditable+c.policy)
 		cmd := exec.Command(bin, "audit", "--config", config)

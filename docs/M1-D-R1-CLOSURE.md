@@ -28,6 +28,20 @@ Each finding was reproduced with a failing test before the production code chang
   test was added for publication.
 - Not changed: `Check()` cost (M1-Q), planner alignment, IG-M1C-F01.
 
+## Test expectations changed by the corrected contract
+- `TestPanicIsAnErrorAndAnInternalFailure` (later checks no longer run after a panic).
+- `TestStorageFailureAbortsTheAudit` (the failure is seen at once: the first check is
+  ERROR failed or cancelled, the rest SKIPPED cancelled or ERROR guard).
+- `TestAuditExitCodesFollowTheReport`, row `panic`: the shipped-binary report is now `aborted`
+  (was `incomplete`), exit code still 1. The first full run found this one; no production code
+  was changed in response.
+
+## Local qualification of the frozen candidate
+All 104 mutations caught (`evidence/m1-d-r1/mutations.log`). Full `-race` run of `./internal/...`
+and `./cmd/...`: every package passed except the `panic` row above; after correcting that
+expectation (a test-only commit) `./cmd/...` was run again and passed. The other packages were
+not re-run after that test-only commit.
+
 ## Still open
 IG-M1C-F01 before M2. Planner destination alignment before operational assessment. TLS and HTTP
 outcome records, trust store identification, cross-process budgets before production.
