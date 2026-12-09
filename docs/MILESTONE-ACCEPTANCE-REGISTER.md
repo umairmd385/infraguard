@@ -434,3 +434,8 @@ Review of `2ffcb66`: IG-M1D-F05 accepted and closed; IG-M1C-F01 needed a small o
 `a5fb7da` (see the closure document). Reviewer authorised the push of `pre-m2/hardening` for standard CI after
 targeted checks, which passed locally. No full hosted `qualify`. M2 not started until the final pre-M2
 acceptance decision. M1-D: final evidence pending (CI run IDs to be recorded). Production: NO-GO.
+
+## Standard CI on d7a9b9a (recorded 2026-12-09)
+Both `verify` jobs passed (amd64 and arm64) on `d7a9b9a8d620183f312b9478b271d67ced9fea97`; details and limits in
+`docs/FINAL-ACCEPTANCE-RECORD-M1D-PREM2.md`. Workflow run ID not supplied. Final milestone decision pending.
+M2 not started. Production: NO-GO.
