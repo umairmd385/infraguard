@@ -99,7 +99,13 @@ func (h Handle) Err() error {
 
 // Open creates the run's storage from the run itself. No caller supplies a
 // store or an identifier.
-func Open(run *authz.Run, root string) (*Guard, error) {
+func Open(run *authz.Run, root string) (*Guard, error) { return OpenIn(run.Context(), run, root) }
+
+// OpenIn is Open with the context the assessment runs under (its timeout and
+// signals). The storage observes it directly, so that a cancellation is seen at
+// every point of publication without anything forwarding it. ctx must derive
+// from the run's context.
+func OpenIn(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
 	}
@@ -118,7 +124,7 @@ func Open(run *authz.Run, root string) (*Guard, error) {
 			return nil, err
 		}
 	}
-	s, err := createStore(run.Context(), root, run.RunID())
+	s, err := createStore(ctx, root, run.RunID())
 	if err != nil {
 		return nil, err
 	}

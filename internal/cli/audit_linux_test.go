@@ -6,10 +6,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/engine"
@@ -29,8 +29,8 @@ func (f stub) Run(ctx context.Context, _ netguard.Handle, _ string) (engine.Resu
 
 func useChecks(t *testing.T, f stub) {
 	t.Helper()
-	old, oldDuring := checksFor, during
-	t.Cleanup(func() { checksFor, during = old, oldDuring })
+	old, oldDuring, oldAudit := checksFor, during, duringAudit
+	t.Cleanup(func() { checksFor, during, duringAudit = old, oldDuring, oldAudit })
 	checksFor = func(plan []planner.Check) map[string]engine.Check {
 		out := map[string]engine.Check{}
 		for _, c := range plan {
@@ -136,25 +136,28 @@ func TestCancellationDuringPublicationIsAborted(t *testing.T) {
 				} else {
 					useChecks(t, func(context.Context) (engine.Result, error) { return engine.Result{}, os.ErrInvalid })
 				}
+				// One processor makes the cancellation callback (if any) run only when
+				// the publishing goroutine next blocks, which exposes forwarding that is
+				// not synchronous.
+				defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 				signals := make(chan os.Signal)
 				e := env(nil)
 				e.Signals = func() (<-chan os.Signal, func()) { return signals, func() {} }
 				e.Exit = func(code int) { t.Errorf("the process was ended with %d", code) }
-				during = func(stage string, _ *authz.Run) {
+				// No sleeping: wait until the assessment context is cancelled, which is
+				// the moment the cancellation has been handled, then publish at once.
+				duringAudit = func(stage string, ctx context.Context) {
 					if stage != "publishing" {
 						return
 					}
-					switch how {
-					case "run timeout":
-						time.Sleep(1300 * time.Millisecond) // past run_timeout
-					default:
+					if how != "run timeout" {
 						sig := syscall.SIGINT
 						if how == "SIGTERM" {
 							sig = syscall.SIGTERM
 						}
-						signals <- sig                     // received: the watcher then cancels
-						time.Sleep(200 * time.Millisecond) // and has done so
+						signals <- sig
 					}
+					<-ctx.Done()
 				}
 				code, out, errs := run(e, "audit", "--config", config)
 				got := stored(t, config, errs)

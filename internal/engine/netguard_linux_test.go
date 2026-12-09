@@ -26,6 +26,7 @@ import (
 
 	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/engine"
+	"example.invalid/infraguard/internal/findings"
 	"example.invalid/infraguard/internal/netguard"
 	"example.invalid/infraguard/internal/planner"
 	"example.invalid/infraguard/internal/store"
@@ -294,6 +295,71 @@ func TestStorageFailureDuringTheLastActiveChecksStopsThemAtOnce(t *testing.T) {
 		}
 		if engine.Summarise(got).Execution == "complete" {
 			t.Errorf("concurrency %d: reported complete", concurrency)
+		}
+	}
+}
+
+// results of a finished audit of the real plan, as the CLI would hand them over.
+func finished(r *real, state findings.State, aborted bool) findings.Report {
+	var got engine.Results
+	for _, p := range planner.Build(r.run).Checks {
+		reason := ""
+		if state == findings.Error {
+			reason = "failed"
+		}
+		got.Checks = append(got.Checks, findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory, State: state, Reason: reason, Version: "1"})
+	}
+	got.Aborted = aborted
+	rep, _ := engine.Assemble(r.run, got, "test", "linux/amd64", time.Now(), time.Now())
+	return rep
+}
+
+// IG-M1D-R1-01: the storage observes the assessment context itself. The moment
+// it is cancelled, nothing but an aborted report can be published, whether the
+// report says complete or incomplete, and nothing has to forward the
+// cancellation first.
+func TestStorageSeesTheAssessmentContextCancelledAtOnce(t *testing.T) {
+	for _, kind := range []string{"complete", "incomplete"} {
+		r := open(t, time.Now().Add(time.Hour))
+		r.guard.Close()
+		ctx, cancel := context.WithCancel(r.run.Context())
+		g, err := netguard.OpenIn(ctx, r.run, filepath.Join(filepath.Dir(r.ledger), "..", "second"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		cancel() // nothing else: no run.Cancel, no waiting
+		rep := finished(r, findings.Pass, false)
+		if kind == "incomplete" {
+			rep = finished(r, findings.Error, false)
+		}
+		if rep.Execution != kind {
+			t.Fatalf("built a %s report, wanted %s", rep.Execution, kind)
+		}
+		if _, err := g.Publish(rep); !errors.Is(err, store.ErrNotComplete) {
+			t.Errorf("%s report after cancellation: %v", kind, err)
+		}
+		if _, err := g.Publish(finished(r, findings.Pass, true)); err != nil {
+			t.Errorf("aborted report after the refusal: %v", err)
+		}
+	}
+}
+
+// Authorization expiry at publication: only an aborted report may be published
+// (explicit expiry regression requested by the reviewer).
+func TestExpiryBeforePublicationAllowsOnlyAnAbortedReport(t *testing.T) {
+	for _, kind := range []string{"complete", "incomplete"} {
+		r := open(t, time.Now().Add(1500*time.Millisecond))
+		<-r.run.Context().Done() // the grant has expired: wait for it, do not sleep
+		rep := finished(r, findings.Pass, false)
+		if kind == "incomplete" {
+			rep = finished(r, findings.Error, false)
+		}
+		if _, err := r.guard.Publish(rep); !errors.Is(err, store.ErrNotComplete) {
+			t.Errorf("%s report after expiry: %v", kind, err)
+		}
+		if _, err := r.guard.Publish(finished(r, findings.Pass, true)); err != nil {
+			t.Errorf("aborted report after expiry: %v", err)
 		}
 	}
 }
