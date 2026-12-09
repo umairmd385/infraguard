@@ -455,3 +455,14 @@ acceptance decision. M1-D: final evidence pending (CI run IDs to be recorded). P
 Both `verify` jobs passed (amd64 and arm64) on `d7a9b9a8d620183f312b9478b271d67ced9fea97`; details and limits in
 `docs/FINAL-ACCEPTANCE-RECORD-M1D-PREM2.md`. Workflow run ID not supplied. Final milestone decision pending.
 M2 not started. Production: NO-GO.
+
+## M2 plan review and P1 (2026-12-09)
+Independent review of the M2 plan at `ba648b8`: architecture approved in principle; plan revision required; package integrity verified; M1 production
+code unchanged. Decisions: D-M2-1 (11 checks), D-M2-2, D-M2-3 approved; D-M2-4, D-M2-5, D-M2-6 conditionally approved. Design findings IG-M2P-01
+to IG-M2P-08 recorded (plan-level, not defects in accepted M1 code): incomplete observations, DNS semantics, email semantics (RFC 9989), TLS
+classification and certificate lifetime (CA/B Forum), HTTP context, evidence and redaction, fixture isolation, resource budgets. Revision 2 of
+`docs/M2-IMPLEMENTATION-PLAN.md` answers each and adds P9 (partial results), P10 (DNS single-flight and attempt accounting) and P11 (resolution
+observation API). RFC 9989 and the CA/B Forum 200 and 100 day limits were checked against the published texts.
+Owner relayed authorisation for the plan revision and **P1 only**. P1 is implemented on `m2/p1-destination-policy` (`docs/M2-P1-CLOSURE.md`),
+submitted for independent review, not pushed, no CI. P2 to P11 and M2-A to M2-E are pending and not started. M1-Q remains the integration gate.
+Production: NO-GO.
