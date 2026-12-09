@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -1065,7 +1066,9 @@ func TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport(t *testing.T)
 			root := rootDir(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			old := crash
+			var reached []string
 			crash = func(at string) {
+				reached = append(reached, at)
 				if at == stage {
 					cancel()
 				}
@@ -1086,6 +1089,9 @@ func TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport(t *testing.T)
 			want := committed[stage] || kind == "aborted"
 			if want != (pubErr == nil) {
 				t.Errorf("%s at %s: Publish error=%v, want committed=%v", kind, stage, pubErr, want)
+			}
+			if stage == "created" && kind != "aborted" && slices.Contains(reached, "partial-half") {
+				t.Errorf("%s: began writing the report of a cancelled run", kind)
 			}
 			if stage == "created" && kind != "aborted" {
 				// Refused before anything was written: the run is not spent, and an
