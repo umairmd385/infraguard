@@ -81,6 +81,13 @@ class Classify(unittest.TestCase):
         self.assertEqual(c.classify(s, "TestA", package_suffix="internal/other")[0], c.PASSED)
         self.assertEqual(c.classify(s, "TestA", package_suffix="")[0], c.PASSED)
 
+    def test_package_pattern_covers_subpackages_on_path_boundaries(self):
+        # "./cmd/..." names cmd/infraguard; "internal/x" must not match "internal/xyz"
+        s = stream(ev("run", "TestA", pkg="example.invalid/m/cmd/infraguard"), ev("pass", "TestA", pkg="example.invalid/m/cmd/infraguard"))
+        self.assertEqual(c.classify(s, "TestA", package_suffix="cmd")[0], c.PASSED)
+        s = stream(ev("run", "TestA", pkg="example.invalid/m/internal/xyz"), ev("pass", "TestA", pkg="example.invalid/m/internal/xyz"))
+        self.assertEqual(c.classify(s, "TestA", package_suffix="internal/x")[0], c.NOT_RUN)
+
     def test_two_packages_one_skips(self):
         o = "example.invalid/m/internal/o"
         self.assertEqual(run(ev("run", "TestA"), ev("pass", "TestA"), ev("run", "TestA", pkg=o), ev("skip", "TestA", pkg=o)), c.SKIPPED)

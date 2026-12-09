@@ -34,7 +34,7 @@ def classify(text, name, package_suffix=""):
         return BUILD_FAILED, "the package did not build"
 
     def in_package(e):
-        return not package_suffix or str(e.get("Package", "")).endswith(package_suffix)
+        return not package_suffix or ("/" + package_suffix + "/") in ("/" + str(e.get("Package", "")) + "/")
 
     mine = [e for e in events if e.get("Test") and in_package(e) and (e["Test"] == name or e["Test"].startswith(name + "/"))]
     finals = {"pass", "fail", "skip"}
