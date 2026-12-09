@@ -148,6 +148,9 @@ func TestSpecialUseWholePrefixes(t *testing.T) {
 		"2001:db8::/48": true, "64:ff9b::/96": true, "64:ff9b:1::/48": true, "2001:0:abcd::/48": true, // Teredo
 		"::ffff:192.0.2.0/120": true, "::ffff:10.0.0.0/104": true, "::ffff:0:0/96": true, "::ffff:169.254.0.0/112": true,
 		"fd00:ec2::/32": true, "fe80::/10": true, "4000::/3": true,
+		// IPv6 outside 2000::/3 and longer than /64 (the identifier rule does not reach these)
+		"fe80::/120": true, "fd00::/120": true, "ff02::/120": true, "::1/128": true, "4000::/120": true, "1fff:ffff:ffff:ffff:8000::/65": true,
+		"3000::/120": false, "2fff:ffff:ffff:ffff:8000::/65": false,
 		// ISATAP (both identifier variants): every address refused, and every wider prefix reaches one
 		"2606:4700::5efe:a00:0/120": true, "2606:4700::200:5efe:a00:0/120": true, "2606:4700::5efe:a00:1/128": true,
 		"2606:4700::200:5efe:a00:1/128": true, "2606:4700::5efe:0:0/96": true, "2606:4700::200:5efe:0:0/96": true,
