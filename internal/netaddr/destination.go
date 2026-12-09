@@ -38,3 +38,46 @@ func PrivateDestination(a netip.Addr, grant []netip.Prefix) bool {
 	holds := func(p netip.Prefix) bool { return p.Contains(a) }
 	return ok && slices.ContainsFunc(private, holds) && slices.ContainsFunc(grant, holds)
 }
+
+// canonicalPrefix masks p and writes an IPv4-mapped IPv6 prefix as the IPv4
+// prefix it denotes, as the address policy does for an address.
+func canonicalPrefix(p netip.Prefix) netip.Prefix {
+	p = p.Masked()
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p
+}
+
+// neverDestination reports whether p holds a cloud endpoint, the AWS resolver
+// address or a transition form that is given as a range. ISATAP is an address
+// pattern, not a range, and is refused per address by the guard.
+func neverDestination(p netip.Prefix) bool {
+	for a := range blocked {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	if p.Contains(awsResolver6) {
+		return true
+	}
+	return slices.ContainsFunc(transitionPrefixes, p.Overlaps)
+}
+
+// SpecialUse reports whether p holds any address that a public run may never
+// connect to. The whole prefix is judged from the destination table, never by
+// its ends and never by enumerating it. A public grant, and the plan of a public
+// run, refuse such a range; PublicDestination decides each address by the same table.
+func SpecialUse(p netip.Prefix) bool {
+	p = canonicalPrefix(p)
+	if !p.IsValid() {
+		return true
+	}
+	if p.Addr().Is6() && !(globalUnicast6.Bits() <= p.Bits() && globalUnicast6.Contains(p.Addr())) {
+		return true // not wholly global unicast
+	}
+	if slices.ContainsFunc(notPublic, p.Overlaps) {
+		return true
+	}
+	return neverDestination(p)
+}

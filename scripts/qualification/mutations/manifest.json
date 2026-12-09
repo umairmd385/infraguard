@@ -1266,6 +1266,61 @@
       "detecting_test": "TestDeadlineSeenBeforeTheExpiryDecisionIsStillAccountedFor",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a deadline is returned without the expired refusal being recorded and the check failed"
+    },
+    {
+      "id": "P1-OVERLAP-TABLE",
+      "milestone": "M2-0-P1",
+      "invariant": "a prefix overlapping any not-public range is special use",
+      "file": "internal/netaddr/destination.go",
+      "original": "\tif slices.ContainsFunc(notPublic, p.Overlaps) {\n\t\treturn true\n\t}",
+      "mutated": "\tif false {\n\t\treturn true\n\t}",
+      "detecting_test": "TestSpecialUseWholePrefixes",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a public grant may name a range holding documentation, benchmarking or reserved space"
+    },
+    {
+      "id": "P1-WHOLLY-GLOBAL-UNICAST",
+      "milestone": "M2-0-P1",
+      "invariant": "an IPv6 prefix is public only when wholly inside 2000::/3",
+      "file": "internal/netaddr/destination.go",
+      "original": "if p.Addr().Is6() && !(globalUnicast6.Bits() <= p.Bits() && globalUnicast6.Contains(p.Addr())) {",
+      "mutated": "if false && !(globalUnicast6.Bits() <= p.Bits() && globalUnicast6.Contains(p.Addr())) {",
+      "detecting_test": "TestSpecialUseWholePrefixes",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a wide IPv6 prefix reaching non-global space is accepted"
+    },
+    {
+      "id": "P1-BLOCKED-ENDPOINT-IN-RANGE",
+      "milestone": "M2-0-P1",
+      "invariant": "a prefix holding a blocked cloud endpoint is special use",
+      "file": "internal/netaddr/destination.go",
+      "original": "\t\tif p.Contains(a) {\n\t\t\treturn true\n\t\t}\n\t}\n\tif p.Contains(awsResolver6)",
+      "mutated": "\t\tif false {\n\t\t\treturn true\n\t\t}\n\t}\n\tif p.Contains(awsResolver6)",
+      "detecting_test": "TestSpecialUseWholePrefixes",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a range holding 168.63.129.16 is accepted"
+    },
+    {
+      "id": "P1-MAPPED-AS-IPV4",
+      "milestone": "M2-0-P1",
+      "invariant": "an IPv4-mapped prefix is judged as the IPv4 prefix it denotes",
+      "file": "internal/netaddr/destination.go",
+      "original": "if p.Addr().Is4In6() && p.Bits() >= 96 {",
+      "mutated": "if false && p.Bits() >= 96 {",
+      "detecting_test": "TestSpecialUseWholePrefixes",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "mapped and unmapped forms are judged differently"
+    },
+    {
+      "id": "P1-AGREES-WITH-ADDRESSES",
+      "milestone": "M2-0-P1",
+      "invariant": "the prefix verdict is the address verdict for every address in a prefix",
+      "file": "internal/netaddr/destination.go",
+      "original": "\treturn neverDestination(p)\n}",
+      "mutated": "\treturn false\n}",
+      "detecting_test": "TestSpecialUseAgreesWithTheAddressPolicyEnumerated",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a range holding a blocked endpoint is accepted"
     }
   ]
 }

@@ -110,3 +110,29 @@ func TestPlanForNoRunOrAnEndedRunIsEmpty(t *testing.T) {
 		}
 	}
 }
+
+// P1: the planner reports as blocked every public-run range in which any address
+// is one the guard would refuse, not only private and loopback space.
+func TestPlanBlocksEveryRangeTheGuardWouldRefuse(t *testing.T) {
+	// a public range may be no larger than /24 or /120 (config), so these are whole blocks or parts of them
+	refused := []string{"192.0.2.0/29", "198.18.0.0/29", "198.19.255.248/29", "192.0.0.0/29", "168.63.129.16/29", "2001:db8::/125", "2002::/125", "64:ff9b::/125"}
+	clean := []string{"93.184.216.0/29", "2606:4700::/125"}
+	var quoted []string
+	for _, r := range append(append([]string{}, refused...), clean...) {
+		quoted = append(quoted, `"`+r+`"`)
+	}
+	cfg := strings.Replace(body, "cidrs: [93.184.216.0/28, 10.0.0.0/30]", "cidrs: ["+strings.Join(quoted, ", ")+"]", 1)
+	cfg = strings.Replace(cfg, "exclude_cidrs: [93.184.216.8/29]", "exclude_cidrs: []", 1)
+	all := strings.Join(Build(load(t, cfg)).Blockers, "\n")
+	const msg = "private or special-use range on a public run would be blocked: "
+	for _, r := range refused {
+		if !strings.Contains(all, msg+r) {
+			t.Errorf("no blocker for %s:\n%s", r, all)
+		}
+	}
+	for _, r := range clean {
+		if strings.Contains(all, msg+r) {
+			t.Errorf("a clean range is blocked: %s", r)
+		}
+	}
+}

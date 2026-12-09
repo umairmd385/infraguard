@@ -199,3 +199,19 @@ func TestGrantExampleAndFixtures(t *testing.T) {
 		}
 	}
 }
+
+// P1: a public grant may name only ranges in which every address is one a
+// public run may connect to; the whole prefix is judged, not its ends.
+func TestPublicGrantRangesAreJudgedWhole(t *testing.T) {
+	for _, bad := range []string{"198.18.0.0/24", "192.0.2.0/24", "192.0.0.0/24", "2001:db8::/120", "2002::/120",
+		"64:ff9b::/120", "168.63.129.0/24", "2001::/120", "fe80::/120"} {
+		if _, err := ParseGrants([]byte(edit(activeGrant, "93.184.216.10/32", `"`+bad+`"`))); err == nil {
+			t.Errorf("a public grant naming %s was accepted", bad)
+		}
+	}
+	for _, good := range []string{"93.184.216.10/32", "93.184.216.0/24", "2606:4700::/120"} {
+		if _, err := ParseGrants([]byte(edit(activeGrant, "93.184.216.10/32", `"`+good+`"`))); err != nil {
+			t.Errorf("a public grant naming %s was refused: %v", good, err)
+		}
+	}
+}
