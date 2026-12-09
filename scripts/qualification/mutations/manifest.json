@@ -1438,7 +1438,7 @@
       "invariant": "naming a fixture switch in production code is a violation",
       "file": "tools/boundarycheck/main.go",
       "original": "if strings.Contains(s, p) {",
-      "mutated": "if false {",
+      "mutated": "if false && strings.Contains(s, p) {",
       "detecting_test": "TestEveryDeliberateViolationIsDetected",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "a fixture environment variable name in production goes unreported"
