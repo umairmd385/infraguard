@@ -22,4 +22,6 @@ authz FuzzAllowsName
 findings FuzzNewEvidenceVerifies
 netguard FuzzJudge
 netguard FuzzReadHead
+netaddr FuzzSpecialUseAgreesWithTheAddressPolicy
+netaddr FuzzSpecialUseISATAPIdentifier
 TARGETS

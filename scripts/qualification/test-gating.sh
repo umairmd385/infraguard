@@ -21,7 +21,7 @@ printf '#!/bin/sh\necho "$@" >> "%s"\n' "$tmp/go.log" >"$tmp/bin/go"
 chmod +x "$tmp/bin/go"
 fuzz() { PATH="$tmp/bin:$PATH" FUZZTIME="$1" bash ./fuzz.sh; }
 for good in 3m 5m 10m; do expect "fuzz $good" 0 fuzz "$good"; done
-[ "$(grep -c -- '-fuzz ' "$tmp/go.log")" -eq 27 ] || { echo "FAIL fuzz: not nine targets each time"; failed=1; }
+[ "$(grep -c -- '-fuzz ' "$tmp/go.log")" -eq 33 ] || { echo "FAIL fuzz: not eleven targets each time"; failed=1; }
 rm -f "$tmp/go.log"
 for bad in '' 1h '3m;touch x' '$(touch '"$tmp"'/pwned)' '3m"; touch '"$tmp"'/pwned; "'; do
   expect "fuzz [$bad]" 1 fuzz "$bad"
