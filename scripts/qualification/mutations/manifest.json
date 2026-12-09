@@ -1365,6 +1365,127 @@
       "detecting_test": "TestSpecialUseISATAPAgreesWithTheIntervalOracle",
       "detecting_package": "./internal/netaddr/...",
       "expected_failure_mode": "a neighbouring non-ISATAP prefix is refused"
+    },
+    {
+      "id": "P2-BOUNDARY-OVERRIDE-OUTSIDE-CONSTRUCTOR",
+      "milestone": "M2-0-P2",
+      "invariant": "a destination override set outside the guard constructor in production code is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if guard && in(c.OverrideFields, l.Sel.Name) && !in(c.Constructors, fn) {",
+      "mutated": "if false && in(c.OverrideFields, l.Sel.Name) && !in(c.Constructors, fn) {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "a production assignment to g.permit, g.port or g.roots goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-LITERAL-OVERRIDE",
+      "milestone": "M2-0-P2",
+      "invariant": "a Guard literal carrying an override outside the constructor is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if id, ok := n.Type.(*ast.Ident); ok && guard && id.Name == c.GuardType && !in(c.Constructors, fn) {",
+      "mutated": "if id, ok := n.Type.(*ast.Ident); ok && false && id.Name == c.GuardType && !in(c.Constructors, fn) {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "a second Guard built with a permit-all policy goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-FIXTURE-TAG-GATE",
+      "milestone": "M2-0-P2",
+      "invariant": "the approved fixture file must be excluded from a default build",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if production[filepath.Join(root, f)] {",
+      "mutated": "if false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "fixture hooks compiled into the release build go unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-UNLISTED-FIXTURE-FILE",
+      "milestone": "M2-0-P2",
+      "invariant": "a file the fixture tag adds beyond the approved list is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if !approved[rel] {",
+      "mutated": "if false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "a new fixture file under the build tag goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-TESTING-IMPORT",
+      "milestone": "M2-0-P2",
+      "invariant": "production code importing testing is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if in(c.ForbiddenImports, p) {",
+      "mutated": "if false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "a testing import in production goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-ENV-ALLOWLIST",
+      "milestone": "M2-0-P2",
+      "invariant": "an environment read outside the approved files is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "envCalls[sel.Sel.Name] && !in(c.EnvAllowed, rel) {",
+      "mutated": "envCalls[sel.Sel.Name] && false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "an environment switch read by production code goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-FIXTURE-ENV-NAME",
+      "milestone": "M2-0-P2",
+      "invariant": "naming a fixture switch in production code is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if strings.Contains(s, p) {",
+      "mutated": "if false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "a fixture environment variable name in production goes unreported"
+    },
+    {
+      "id": "P2-BOUNDARY-HOOK-ASSIGNMENT",
+      "milestone": "M2-0-P2",
+      "invariant": "production code assigning a test hook is a violation",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if n.Tok != token.DEFINE && in(c.Hooks, l.Name) {",
+      "mutated": "if false {",
+      "detecting_test": "TestEveryDeliberateViolationIsDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "production code reassigning checksFor goes unreported"
+    },
+    {
+      "id": "P2-EGRESS-INTERFACE",
+      "milestone": "M2-0-P2",
+      "invariant": "a non-loopback interface is a way out",
+      "file": "internal/netguard/fixture_isolation_linux_test.go",
+      "original": "name != \"lo\"",
+      "mutated": "false",
+      "detecting_test": "TestEgressViolationsPositiveControls",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a veth or ethernet interface is accepted as isolated"
+    },
+    {
+      "id": "P2-EGRESS-IPV4-ROUTE",
+      "milestone": "M2-0-P2",
+      "invariant": "any IPv4 route is a way out",
+      "file": "internal/netguard/fixture_isolation_linux_test.go",
+      "original": "if f := strings.Fields(line); i > 0 && len(f) > 0 {",
+      "mutated": "if f := strings.Fields(line); i > 99999 && len(f) > 0 {",
+      "detecting_test": "TestEgressViolationsPositiveControls",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a default route is accepted as isolated"
+    },
+    {
+      "id": "P2-EGRESS-IPV6-ROUTE",
+      "milestone": "M2-0-P2",
+      "invariant": "an IPv6 route off loopback is a way out",
+      "file": "internal/netguard/fixture_isolation_linux_test.go",
+      "original": "len(f) >= 10 && f[9] != \"lo\"",
+      "mutated": "len(f) >= 10 && false",
+      "detecting_test": "TestEgressViolationsPositiveControls",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an IPv6 default route is accepted as isolated"
     }
   ]
 }
