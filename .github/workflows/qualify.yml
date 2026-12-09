@@ -147,6 +147,27 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Shipped command sends no packet
+        id: notraffic
+        if: ${{ !cancelled() }}
+        run: |
+          # The namespaces were enabled by the capture step above, which runs
+          # first even if it failed.
+          rc=0
+          bash scripts/qualification/mandatory.sh evidence/no-traffic.log TestShippedAuditSendsNoPacket -- \
+            go test -count=1 -v -run '^TestShippedAuditSendsNoPacket$' ./cmd/infraguard || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::The no-traffic proof did not run on this runner: qualification is INCOMPLETE"
+          fi
+          exit "$rc"
+
+      - name: Shutdown latency, 100 repetitions each
+        id: shutdown
+        if: ${{ !cancelled() }}
+        run: |
+          INFRAGUARD_QUALIFY=1 bash scripts/qualification/mandatory.sh evidence/shutdown.log TestQualifyShutdownLatency -- \
+            go test -count=1 -v -run '^TestQualifyShutdownLatency$' -timeout 60m ./cmd/infraguard
+
       - name: govulncheck (pinned, matching ci.yml)
         id: vulnerability
         if: ${{ !cancelled() }}
@@ -178,6 +199,8 @@ jobs:
             store:${{ steps.store.outcome }}:${{ steps.store.outputs.code }}
             cancellation:${{ steps.cancellation.outcome }}:${{ steps.cancellation.outputs.code }}
             packet:${{ steps.packet.outcome }}:${{ steps.packet.outputs.code }}
+            notraffic:${{ steps.notraffic.outcome }}:${{ steps.notraffic.outputs.code }}
+            shutdown:${{ steps.shutdown.outcome }}:${{ steps.shutdown.outputs.code }}
             vulnerability:${{ steps.vulnerability.outcome }}:
             mutations:${{ steps.mutations.outcome }}:
             fuzz:${{ steps.fuzz.outcome }}:

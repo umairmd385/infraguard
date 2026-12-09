@@ -1035,6 +1035,28 @@
       "detecting_test": "TestAuditSignals",
       "detecting_package": "./cmd/...",
       "expected_failure_mode": "the audit keeps running"
+    },
+    {
+      "id": "M1D-ABORTED-FLAG",
+      "milestone": "M1-D",
+      "invariant": "a run that ended is reported aborted",
+      "file": "internal/engine/supervisor.go",
+      "original": "Aborted: ctx.Err() != nil,",
+      "mutated": "Aborted: false,",
+      "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "an ended run looks merely incomplete"
+    },
+    {
+      "id": "M1D-UNSTARTED-SKIPPED",
+      "milestone": "M1-D",
+      "invariant": "a check never started is SKIPPED, not failed",
+      "file": "internal/engine/supervisor.go",
+      "original": "return end(findings.Skipped, \"cancelled\")",
+      "mutated": "return end(findings.Error, \"cancelled\")",
+      "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "unstarted checks are called errors"
     }
   ]
 }

@@ -87,7 +87,7 @@ workflow=../../.github/workflows/qualify.yml
 for id in $(sed -n 's/^        id: //p' "$workflow"); do
   grep -q "steps\.$id\.outcome" "$workflow" || { echo "FAIL workflow: $id is not counted"; failed=1; }
 done
-for id in environment ext4 ledger store cancellation packet; do
+for id in environment ext4 ledger store cancellation packet notraffic shutdown; do
   grep -q "steps\.$id\.outputs\.code" "$workflow" || { echo "FAIL workflow: no exit code from $id"; failed=1; }
 done
 
