@@ -415,3 +415,10 @@ pasted text (run ID not given; raw files not yet collected). Both show: checkout
 targets PASS, `govulncheck`: No vulnerabilities found. Package-level results only: they do not show
 individual test names. This is standard CI, not `qualify`. Targeted native arm64 per-test regression
 (`scripts/qualification/targeted-regression.sh fe5a729`): amd64 run done locally; arm64 run NOT done.
+
+## Owner decision on arm64 evidence (2026-12-09)
+Owner decision: "Accept ci arm64 pass". The per-test native arm64 run of
+`scripts/qualification/targeted-regression.sh` was **not performed**; the arm64 `ci` job (whole suite under
+`-race`, package-level results) is accepted in its place. The amd64 targeted run was done locally.
+Full hosted `qualify` on `fe5a729`: not run (waived by the reviewer). **M1-D status: PENDING final
+independent acceptance.** IG-M1C-F01 and IG-M1D-F05 before M2. Production: NO-GO.

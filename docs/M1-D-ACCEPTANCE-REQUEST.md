@@ -18,3 +18,14 @@ Trust store identification, TLS and HTTP outcome records, per-process budgets: s
 ## Owner decisions on record
 D-1 to D-4 (2026-12-08); linking `netguard` into the command, step 5 (2026-12-08).
 No release, merge or assessment is authorised.
+
+## Final request (2026-12-09)
+Code candidate `fe5a729`; pushed head `847065b` (docs only above the code). Evidence, with its limits:
+- Standard `ci`, amd64 and arm64, on `847065b`: passed (package-level; logs supplied as pasted text, no run ID).
+- Local on `fe5a729`: full `-race` pass; 108/108 mutations; targeted regression on amd64 (18 named tests).
+- Independent R1b source review: PASS.
+- **Not done:** full hosted `qualify` on `fe5a729` (waived by the reviewer; the earlier full qualification of
+  `39e53c1` stays attributed to `39e53c1`); per-test native arm64 run (owner accepted the arm64 `ci` pass instead).
+- Conditions before M2: IG-M1C-F01, IG-M1D-F05. Before operational assessment: planner alignment.
+Recommendation: M1-D may be accepted on this evidence only if the reviewer and owner accept the two
+omissions above. Production NO-GO.
