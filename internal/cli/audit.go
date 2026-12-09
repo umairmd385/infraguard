@@ -36,7 +36,8 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		return ExitUnmet
 	}
 
-	ctx, cancel := context.WithTimeout(run.Context(), settings.Assessment.RunTimeout)
+	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
+	ctx, cancel := assessment.Context(), assessment.Cancel
 	defer cancel()
 	// The signal goroutine and this one share the diagnostics.
 	var mu sync.Mutex
@@ -50,7 +51,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	root := settings.Reporting.OutputDirectory
 	// The storage is given this context, so a signal or the run timeout is seen
 	// by every step of publication directly (IG-M1D-F02, IG-M1D-R1-01).
-	guard, err := netguard.OpenIn(ctx, run, root)
+	guard, err := netguard.OpenIn(assessment, root)
 	if err != nil {
 		say("refusing to audit: %s", err)
 		switch {

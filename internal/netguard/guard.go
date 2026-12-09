@@ -99,13 +99,45 @@ func (h Handle) Err() error {
 
 // Open creates the run's storage from the run itself. No caller supplies a
 // store or an identifier.
-func Open(run *authz.Run, root string) (*Guard, error) { return OpenIn(run.Context(), run, root) }
+func Open(run *authz.Run, root string) (*Guard, error) { return open(run.Context(), run, root) }
 
-// OpenIn is Open with the context the assessment runs under (its timeout and
-// signals). The storage observes it directly, so that a cancellation is seen at
-// every point of publication without anything forwarding it. ctx must derive
-// from the run's context.
-func OpenIn(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
+// ErrAssessment is returned for an Assessment that was not made by Begin.
+var ErrAssessment = errors.New("not an assessment of a run")
+
+// Assessment is the context an audit runs under: the run's own context, bounded
+// by a timeout and cancellable by the caller. It can only be made from a run, so
+// storage opened under it always ends with the run's expiry or revocation as
+// well as with the assessment's own end (IG-M1D-F05). There is no way to open a
+// guard on a context that does not derive from its run.
+type Assessment struct {
+	run    *authz.Run
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// Begin starts an assessment of run that ends after timeout.
+func Begin(run *authz.Run, timeout time.Duration) *Assessment {
+	ctx, cancel := context.WithTimeout(run.Context(), timeout)
+	return &Assessment{run: run, ctx: ctx, cancel: cancel}
+}
+
+// Context ends with the run, the timeout, or Cancel.
+func (a *Assessment) Context() context.Context { return a.ctx }
+
+// Cancel ends the assessment; the run itself continues until it ends.
+func (a *Assessment) Cancel() { a.cancel() }
+
+// OpenIn is Open under an assessment. The storage observes the assessment's
+// context directly, so that a signal or the timeout is seen at every point of
+// publication without anything forwarding it.
+func OpenIn(a *Assessment, root string) (*Guard, error) {
+	if a == nil || a.run == nil || a.ctx == nil {
+		return nil, ErrAssessment
+	}
+	return open(a.ctx, a.run, root)
+}
+
+func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
 	}

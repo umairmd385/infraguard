@@ -1118,7 +1118,7 @@
       "milestone": "M1-D-R1",
       "invariant": "the storage sees a signal or the run timeout directly (IG-M1D-F02, R1-01)",
       "file": "internal/cli/audit.go",
-      "original": "guard, err := netguard.OpenIn(ctx, run, root)",
+      "original": "guard, err := netguard.OpenIn(assessment, root)",
       "mutated": "guard, err := netguard.Open(run, root)",
       "detecting_test": "TestCancellationDuringPublicationIsAborted",
       "detecting_package": "./internal/cli/...",
@@ -1189,6 +1189,50 @@
       "detecting_test": "TestCancelledPartialWriteAllowsAnAbortedRetryWithTrueAccounting",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "the budget counts a file that no longer exists"
+    },
+    {
+      "id": "PREM2-EXPIRY-RECORD",
+      "milestone": "pre-M2",
+      "invariant": "an expired handle is recorded as an expired refusal at every boundary (IG-M1C-F01)",
+      "file": "internal/netguard/guard.go",
+      "original": "\t\treturn g.refuse(h.check, h.asset, \"expired\")\n\tcase refused:",
+      "mutated": "\t\treturn ErrRefused\n\tcase refused:",
+      "detecting_test": "TestExpiryAtEachBoundaryIsRefusedRecordedAndFailsTheCheck",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "expiry is refused without its record"
+    },
+    {
+      "id": "PREM2-EXPIRY-FAILS-CHECK",
+      "milestone": "pre-M2",
+      "invariant": "an expired handle fails its check at every boundary (IG-M1C-F01)",
+      "file": "internal/netguard/guard.go",
+      "original": "\tif expired {\n\t\th.fail()\n\t}\n\trefused :=",
+      "mutated": "\tif expired {\n\t\t_ = h\n\t}\n\trefused :=",
+      "detecting_test": "TestExpiryAtEachBoundaryIsRefusedRecordedAndFailsTheCheck",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "an expired handle is refused but not marked failed"
+    },
+    {
+      "id": "PREM2-ASSESSMENT-DERIVES-FROM-RUN",
+      "milestone": "pre-M2",
+      "invariant": "an assessment ends with its run (IG-M1D-F05)",
+      "file": "internal/netguard/guard.go",
+      "original": "ctx, cancel := context.WithTimeout(run.Context(), timeout)",
+      "mutated": "ctx, cancel := context.WithTimeout(context.Background(), timeout)",
+      "detecting_test": "TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "storage is cut off from the run's expiry or revocation"
+    },
+    {
+      "id": "PREM2-ASSESSMENT-NOT-FORGED",
+      "milestone": "pre-M2",
+      "invariant": "an assessment not made by Begin is refused (IG-M1D-F05)",
+      "file": "internal/netguard/guard.go",
+      "original": "if a == nil || a.run == nil || a.ctx == nil {",
+      "mutated": "if false {",
+      "detecting_test": "TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a zero or nil assessment is used"
     }
   ]
 }

@@ -322,8 +322,9 @@ func TestStorageSeesTheAssessmentContextCancelledAtOnce(t *testing.T) {
 	for _, kind := range []string{"complete", "incomplete"} {
 		r := open(t, time.Now().Add(time.Hour))
 		r.guard.Close()
-		ctx, cancel := context.WithCancel(r.run.Context())
-		g, err := netguard.OpenIn(ctx, r.run, filepath.Join(filepath.Dir(r.ledger), "..", "second"))
+		a := netguard.Begin(r.run, time.Hour)
+		cancel := a.Cancel
+		g, err := netguard.OpenIn(a, filepath.Join(filepath.Dir(r.ledger), "..", "second"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -361,5 +362,33 @@ func TestExpiryBeforePublicationAllowsOnlyAnAbortedReport(t *testing.T) {
 		if _, err := r.guard.Publish(finished(r, findings.Pass, true)); err != nil {
 			t.Errorf("aborted report after expiry: %v", err)
 		}
+	}
+}
+
+// IG-M1D-F05: a guard is opened only under an assessment made from its run, so
+// the run's expiry or revocation always reaches the storage, and there is no way
+// to give it an unrelated context.
+func TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse(t *testing.T) {
+	r := open(t, time.Now().Add(time.Hour))
+	r.guard.Close()
+	root := filepath.Join(filepath.Dir(r.ledger), "..", "third")
+	for _, bad := range []*netguard.Assessment{nil, {}} {
+		if _, err := netguard.OpenIn(bad, root); !errors.Is(err, netguard.ErrAssessment) {
+			t.Errorf("an assessment not made by Begin: %v", err)
+		}
+	}
+	a := netguard.Begin(r.run, time.Hour)
+	defer a.Cancel()
+	g, err := netguard.OpenIn(a, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	r.run.Cancel() // the authorization ends, and the assessment was not cancelled
+	if a.Context().Err() == nil {
+		t.Fatal("the assessment outlived its run")
+	}
+	if _, err := g.Publish(finished(r, findings.Pass, false)); !errors.Is(err, store.ErrNotComplete) {
+		t.Errorf("a complete report after the run ended: %v", err)
 	}
 }
