@@ -362,3 +362,11 @@ Owner decision: "Start step 5", given after being told that this step links the 
 guard into the shipped command and that this needs the owner's authorisation. It covers
 that linking on `m1-d/supervisor` only: no traffic, no merge, no release. **M1-D status:
 not accepted. Production: NO-GO.**
+
+## M1-D CI result (2026-12-09)
+
+`ci` run 48239897767 and `qualify` run 48239997161 passed on `39e53c1` on amd64 and arm64;
+96 of 96 mutations caught; `notraffic` and `shutdown` ran. Evidence digests:
+amd64 sha256:f059112d…79d4a1, arm64 sha256:99487c28…22eda3f. **M1-D status: PENDING. Not
+accepted; awaiting independent review.** IG-M1C-F01 remains mandatory before M2. Production:
+NO-GO.

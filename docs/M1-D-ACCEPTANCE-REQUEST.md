@@ -1,12 +1,12 @@
 # M1-D acceptance request
-Date: 2026-12-09. Candidate: the head of `m1-d/supervisor` once pushed; today it is local.
+Date: 2026-12-09. Candidate: `39e53c12508dcb3ab7bd0af8ad9ea5629b9845f7` on `m1-d/supervisor` (pushed; later commits are documents only).
 **Recommendation: do not accept yet.** M1-D is PENDING and production is NO-GO.
 
 ## Blocks acceptance
 | Item | State | Needs |
 |---|---|---|
-| Branch pushed | No | Owner authorisation |
-| CI on amd64 and arm64, including the two new mandatory steps | NOT RUN | Push, then manual start of `qualify` |
+| Branch pushed | Yes (owner authorised 2026-12-09) | None |
+| CI on amd64 and arm64, including the two new mandatory steps | PASSED: ci 48239897767, qualify 48239997161, both architectures, 96/96 mutations, new steps ran | Reviewer check of the evidence |
 | Independent review | NOT DONE | Reviewer; package to follow |
 | Fixed shipped-command claims | Stated in `M1-D-REPORT.md` | Reviewer check |
 

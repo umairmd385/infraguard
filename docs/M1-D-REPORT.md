@@ -1,7 +1,7 @@
 # M1-D report: assessment supervisor
-Date: 2026-12-09. Branch `m1-d/supervisor` (local only, not pushed, not merged). Built on the
-accepted M1-C code `a45c846`. **Not accepted. No CI result. No independent review.
-Production NO-GO.**
+Date: 2026-12-09. Branch `m1-d/supervisor` (pushed at `39e53c1`, no PR, not merged). Built on the
+accepted M1-C code `a45c846`. **Not accepted. CI and qualification passed on `39e53c1` (see
+below). No independent acceptance review. Production NO-GO.**
 
 ## What exists
 | Step | Result |
@@ -37,8 +37,12 @@ These are measurements on one development host, not guarantees. The test bound (
 catches a gross change.
 
 ## What is not done
-- No CI run: nothing is pushed. `qualify` has two new mandatory steps that have never run
-  on a runner. The no-traffic step needs the namespace setting the capture step applies.
+- CI result, recorded 2026-12-09: `ci` run 48239897767 and `qualify` run 48239997161 passed on
+  `39e53c1`, amd64 (job 148084444868) and arm64 (job 148084445177). 96 of 96 mutations caught
+  on each. The `notraffic` and `shutdown` steps ran and passed (not skipped). Evidence archive
+  digests: amd64 sha256:f059112dac9106ac8f59ccbf57b83138586d23a4dbcb650dd92c859fdf79d4a1,
+  arm64 sha256:99487c28b0fd2db681defc26a496536b0c1b9fcaffd739ab8c00265a922eda3f. The zero-packet
+  step reads a loopback counter in a namespace; it is not a full packet capture.
 - No independent review of M1-D.
 - The planner still allows what the guard blocks (special-range blocker); required before
   operational assessment.
