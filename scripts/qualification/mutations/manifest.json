@@ -40,8 +40,8 @@
       "milestone": "M1-E-R1",
       "invariant": "Publish must re-check failure/cancellation immediately before the report-publishing commit record for a complete report",
       "file": "internal/store/store_linux.go",
-      "original": "\tif rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
-      "mutated": "\tif false && rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "mutated": "\tif false && rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
       "detecting_test": "TestCancellationAtEachPublicationStagePinsTheCommitPoint",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a complete report whose run was cancelled while writing the partial file still crosses the commit point and is accepted as published"
@@ -1041,7 +1041,7 @@
       "milestone": "M1-D",
       "invariant": "a run that ended is reported aborted",
       "file": "internal/engine/supervisor.go",
-      "original": "Aborted: ctx.Err() != nil,",
+      "original": "Aborted: aborted,",
       "mutated": "Aborted: false,",
       "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
       "detecting_package": "./internal/engine/...",
@@ -1057,6 +1057,94 @@
       "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "unstarted checks are called errors"
+    },
+    {
+      "id": "M1DR1-SLOT-LIMIT",
+      "milestone": "M1-D-R1",
+      "invariant": "live check executions never exceed the concurrency limit, abandoned checks included (IG-M1D-F01)",
+      "file": "internal/engine/supervisor.go",
+      "original": "s.slots = make(chan struct{}, s.Concurrency)",
+      "mutated": "s.slots = make(chan struct{}, 1000)",
+      "detecting_test": "TestAbandonedChecksKeepTheirSlot",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "abandoned deaf checks are joined by new ones beyond the limit"
+    },
+    {
+      "id": "M1DR1-SLOT-RELEASE-ON-RETURN",
+      "milestone": "M1-D-R1",
+      "invariant": "a slot is freed only when the check itself returns (IG-M1D-F01)",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\tdefer func() { <-s.slots }()\n\t\tvar r returned",
+      "mutated": "\t\tvar r returned",
+      "detecting_test": "TestAbandonedChecksKeepTheirSlot",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "slots are never freed, the run starves until it ends and later checks do not run when they should"
+    },
+    {
+      "id": "M1DR1-INTERNAL-SUMMARY",
+      "milestone": "M1-D-R1",
+      "invariant": "an internal failure is an aborted execution in the summary (IG-M1D-F03, ADR-0008)",
+      "file": "internal/engine/policy.go",
+      "original": "case r.Aborted || r.Internal:",
+      "mutated": "case r.Aborted:",
+      "detecting_test": "TestInternalFailureIsAnAbortedExecution",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a run with an internal failure is published as complete or incomplete"
+    },
+    {
+      "id": "M1DR1-INTERNAL-STOP",
+      "milestone": "M1-D-R1",
+      "invariant": "a recovered check panic stops further scheduling (IG-M1D-F03)",
+      "file": "internal/engine/supervisor.go",
+      "original": "\tcase r.panicked:\n\t\ts.failed()\n\t\tabort()\n",
+      "mutated": "\tcase r.panicked:\n\t\ts.failed()\n",
+      "detecting_test": "TestPanicIsAnErrorAndAnInternalFailure",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "checks keep starting after an internal failure"
+    },
+    {
+      "id": "M1DR1-GUARD-ENDED",
+      "milestone": "M1-D-R1",
+      "invariant": "a guard that ends aborts the supervisor at once (IG-M1D-F04)",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\tcase <-s.Guard.Ended():\n\t\t\tabort()\n",
+      "mutated": "\t\tcase <-s.Guard.Ended():\n",
+      "detecting_test": "TestStorageFailureDuringTheLastActiveChecksStopsThemAtOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a storage failure during the last active check goes unnoticed until the check returns, and its PASS is believed"
+    },
+    {
+      "id": "M1DR1-RUN-CANCEL",
+      "milestone": "M1-D-R1",
+      "invariant": "a signal or run timeout ends the run seen by storage (IG-M1D-F02)",
+      "file": "internal/cli/audit.go",
+      "original": "stopRun := context.AfterFunc(ctx, run.Cancel)",
+      "mutated": "stopRun := context.AfterFunc(ctx, func() {})",
+      "detecting_test": "TestCancellationDuringPublicationIsAborted",
+      "detecting_package": "./internal/cli/...",
+      "expected_failure_mode": "a report cancelled by signal or timeout while being published is committed as complete"
+    },
+    {
+      "id": "M1DR1-GATE-ENTRY",
+      "milestone": "M1-D-R1",
+      "invariant": "only an aborted report is accepted for a cancelled run at the start of Publish (IG-M1D-F02)",
+      "file": "internal/store/store_linux.go",
+      "original": "case rep.Execution != \"aborted\" && (r.err != nil || r.parent.Err() != nil):",
+      "mutated": "case rep.Execution == \"complete\" && (r.err != nil || r.parent.Err() != nil):",
+      "detecting_test": "TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "an incomplete report from a cancelled run is accepted"
+    },
+    {
+      "id": "M1DR1-GATE-CUTOFF",
+      "milestone": "M1-D-R1",
+      "invariant": "only an aborted report crosses the commit point of a cancelled run (IG-M1D-F02)",
+      "file": "internal/store/store_linux.go",
+      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)",
+      "mutated": "\tif rep.Execution == \"complete\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)",
+      "detecting_test": "TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "an incomplete report cancelled while the partial file is written is committed"
     }
   ]
 }
