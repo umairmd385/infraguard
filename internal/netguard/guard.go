@@ -314,10 +314,13 @@ func (g *Guard) mayAct(ctx context.Context, h *handle) error {
 	if err := g.healthy(); err != nil {
 		return err
 	}
+	// The context is read first: a deadline it reports means the handle's has
+	// passed, and the expiry decision below, made last, then accounts for it.
+	ctxErr := ctx.Err()
 	if err := g.authority(h); err != nil {
 		return err
 	}
-	return ctx.Err()
+	return ctxErr
 }
 
 // use checks that h is this guard's, still open, unfailed, unexpired and grants op.
@@ -364,13 +367,14 @@ func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action f
 	actx, stop := context.WithTimeout(h.h.ctx, timeout)
 	defer stop()
 	defer context.AfterFunc(ctx, stop)()
-	if err := errors.Join(g.authority(h.h), ctx.Err(), actx.Err()); err != nil {
+	// Contexts first, the handle's expiry decision last (see mayAct).
+	if err := errors.Join(ctx.Err(), actx.Err(), g.authority(h.h)); err != nil {
 		return zero, err
 	}
 
 	result, err := action(actx)
 
-	if late := errors.Join(g.healthy(), g.authority(h.h), ctx.Err(), actx.Err()); late != nil {
+	if late := errors.Join(g.healthy(), ctx.Err(), actx.Err(), g.authority(h.h)); late != nil {
 		return zero, late
 	}
 	if err != nil {

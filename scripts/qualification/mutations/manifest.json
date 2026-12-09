@@ -1233,6 +1233,39 @@
       "detecting_test": "TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a zero or nil assessment is used"
+    },
+    {
+      "id": "PREM2R2-ORDER-SEND",
+      "milestone": "pre-M2-r2",
+      "invariant": "the expiry decision is made after the context is read, before a send (IG-M1C-F01)",
+      "file": "internal/netguard/guard.go",
+      "original": "\tctxErr := ctx.Err()\n\tif err := g.authority(h); err != nil {\n\t\treturn err\n\t}\n\treturn ctxErr\n",
+      "mutated": "\tif err := g.authority(h); err != nil {\n\t\treturn err\n\t}\n\tctxErr := ctx.Err()\n\treturn ctxErr\n",
+      "detecting_test": "TestDeadlineSeenBeforeTheExpiryDecisionIsStillAccountedFor",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a deadline is returned without the expired refusal being recorded and the check failed"
+    },
+    {
+      "id": "PREM2R2-ORDER-ACTION",
+      "milestone": "pre-M2-r2",
+      "invariant": "the same, before the action in perform",
+      "file": "internal/netguard/guard.go",
+      "original": "errors.Join(ctx.Err(), actx.Err(), g.authority(h.h)); err != nil {",
+      "mutated": "errors.Join(g.authority(h.h), ctx.Err(), actx.Err()); err != nil {",
+      "detecting_test": "TestDeadlineSeenBeforeTheExpiryDecisionIsStillAccountedFor",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a deadline is returned without the expired refusal being recorded and the check failed"
+    },
+    {
+      "id": "PREM2R2-ORDER-LATE",
+      "milestone": "pre-M2-r2",
+      "invariant": "the same, after the action in perform",
+      "file": "internal/netguard/guard.go",
+      "original": "g.healthy(), ctx.Err(), actx.Err(), g.authority(h.h)); late",
+      "mutated": "g.healthy(), g.authority(h.h), ctx.Err(), actx.Err()); late",
+      "detecting_test": "TestDeadlineSeenBeforeTheExpiryDecisionIsStillAccountedFor",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "a deadline is returned without the expired refusal being recorded and the check failed"
     }
   ]
 }

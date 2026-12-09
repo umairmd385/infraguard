@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -58,6 +59,64 @@ func TestExpiryAtEachBoundaryIsRefusedRecordedAndFailsTheCheck(t *testing.T) {
 			}
 			if blocked != 1 {
 				t.Errorf("%d expired refusals recorded, want 1: %v", blocked, slices.Clone(fs.log()))
+			}
+		})
+	}
+}
+
+// lateDeadline is a context whose n-th Err() call finds the handle's deadline
+// passed: the handle expires at that moment and the context reports a deadline,
+// as a timer firing between two checks would.
+type lateDeadline struct {
+	context.Context
+	g     *Guard
+	h     Handle
+	n     int32
+	calls atomic.Int32
+}
+
+func (c *lateDeadline) Err() error {
+	if c.calls.Add(1) == c.n {
+		expire(c.g, c.h)
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// IG-M1C-F01 (review of 2ffcb66): when a context reports a deadline, the handle's
+// expiry is decided after that, so that the deadline cannot be returned without
+// the expired refusal being recorded and the check failed.
+func TestDeadlineSeenBeforeTheExpiryDecisionIsStillAccountedFor(t *testing.T) {
+	cases := map[string]struct {
+		n   int32
+		run func(g *Guard, h Handle, ctx context.Context) error
+	}{
+		"before a send": {1, func(g *Guard, h Handle, ctx context.Context) error { return g.mayAct(ctx, h.h) }},
+		"before the action": {1, func(g *Guard, h Handle, ctx context.Context) error {
+			_, err := perform(ctx, g, h, "tcp:443", func(context.Context) (int, error) { return 1, nil })
+			return err
+		}},
+		"after the action": {2, func(g *Guard, h Handle, ctx context.Context) error {
+			_, err := perform(ctx, g, h, "tcp:443", func(context.Context) (int, error) { return 1, nil })
+			return err
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			g, fs, _, _ := newGuard(t)
+			h := issue(t, g, "tls.protocols", "tcp:443")
+			err := c.run(g, h, &lateDeadline{Context: context.Background(), g: g, h: h, n: c.n})
+			if err == nil || !errors.Is(h.Err(), ErrRefused) {
+				t.Errorf("err=%v handle=%v", err, h.Err())
+			}
+			blocked := 0
+			for _, r := range fs.log() {
+				if r == "blocked expired" {
+					blocked++
+				}
+			}
+			if blocked != 1 {
+				t.Errorf("%d expired refusals recorded, want 1: %v", blocked, fs.log())
 			}
 		})
 	}
