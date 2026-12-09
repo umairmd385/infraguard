@@ -59,7 +59,7 @@ secrets: {shodan_api_key_env: ""}
 - Modules must belong to the activity and be implemented in this build.
 - `project.name`: `[a-z0-9-]{1,64}`.
 - Duplicates after canonicalisation are errors, as is the same item included and excluded.
-- CIDRs: no host bits; public ranges no larger than /24 or /120.
+- CIDRs: no host bits; public ranges no larger than /24 or /120. A public IPv6 range must also not contain an ISATAP interface identifier (bits 64-95 equal to 0000:5efe or 0200:5efe), which the runtime guard refuses; this excludes every public IPv6 range of /64 or shorter (P1-R1).
 - Durations: Go syntax, positive, within limits.
 - Secret references: `[A-Z_][A-Z0-9_]*`; the variable must be non-empty when needed. Errors
   name the variable, never the value. Values are not interpolated into config.
