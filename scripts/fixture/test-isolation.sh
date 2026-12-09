@@ -82,4 +82,25 @@ else
   if [ "$verdict" = FAILED ] && grep -q "no way out" <<<"$res"; then ok "a policy-replacing fixture test fails outside the harness (it does not skip or pass)"; else ko "outside the harness the fixture test was $verdict"; fi
 fi
 
+# 9. each check fires on its own: synthetic interface and route tables in a real loopback-only
+# namespace, so a removed check cannot hide behind another one
+syn="$(mktemp -d)"; mkdir -p "$syn/clean/net" "$syn/iface/net" "$syn/route4/net" "$syn/route6/net"
+dev_head=$'Inter-|   Receive\n face |bytes\n    lo: 10 1 0 0 0 0 0 0 10 1 0 0 0 0 0 0\n'
+r4_head=$'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
+for d in clean iface route4 route6; do printf '%s' "$dev_head" >"$syn/$d/net/dev"; printf '%s' "$r4_head" >"$syn/$d/net/route"; : >"$syn/$d/net/ipv6_route"; done
+printf '  eth0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n' >>"$syn/iface/net/dev"
+printf 'eth0\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\t0\t0\n' >>"$syn/route4/net/route"
+printf '%s\n' '00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0' >"$syn/route6/net/ipv6_route"
+synth() { # DIR -> verifier exit status in a loopback-only namespace reading that synthetic /proc/net
+  unshare -Urnm bash -c 'ip link set lo up; EGRESS_PROC_ROOT=$2 bash "$1/verify-no-egress.sh" >/dev/null 2>&1; echo $?' _ "$here" "$syn/$1" 2>/dev/null
+}
+[ "$(synth clean)" = 0 ] && ok "synthetic tables: a clean namespace is accepted" || ko "synthetic clean tables were refused"
+[ "$(synth iface)" = 1 ] && ok "the interface check fires on its own" || ko "an extra interface alone was accepted"
+[ "$(synth route4)" = 1 ] && ok "the IPv4 route check fires on its own" || ko "an IPv4 route alone was accepted"
+[ "$(synth route6)" = 1 ] && ok "the IPv6 route check fires on its own" || ko "an IPv6 route alone was accepted"
+# probe-only: a real route to the probe address while the tables the verifier reads are clean
+pr="$(unshare -Urnm bash -c 'ip link set lo up; ip route add 192.0.2.0/24 dev lo; EGRESS_PROC_ROOT=$2 bash "$1/verify-no-egress.sh" 2>&1; echo "exit=$?"' _ "$here" "$syn/clean" 2>&1)"
+if grep -q 'exit=1' <<<"$pr" && grep -q 'datagram socket to 192.0.2.1' <<<"$pr"; then ok "the probe check fires on its own"; else ko "a reachable probe address alone was accepted: $pr"; fi
+rm -rf -- "$syn"
+
 [ "$fail" -eq 0 ] && echo "isolation harness tests PASSED" || { echo "isolation harness tests FAILED"; exit 1; }
