@@ -55,7 +55,7 @@ func Summarise(r Results) Summary {
 
 	s := Summary{Execution: "complete", Outcome: "undetermined", Coverage: c}
 	switch {
-	case r.Aborted:
+	case r.Aborted || r.Internal: // ADR-0008: an internal failure aborts
 		s.Execution = "aborted"
 	case broken:
 		s.Execution = "incomplete"

@@ -145,3 +145,12 @@ func TestExitCodePrecedence(t *testing.T) {
 		}
 	}
 }
+
+// ADR-0008 (IG-M1D-F03): an internal failure is an aborted execution, whatever
+// else the checks say.
+func TestInternalFailureIsAnAbortedExecution(t *testing.T) {
+	r := Results{Checks: []findings.Check{check("a", findings.Pass, true)}, MinRatio: 0.5, Internal: true}
+	if got := Summarise(r); got.Execution != "aborted" || got.Outcome != "undetermined" {
+		t.Fatalf("%+v", got)
+	}
+}

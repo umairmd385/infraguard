@@ -149,11 +149,56 @@ func TestRefusedHandleIsAnErrorAndNothingRuns(t *testing.T) {
 	}
 }
 
+// ADR-0008: an internal failure aborts the run (IG-M1D-F03). Nothing more starts.
 func TestPanicIsAnErrorAndAnInternalFailure(t *testing.T) {
 	s, g := supervisor(map[string]Check{"boom": fake(func(context.Context, string) (Result, error) { panic("secret") }), "ok": fake(passing)})
+	s.Concurrency = 1
 	got, err := s.Run(context.Background(), planned("boom", "ok"))
-	if err != nil || !got.Internal || !slices.Equal(states(got), []string{"boom=ERROR panic", "ok=PASS "}) || len(g.released) != 2 {
+	if err != nil || !got.Internal || !got.Aborted || !slices.Equal(states(got), []string{"boom=ERROR panic", "ok=SKIPPED cancelled"}) || len(g.released) != 1 {
 		t.Fatalf("%v %v %+v", err, states(got), got)
+	}
+}
+
+// IG-M1D-F01: a check that ignores cancellation and is given up on still
+// occupies its slot, so live executions never exceed the limit.
+func TestAbandonedChecksKeepTheirSlot(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		var live, most atomic.Int32
+		release := make(chan struct{})
+		s, _ := supervisor(map[string]Check{})
+		var ids []string
+		for i := range 8 {
+			id := "d" + strconv.Itoa(i)
+			ids = append(ids, id)
+			s.Checks[id] = fake(func(context.Context, string) (Result, error) {
+				n := live.Add(1)
+				for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+				}
+				<-release // deaf: ignores its context
+				live.Add(-1)
+				return Result{State: findings.Pass}, nil
+			})
+		}
+		s.Concurrency, s.CheckTimeout = limit, 30*time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		start := time.Now()
+		got, err := s.Run(ctx, planned(ids...))
+		cancel()
+		if took := time.Since(start); err != nil || took > 2*time.Second || len(got.Checks) != 8 || most.Load() > int32(limit) {
+			t.Fatalf("limit %d: %d live at once, %d results, %v after %v: %v", limit, most.Load(), len(got.Checks), err, took, states(got))
+		}
+		for _, c := range got.Checks {
+			if c.State == findings.Pass || c.State == "" {
+				t.Errorf("limit %d: %s is %q", limit, c.ID, c.State)
+			}
+		}
+		close(release)
+		for i := 0; live.Load() > 0 && i < 200; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if live.Load() != 0 {
+			t.Errorf("limit %d: %d still live", limit, live.Load())
+		}
 	}
 }
 

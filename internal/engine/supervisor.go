@@ -37,6 +37,8 @@ type Supervisor struct {
 	now       func() time.Time            // nil: the clock; replaced only by tests
 	handleErr func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
 
+	slots chan struct{} // live check executions; a slot is held until the check returns
+
 	mu        sync.Mutex
 	collector findings.Collector
 	omitted   int // beyond a single check's limit
@@ -52,6 +54,7 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 		return Results{}, ErrPlan
 	}
 	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
+	s.slots = make(chan struct{}, s.Concurrency)
 	ctx, abort := context.WithCancel(ctx)
 	defer abort()
 	out := make([]findings.Check, len(plan))
@@ -93,6 +96,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 		// The panic value may contain input, so it is not kept.
 		if recover() != nil {
 			s.failed()
+			abort() // ADR-0008: an internal failure aborts the run
 			c = end(findings.Error, "panic")
 		}
 	}()
@@ -103,6 +107,20 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 	if !ok {
 		return end(findings.Skipped, "not_implemented")
 	}
+	// A slot is held until the check itself returns, even if the supervisor has
+	// given up on it, so a check that ignores cancellation cannot be joined by
+	// others beyond the limit (IG-M1D-F01). Waiting ends with the run.
+	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return end(findings.Skipped, "cancelled")
+	}
+	started := false
+	defer func() {
+		if !started {
+			<-s.slots
+		}
+	}()
 	c.Version = check.Version()
 	h, err := s.Guard.Issue(p.ID, p.Target, check.Operations(p.Target)...)
 	switch {
@@ -119,7 +137,9 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 	// A goroutine of its own, so that a check that ignores its context cannot
 	// hold the run. Releasing its handle leaves it no way to the network.
 	done := make(chan returned, 1)
+	started = true
 	go func() {
+		defer func() { <-s.slots }()
 		var r returned
 		defer func() {
 			if recover() != nil {
@@ -137,6 +157,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 	switch {
 	case r.panicked:
 		s.failed()
+		abort()
 		return end(findings.Error, "panic")
 	case ctx.Err() != nil:
 		return end(findings.Error, "cancelled")
