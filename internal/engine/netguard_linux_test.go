@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -219,5 +220,73 @@ func TestRefusedUseOfAHandleFailsTheCheck(t *testing.T) {
 	want := []string{"ERROR refused", "ERROR refused", "ERROR refused"}
 	if err != nil || got.Aborted || !slices.Equal(states(got), want) || r.queries.Load() != 0 {
 		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
+	}
+}
+
+// lateStorageFailure makes the ledger unable to grow while its check is in
+// flight, then waits as a check would for an answer, and claims a pass.
+type lateStorageFailure struct {
+	guard *netguard.Guard
+	fail  func()
+	wait  time.Duration
+}
+
+func (lateStorageFailure) Version() string                 { return "1" }
+func (lateStorageFailure) Operations(name string) []string { return []string{"dns:" + name + ":A"} }
+func (l lateStorageFailure) Run(ctx context.Context, h netguard.Handle, name string) (engine.Result, error) {
+	l.fail()
+	_, _ = l.guard.Query(ctx, h, name, "A") // its audit record cannot be written
+	select {
+	case <-ctx.Done():
+	case <-time.After(l.wait):
+	}
+	return engine.Result{State: "PASS"}, nil
+}
+
+// IG-M1D-F04: a storage failure reaches the supervisor at once, even when no
+// further handle will be issued, and no check that returns PASS afterwards is
+// believed.
+func TestStorageFailureDuringTheLastActiveChecksStopsThemAtOnce(t *testing.T) {
+	signal.Ignore(syscall.SIGXFSZ)
+	for _, concurrency := range []int{1, 3} {
+		var old unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &old); err != nil {
+			t.Fatal(err)
+		}
+		restore := func() { _ = unix.Setrlimit(unix.RLIMIT_FSIZE, &old) }
+		r := open(t, time.Now().Add(time.Hour))
+		var once sync.Once
+		fail := func() {
+			once.Do(func() {
+				info, err := os.Stat(r.ledger)
+				if err == nil {
+					err = unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: uint64(info.Size()), Max: old.Max})
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		plan := planner.Build(r.run).Checks
+		s := &engine.Supervisor{Guard: r.guard, Concurrency: concurrency, CheckTimeout: 20 * time.Second,
+			Checks: map[string]engine.Check{"dns.resolution": lateStorageFailure{r.guard, fail, 5 * time.Second}}}
+		if concurrency == 1 {
+			plan = plan[:1] // the last, and only, active check
+		}
+		start := time.Now()
+		got, err := s.Run(r.run.Context(), plan)
+		took := time.Since(start)
+		restore()
+		if err != nil || !got.Aborted || took > 2*time.Second {
+			t.Errorf("concurrency %d: err=%v aborted=%v after %v: %v", concurrency, err, got.Aborted, took, states(got))
+		}
+		for _, c := range got.Checks {
+			if c.State == "PASS" {
+				t.Errorf("concurrency %d: a PASS after the storage failure: %v", concurrency, states(got))
+			}
+		}
+		if engine.Summarise(got).Execution == "complete" {
+			t.Errorf("concurrency %d: reported complete", concurrency)
+		}
 	}
 }

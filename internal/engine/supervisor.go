@@ -25,6 +25,9 @@ var ErrPlan = errors.New("plan or supervisor settings are outside the limits")
 type Guard interface {
 	Issue(check, asset string, ops ...string) (netguard.Handle, error)
 	Release(netguard.Handle)
+	// Ended is closed when the guard can grant nothing more: the run is over or
+	// the storage failed. It says nothing of why (IG-M1D-F04).
+	Ended() <-chan struct{}
 }
 
 // Supervisor runs a plan.
@@ -57,6 +60,16 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	s.slots = make(chan struct{}, s.Concurrency)
 	ctx, abort := context.WithCancel(ctx)
 	defer abort()
+	// The guard ending ends the run now, not at the next handle.
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-s.Guard.Ended():
+			abort()
+		case <-ctx.Done():
+		}
+	}()
 	out := make([]findings.Check, len(plan))
 	queue := make(chan int, maxQueue)
 	var workers sync.WaitGroup
@@ -72,11 +85,14 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	}
 	close(queue)
 	workers.Wait()
+	aborted := ctx.Err() != nil
+	abort()
+	<-watched
 
 	omitted := s.collector.Omitted()
 	omitted.Findings += s.omitted
 	return Results{Checks: out, Findings: s.collector.Findings(), Omitted: omitted,
-		Aborted: ctx.Err() != nil, Internal: s.internal}, nil
+		Aborted: aborted, Internal: s.internal}, nil
 }
 
 type returned struct {

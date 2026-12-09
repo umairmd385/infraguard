@@ -5,6 +5,10 @@ import "example.invalid/infraguard/internal/findings"
 // The guard creates the run's storage and keeps it (ADR-0013). These are the
 // only two things a supervisor may add to it.
 
+// Ended is closed once the guard can grant nothing more: the run ended, its
+// storage failed, or the guard was closed. It does not say which.
+func (g *Guard) Ended() <-chan struct{} { return g.ctx.Done() }
+
 // AddEvidence stores one observation.
 func (g *Guard) AddEvidence(e findings.Evidence) error { return g.store.AddEvidence(e) }
 

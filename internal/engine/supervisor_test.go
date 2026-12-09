@@ -32,6 +32,8 @@ func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, 
 	return netguard.Handle{}, nil
 }
 
+func (g *fakeGuard) Ended() <-chan struct{} { return nil }
+
 func (g *fakeGuard) Release(netguard.Handle) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
