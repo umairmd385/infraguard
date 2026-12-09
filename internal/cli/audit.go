@@ -38,6 +38,10 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 
 	ctx, cancel := context.WithTimeout(run.Context(), settings.Assessment.RunTimeout)
 	defer cancel()
+	// A signal or the run timeout ends the run itself, so that the storage sees
+	// it through the whole of publication (IG-M1D-F02). Not on a normal return.
+	stopRun := context.AfterFunc(ctx, run.Cancel)
+	defer stopRun()
 	// The signal goroutine and this one share the diagnostics.
 	var mu sync.Mutex
 	say := func(format string, args ...any) {

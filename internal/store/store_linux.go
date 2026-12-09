@@ -395,7 +395,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		return "", ErrPublished
 	case r.ledger.Err() != nil:
 		return "", ErrWrite
-	case rep.Execution == "complete" && (r.err != nil || r.parent.Err() != nil):
+	case rep.Execution != "aborted" && (r.err != nil || r.parent.Err() != nil):
 		return "", ErrNotComplete
 	case rep.RunID != r.id || rep.Omitted.Evidence < r.omitted:
 		return "", findings.ErrReport
@@ -484,10 +484,10 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	// Commit point: once report-publishing is durably appended, the run is
-	// announced and cancellation afterward cannot retract it. A complete
-	// report must not cross this point if the run failed or was cancelled
+	// announced and cancellation afterward cannot retract it. Only an aborted
+	// report may cross this point if the run failed or was cancelled
 	// while serialization, writing or syncing the partial file was under way.
-	if rep.Execution == "complete" {
+	if rep.Execution != "aborted" {
 		if r.err != nil {
 			return abandon(r.err)
 		}

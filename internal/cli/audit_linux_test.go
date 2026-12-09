@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"example.invalid/infraguard/internal/authz"
 	"example.invalid/infraguard/internal/engine"
@@ -116,3 +118,50 @@ func TestAuditWithUnwritableOutputIsNotSuccess(t *testing.T) {
 type broken struct{}
 
 func (broken) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// IG-M1D-F02: a signal or the run timeout that arrives after the report was
+// assembled and before it is committed makes it an aborted report, whether it
+// was assembled complete or incomplete.
+func TestCancellationDuringPublicationIsAborted(t *testing.T) {
+	for _, how := range []string{"SIGINT", "SIGTERM", "run timeout"} {
+		for _, state := range []string{"complete", "incomplete"} {
+			t.Run(how+" "+state, func(t *testing.T) {
+				body := valid + "dns: {resolver: \"192.0.2.1:53\"}\n"
+				if how == "run timeout" {
+					body = strings.Replace(body, "network: public,", "network: public, run_timeout: 1s,", 1)
+				}
+				config := file(t, body)
+				if state == "complete" {
+					useChecks(t, passes)
+				} else {
+					useChecks(t, func(context.Context) (engine.Result, error) { return engine.Result{}, os.ErrInvalid })
+				}
+				signals := make(chan os.Signal)
+				e := env(nil)
+				e.Signals = func() (<-chan os.Signal, func()) { return signals, func() {} }
+				e.Exit = func(code int) { t.Errorf("the process was ended with %d", code) }
+				during = func(stage string, _ *authz.Run) {
+					if stage != "publishing" {
+						return
+					}
+					switch how {
+					case "run timeout":
+						time.Sleep(1300 * time.Millisecond) // past run_timeout
+					default:
+						sig := syscall.SIGINT
+						if how == "SIGTERM" {
+							sig = syscall.SIGTERM
+						}
+						signals <- sig                     // received: the watcher then cancels
+						time.Sleep(200 * time.Millisecond) // and has done so
+					}
+				}
+				code, out, errs := run(e, "audit", "--config", config)
+				got := stored(t, config, errs)
+				if code != engine.ExitIncomplete || got.Execution != "aborted" || !strings.Contains(out, "execution: aborted") {
+					t.Errorf("exit %d, %s: %s %s", code, got.Execution, out, errs)
+				}
+			})
+		}
+	}
+}

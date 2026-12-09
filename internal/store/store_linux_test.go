@@ -1054,3 +1054,43 @@ func TestPlantedRegularFilesAreNeverOverwritten(t *testing.T) { // AT-14
 		incomplete(t, root, id('a'), planted)
 	}
 }
+
+// IG-M1D-F02: the commit point holds for every report that does not say it was
+// aborted, not only for a complete one. An aborted report may still be
+// published when the run was cancelled before the point.
+func TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport(t *testing.T) {
+	committed := map[string]bool{"announced": true, "renamed": true, "directory-synced": true, "ended": true}
+	for _, kind := range []string{"complete", "incomplete", "aborted"} {
+		for _, stage := range stages {
+			root := rootDir(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			old := crash
+			crash = func(at string) {
+				if at == stage {
+					cancel()
+				}
+			}
+			r, err := Create(ctx, root, id('a'), now)
+			must(t, err)
+			rep := report(id('a'))
+			switch kind {
+			case "incomplete":
+				rep.Execution, rep.Outcome = "incomplete", "undetermined"
+			case "aborted":
+				rep = aborted(id('a'))
+			}
+			_, pubErr := r.Publish(rep)
+			crash = old
+			// "created" is cancelled before Publish starts, which only an aborted
+			// report survives; later stages are decided by the commit point.
+			want := committed[stage] || kind == "aborted"
+			if want != (pubErr == nil) {
+				t.Errorf("%s at %s: Publish error=%v, want committed=%v", kind, stage, pubErr, want)
+			}
+			_ = r.Close()
+			if res := inspect(t, root, id('a')); res.Published != want {
+				t.Errorf("%s at %s: Published=%v reason=%q, want %v", kind, stage, res.Published, res.Reason, want)
+			}
+		}
+	}
+}
