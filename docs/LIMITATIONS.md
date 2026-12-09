@@ -112,3 +112,7 @@ None open. Approved by the owner 2026-12-04:
 - The import rule and the unexported test settings are development safeguards, not a sandbox.
 - IG-M1C-F01 (low): a handle expiring between checks is refused, but the "expired" refusal
   record and the failed-handle state are not guaranteed. To be fixed before M2.
+
+- IG-M1D-F05 (before M2): `netguard.OpenIn` trusts its caller to pass a context derived from the
+  run's. The shipped command does. A future caller passing an unrelated context could cut storage
+  cancellation off from expiry or revocation.

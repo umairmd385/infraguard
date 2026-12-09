@@ -383,3 +383,15 @@ Re-review of `34cb523`: store contract change approved; two further blockers (R1
 cancellation forwarding, R1-02 watcher race). Corrected on `m1-d-r1/remediation`, code `fe5a729`:
 108/108 mutations, local full `-race` pass. Not pushed, no CI. **M1-D status: PENDING. Not
 accepted.** IG-M1C-F01 before M2. Production: NO-GO.
+
+## M1-D R1b review outcome and push (2026-12-09)
+Independent R1b review: PASS for the current CLI path; all four original findings and both R1
+findings accepted as resolved; store contract change and partial-write accounting approved. Push
+for CI authorised after the repository was made private (confirmed: anonymous API request
+returns 404). `m1-d-r1/remediation` pushed at `847065b` (code `fe5a729`). No PR, no merge.
+**New condition, IG-M1D-F05 (medium, before M2):** `netguard.OpenIn(ctx, run, root)` relies on
+the caller passing a context derived from `run.Context()`. The CLI does. Make the relationship
+hold by construction, or check both authorization and assessment cancellation at the boundaries,
+and add a negative test. Not a bypass of the shipped CLI.
+Gates before M2: IG-M1C-F01 and IG-M1D-F05. Planner alignment before operational assessment.
+**M1-D status: PENDING, awaiting CI and qualify on both architectures.** Production: NO-GO.
