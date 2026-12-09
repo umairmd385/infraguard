@@ -428,3 +428,9 @@ Owner decision: "Start pre-M2 fixes". IG-M1C-F01 and IG-M1D-F05 are corrected on
 `pre-m2/hardening` (code `2ffcb66`); see `docs/PRE-M2-HARDENING-CLOSURE.md`. Local only: 112/112 mutations,
 one full `-race` pass. **Not pushed, no CI, no independent review, so both items stay open until the
 reviewer closes them.** M2 not started. M1-D status: PENDING. Production: NO-GO.
+
+## Pre-M2 review outcome and second round (2026-12-09)
+Review of `2ffcb66`: IG-M1D-F05 accepted and closed; IG-M1C-F01 needed a small ordering correction, made at
+`a5fb7da` (see the closure document). Reviewer authorised the push of `pre-m2/hardening` for standard CI after
+targeted checks, which passed locally. No full hosted `qualify`. M2 not started until the final pre-M2
+acceptance decision. M1-D: final evidence pending (CI run IDs to be recorded). Production: NO-GO.
