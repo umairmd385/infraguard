@@ -422,3 +422,9 @@ Owner decision: "Accept ci arm64 pass". The per-test native arm64 run of
 `-race`, package-level results) is accepted in its place. The amd64 targeted run was done locally.
 Full hosted `qualify` on `fe5a729`: not run (waived by the reviewer). **M1-D status: PENDING final
 independent acceptance.** IG-M1C-F01 and IG-M1D-F05 before M2. Production: NO-GO.
+
+## Pre-M2 hardening (2026-12-09)
+Owner decision: "Start pre-M2 fixes". IG-M1C-F01 and IG-M1D-F05 are corrected on the local branch
+`pre-m2/hardening` (code `2ffcb66`); see `docs/PRE-M2-HARDENING-CLOSURE.md`. Local only: 112/112 mutations,
+one full `-race` pass. **Not pushed, no CI, no independent review, so both items stay open until the
+reviewer closes them.** M2 not started. M1-D status: PENDING. Production: NO-GO.
