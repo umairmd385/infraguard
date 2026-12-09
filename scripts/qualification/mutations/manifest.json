@@ -1295,7 +1295,7 @@
       "invariant": "a prefix holding a blocked cloud endpoint is special use",
       "file": "internal/netaddr/destination.go",
       "original": "\t\tif p.Contains(a) {\n\t\t\treturn true\n\t\t}\n\t}\n\tif p.Contains(awsResolver6)",
-      "mutated": "\t\tif false {\n\t\t\treturn true\n\t\t}\n\t}\n\tif p.Contains(awsResolver6)",
+      "mutated": "\t\tif false && p.Contains(a) {\n\t\t\treturn true\n\t\t}\n\t}\n\tif p.Contains(awsResolver6)",
       "detecting_test": "TestSpecialUseWholePrefixes",
       "detecting_package": "./internal/netaddr/...",
       "expected_failure_mode": "a range holding 168.63.129.16 is accepted"
