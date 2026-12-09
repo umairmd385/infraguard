@@ -470,4 +470,3 @@ Production: NO-GO.
 ## M2-0 P1 review and P1-R1 (2026-12-09)
 Independent review of P1 (`82bdc4d` code, `7a0754e` docs): archive and Git integrity verified; the destination range-table correction **accepted**; M2 plan revision 2 **conditionally accepted**. Finding **IG-M2-P1-01** (medium, P1 blocker): the prefix check excluded ISATAP, so `2606:4700::5efe:a00:0/120` and `2606:4700::200:5efe:a00:0/120` (every address refused at runtime) were accepted by grants and the planner. No runtime bypass. Review conditions IG-M2P-R2-01 to -07 are recorded in section 11 of `docs/M2-IMPLEMENTATION-PLAN.md` with their closing stages.
 P1-R1 authorised, P2 not: remediation on `m2/p1-destination-policy` (`docs/M2-P1-R1-CLOSURE.md`), **submitted for independent review**, not pushed, no CI. IG-M2-P1-01 stays open until the reviewer closes it. P2 to P11 and M2-A to M2-E pending. Production: NO-GO.
-
