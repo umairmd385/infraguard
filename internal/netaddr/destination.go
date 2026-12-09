@@ -49,9 +49,35 @@ func canonicalPrefix(p netip.Prefix) netip.Prefix {
 	return p
 }
 
+// reachesISATAP reports whether some address of the IPv6 prefix p has an ISATAP
+// interface identifier. The identifier occupies bits 64-95 and the rest of the
+// address is free, so p reaches one exactly when its fixed bits agree with an
+// identifier on the bits they share: always, when p is /64 or shorter. It
+// compares at most 32 bits and enumerates nothing.
+func reachesISATAP(p netip.Prefix) bool {
+	if !p.Addr().Is6() {
+		return false
+	}
+	if p.Bits() <= 64 {
+		return true
+	}
+	fixed := min(p.Bits(), 96) - 64 // identifier bits the prefix fixes
+	b := p.Addr().As16()
+	for _, id := range isatapIdentifiers {
+		agree := true
+		for i := 0; i < fixed && agree; i++ {
+			agree = (b[8+i/8]^id[i/8])&(0x80>>(i%8)) == 0
+		}
+		if agree {
+			return true
+		}
+	}
+	return false
+}
+
 // neverDestination reports whether p holds a cloud endpoint, the AWS resolver
-// address or a transition form that is given as a range. ISATAP is an address
-// pattern, not a range, and is refused per address by the guard.
+// address, a transition form given as a range, or an address with an ISATAP
+// identifier (a pattern under any prefix, handled by reachesISATAP).
 func neverDestination(p netip.Prefix) bool {
 	for a := range blocked {
 		if p.Contains(a) {
@@ -61,13 +87,16 @@ func neverDestination(p netip.Prefix) bool {
 	if p.Contains(awsResolver6) {
 		return true
 	}
-	return slices.ContainsFunc(transitionPrefixes, p.Overlaps)
+	return slices.ContainsFunc(transitionPrefixes, p.Overlaps) || reachesISATAP(p)
 }
 
 // SpecialUse reports whether p holds any address that a public run may never
-// connect to. The whole prefix is judged from the destination table, never by
-// its ends and never by enumerating it. A public grant, and the plan of a public
-// run, refuse such a range; PublicDestination decides each address by the same table.
+// connect to, ISATAP identifiers included. The whole prefix is judged from the
+// destination table, never by its ends and never by enumerating it. A public
+// grant, and the plan of a public run, refuse such a range; PublicDestination
+// decides each address by the same table. There is no exception: because an
+// ISATAP identifier can sit under any /64, a public IPv6 range must be longer
+// than /64 and must not fix the identifier bits to 0000:5efe or 0200:5efe.
 func SpecialUse(p netip.Prefix) bool {
 	p = canonicalPrefix(p)
 	if !p.IsValid() {

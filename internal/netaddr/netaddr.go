@@ -51,9 +51,17 @@ func transitionForm(a netip.Addr) bool {
 			return true
 		}
 	}
-	// ISATAP marks the interface identifier under any prefix.
 	b := a.As16()
-	return (b[8] == 0 || b[8] == 2) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe
+	return isatapIdentifier(b[8:12])
+}
+
+// ISATAP marks the interface identifier (bits 64-95) under any prefix: 0000:5efe,
+// or 0200:5efe with the universal/local bit set. The address check and the
+// prefix check (reachesISATAP) both use these two values.
+var isatapIdentifiers = [2][4]byte{{0x00, 0x00, 0x5e, 0xfe}, {0x02, 0x00, 0x5e, 0xfe}}
+
+func isatapIdentifier(id []byte) bool {
+	return [4]byte(id) == isatapIdentifiers[0] || [4]byte(id) == isatapIdentifiers[1]
 }
 
 // TransitionForm reports whether a carries an IPv4 address in an IPv6

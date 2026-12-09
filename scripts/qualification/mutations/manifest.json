@@ -1321,6 +1321,50 @@
       "detecting_test": "TestSpecialUseAgreesWithTheAddressPolicyEnumerated",
       "detecting_package": "./internal/netaddr/...",
       "expected_failure_mode": "a range holding a blocked endpoint is accepted"
+    },
+    {
+      "id": "P1-R1-ISATAP-PREFIX-INTERSECTION",
+      "milestone": "M2-0-P1-R1",
+      "invariant": "a prefix holding an address with an ISATAP interface identifier is special use",
+      "file": "internal/netaddr/destination.go",
+      "original": "|| reachesISATAP(p)\n}",
+      "mutated": "|| false\n}",
+      "detecting_test": "TestSpecialUseISATAPAgreesWithTheIntervalOracle",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a public grant or plan may name a range every address of which the runtime guard refuses"
+    },
+    {
+      "id": "P1-R1-ISATAP-SHORT-PREFIX",
+      "milestone": "M2-0-P1-R1",
+      "invariant": "a prefix of /64 or shorter always reaches an ISATAP identifier",
+      "file": "internal/netaddr/destination.go",
+      "original": "if p.Bits() <= 64 {\n\t\treturn true\n\t}",
+      "mutated": "if p.Bits() <= 64 {\n\t\treturn false\n\t}",
+      "detecting_test": "TestSpecialUseISATAPAgreesWithTheIntervalOracle",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a broad IPv6 prefix is accepted though it holds ISATAP addresses"
+    },
+    {
+      "id": "P1-R1-ISATAP-SECOND-IDENTIFIER",
+      "milestone": "M2-0-P1-R1",
+      "invariant": "both ISATAP identifier variants (u/l bit clear and set) are recognised",
+      "file": "internal/netaddr/netaddr.go",
+      "original": "{0x02, 0x00, 0x5e, 0xfe}}",
+      "mutated": "{0x00, 0x00, 0x5e, 0xfe}}",
+      "detecting_test": "TestSpecialUseISATAPAgreesWithTheIntervalOracle",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "the 0200:5efe identifier is not refused"
+    },
+    {
+      "id": "P1-R1-ISATAP-BOUNDARY",
+      "milestone": "M2-0-P1-R1",
+      "invariant": "a prefix longer than /96 is judged on all 32 identifier bits, never fewer",
+      "file": "internal/netaddr/destination.go",
+      "original": "fixed := min(p.Bits(), 96) - 64",
+      "mutated": "fixed := min(p.Bits(), 88) - 64",
+      "detecting_test": "TestSpecialUseISATAPAgreesWithTheIntervalOracle",
+      "detecting_package": "./internal/netaddr/...",
+      "expected_failure_mode": "a neighbouring non-ISATAP prefix is refused"
     }
   ]
 }

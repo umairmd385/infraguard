@@ -5,20 +5,51 @@ import (
 	"testing"
 )
 
-// isatapOnly reports whether a is refused only because it has an ISATAP
-// interface identifier. That is an address pattern, not a range: the guard
-// refuses such addresses one by one and no prefix is refused for containing them.
-func isatapOnly(a netip.Addr) bool {
+// isatapID is the ISATAP interface-identifier test, restated from RFC 5214 for
+// this oracle only: bits 64-95 are 0000:5efe or 0200:5efe (the u/l bit may be
+// set), under any prefix.
+func isatapID(a netip.Addr) bool {
+	if !a.Is6() {
+		return false
+	}
 	b := a.As16()
-	return a.Is6() && (b[8] == 0 || b[8] == 2) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe
+	id := uint32(b[8])<<24 | uint32(b[9])<<16 | uint32(b[10])<<8 | uint32(b[11])
+	return id == 0x00005efe || id == 0x02005efe
 }
 
-// refusedBesidesISATAP is the address policy with the ISATAP pattern left out:
-// an address is refused for any other reason (written out here independently of
-// PublicDestination, from the table alone).
-func refusedBesidesISATAP(a netip.Addr) bool {
+// isatapIntersects is the independent oracle for a prefix: some address of p
+// has an ISATAP identifier. It is interval arithmetic on the two 64-bit halves
+// (no enumeration, no shared code with production). Every address whose
+// identifier (the low half) lies in [id<<32, id<<32|0xffffffff] matches, under
+// any upper half; a prefix shorter than /64 spans many upper halves and so
+// always intersects.
+func isatapIntersects(p netip.Prefix) bool {
+	if !p.Addr().Is6() {
+		return false
+	}
+	if p.Bits() <= 64 {
+		return true
+	}
+	b := p.Masked().Addr().As16()
+	var lo uint64
+	for _, x := range b[8:] {
+		lo = lo<<8 | uint64(x)
+	}
+	hi := lo | (^uint64(0) >> uint(p.Bits()-64))
+	for _, id := range []uint64{0x00005efe, 0x02005efe} {
+		first, last := id<<32, id<<32|0xffffffff
+		if lo <= last && first <= hi {
+			return true
+		}
+	}
+	return false
+}
+
+// refusedByPolicy is the whole address policy, ISATAP included, written out here
+// independently of PublicDestination, from the table alone.
+func refusedByPolicy(a netip.Addr) bool {
 	a = a.Unmap()
-	if !a.IsValid() || blocked[a] || a == awsResolver6 {
+	if !a.IsValid() || blocked[a] || a == awsResolver6 || isatapID(a) {
 		return true
 	}
 	for _, p := range transitionPrefixes {
@@ -85,10 +116,10 @@ func TestSpecialUseAgreesWithTheAddressPolicyEnumerated(t *testing.T) {
 			}
 			want := false
 			for a := p.Addr(); a.IsValid() && p.Contains(a); a = a.Next() {
-				if !isatapOnly(a.Unmap()) && refusedBesidesISATAP(a) != !PublicDestination(a) {
+				if refusedByPolicy(a) != !PublicDestination(a) {
 					t.Fatalf("the oracle and PublicDestination disagree on %s", a)
 				}
-				if refusedBesidesISATAP(a) {
+				if refusedByPolicy(a) {
 					want = true
 					break
 				}
@@ -117,12 +148,20 @@ func TestSpecialUseWholePrefixes(t *testing.T) {
 		"2001:db8::/48": true, "64:ff9b::/96": true, "64:ff9b:1::/48": true, "2001:0:abcd::/48": true, // Teredo
 		"::ffff:192.0.2.0/120": true, "::ffff:10.0.0.0/104": true, "::ffff:0:0/96": true, "::ffff:169.254.0.0/112": true,
 		"fd00:ec2::/32": true, "fe80::/10": true, "4000::/3": true,
+		// ISATAP (both identifier variants): every address refused, and every wider prefix reaches one
+		"2606:4700::5efe:a00:0/120": true, "2606:4700::200:5efe:a00:0/120": true, "2606:4700::5efe:a00:1/128": true,
+		"2606:4700::200:5efe:a00:1/128": true, "2606:4700::5efe:0:0/96": true, "2606:4700::200:5efe:0:0/96": true,
+		"2606:4700::5efe:0:0/95": true, "2606:4700:0:0:0:5e00::/88": true, "2606:4700:0:0:0:5d00::/88": false, "2606:4700::/65": true, "2606:4700::/64": true,
+		"2606:4700::/48": true, "2606:4700::/32": true, "2001:4860::/32": true, "2a00::/12": true, "2001:200::/23": true,
+		"2606:4700:0:0:200::/72": true, "2606:4700:0:0:300::/72": false, "2606:4700:0:0:100::/72": false, "2606:4700:0:0:200::/71": true,
+		"2606:4700:0:0:400::/71": false, "2606:4700:0:0:1:5efe:0:0/96": false, "2606:4700::300:5efe:0:0/96": false,
+		"2606:4700::5eff:0:0/96": false, "2606:4700::5efd:0:0/96": false, "2606:4700::5efd:a00:0/120": false,
+		"2606:4700::5efd:a00:1/128": false, "2606:4700::5efe:ffff:ffff/128": true, "2606:4700::201:5efe:0:1/128": false,
 		// clean
-		"93.184.216.0/24": false, "8.0.0.0/7": false, "1.0.0.0/8": false, "168.62.0.0/16": false, "168.64.0.0/16": false,
-		"2606:4700::/32": false, "2606:4700::/64": false, "2001:4860::/32": false, "2001:200::/23": false, "2a00::/12": false,
+		"93.184.216.0/24": false, "8.0.0.0/7": false, "0.0.0.0/0": true, "1.0.0.0/8": false, "168.62.0.0/16": false, "168.64.0.0/16": false,
 		"::ffff:93.184.216.0/120": false, // an IPv4 public range written mapped is the IPv4 range
-		// an ISATAP pattern is not a range
-		"2606:4700::/48": false,
+		// narrow IPv6 prefixes that do not reach an ISATAP identifier
+		"2606:4700::/120": false, "2606:4700::/96": false, "2606:4700:0:0:8000::/65": false,
 	} {
 		if got := SpecialUse(netip.MustParsePrefix(s)); got != want {
 			t.Errorf("SpecialUse(%s) = %v, want %v", s, got, want)
@@ -165,16 +204,95 @@ func FuzzSpecialUseAgreesWithTheAddressPolicy(f *testing.F) {
 		}
 		want := false
 		for x := p.Addr(); x.IsValid() && p.Contains(x); x = x.Next() {
-			if !isatapOnly(x.Unmap()) && refusedBesidesISATAP(x) != !PublicDestination(x) {
+			if refusedByPolicy(x) != !PublicDestination(x) {
 				t.Fatalf("the oracle and PublicDestination disagree on %s", x)
 			}
-			if refusedBesidesISATAP(x) {
+			if refusedByPolicy(x) {
 				want = true
 				break
 			}
 		}
 		if got := SpecialUse(p); got != want {
 			t.Fatalf("SpecialUse(%s) = %v, but the address policy says %v", p, got, want)
+		}
+	})
+}
+
+// P1-R1: ISATAP is an address pattern, but the whole-prefix contract holds for
+// it too. Checked with interval arithmetic over every prefix length, around
+// both identifiers and the bit boundaries where a prefix starts to fix them.
+func TestSpecialUseISATAPAgreesWithTheIntervalOracle(t *testing.T) {
+	bases := []string{
+		"2606:4700::5efe:0:0", "2606:4700::200:5efe:0:0", "2606:4700::5efd:ffff:ffff", "2606:4700::5eff:0:0",
+		"2606:4700:0:0:1:5efe:0:0", "2606:4700:0:0:300:5efe:0:0", "2606:4700:0:0:8000:5efe:0:0", "2606:4700:0:0:0:5efe:ffff:ffff",
+		"2606:4700:0:0:200:5efe:ffff:ffff", "2606:4700:0:0:202:5efe:0:0", "2606:4700:0:0:0:5e00::", "2606:4700:0:0:0:5eff:ffff:ffff",
+		"2606:4700::ffff:ffff:ffff:ffff", "2606:4700::", "2606:4700:0:1::", "2606:4700:0:0:1::",
+	}
+	n := 0
+	for _, s := range bases {
+		a := netip.MustParseAddr(s)
+		for bits := 33; bits <= 128; bits++ { // above /32 so no other rule of the table applies
+			p, _ := a.Prefix(bits)
+			if got, want := SpecialUse(p), isatapIntersects(p); got != want {
+				t.Errorf("SpecialUse(%s) = %v, but the identifier pattern %v", p, got, want)
+			}
+			n++
+		}
+	}
+	if n < 1500 {
+		t.Fatalf("only %d prefixes checked", n)
+	}
+}
+
+// Both ISATAP counterexamples, in the three places the policy is used.
+func TestISATAPPrefixesAreNotPublicDestinations(t *testing.T) {
+	for s, want := range map[string]bool{ // true: refused
+		"2606:4700::5efe:a00:0/120": true, "2606:4700::200:5efe:a00:0/120": true, "2606:4700::5efd:a00:0/120": false,
+	} {
+		p := netip.MustParsePrefix(s)
+		refused := 0
+		for a := p.Addr(); p.Contains(a); a = a.Next() {
+			if !PublicDestination(a) {
+				refused++
+			}
+		}
+		if (refused == 256) != want || (refused != 0 && refused != 256) {
+			t.Errorf("%s: runtime refuses %d of 256", s, refused)
+		}
+		if SpecialUse(p) != want {
+			t.Errorf("SpecialUse(%s) = %v, runtime refuses %d of 256", s, !want, refused)
+		}
+	}
+}
+
+// An invalid prefix is never a public range.
+func TestSpecialUseRefusesInvalidPrefixes(t *testing.T) {
+	for _, p := range []netip.Prefix{{}, netip.PrefixFrom(netip.Addr{}, 8), netip.PrefixFrom(netip.MustParseAddr("2606:4700::"), 129),
+		netip.PrefixFrom(netip.MustParseAddr("93.184.216.0"), 33), netip.PrefixFrom(netip.MustParseAddr("93.184.216.0"), -1),
+		netip.PrefixFrom(netip.MustParseAddr("fe80::1%eth0"), 64)} {
+		if !SpecialUse(p) {
+			t.Errorf("SpecialUse(%v) = false for an invalid prefix", p)
+		}
+	}
+}
+
+// Random prefixes inside 2606:4700::/32 (where no other rule applies), steered
+// toward the identifier bits, against the interval oracle.
+func FuzzSpecialUseISATAPIdentifier(f *testing.F) {
+	f.Add(uint32(0x00005efe), uint8(96), uint8(0))
+	f.Add(uint32(0x02005efe), uint8(120), uint8(7))
+	f.Add(uint32(0x00005efd), uint8(100), uint8(1))
+	f.Add(uint32(0x02005eff), uint8(71), uint8(2))
+	f.Fuzz(func(t *testing.T, id uint32, bits, low uint8) {
+		if bits < 33 || bits > 128 {
+			return
+		}
+		b := [16]byte{0x26, 0x06, 0x47, 0x00}
+		b[8], b[9], b[10], b[11] = byte(id>>24), byte(id>>16), byte(id>>8), byte(id)
+		b[15] = low
+		p, _ := netip.AddrFrom16(b).Prefix(int(bits))
+		if got, want := SpecialUse(p), isatapIntersects(p); got != want {
+			t.Fatalf("SpecialUse(%s) = %v, but the identifier pattern %v", p, got, want)
 		}
 	})
 }

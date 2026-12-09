@@ -115,14 +115,15 @@ func TestPlanForNoRunOrAnEndedRunIsEmpty(t *testing.T) {
 // is one the guard would refuse, not only private and loopback space.
 func TestPlanBlocksEveryRangeTheGuardWouldRefuse(t *testing.T) {
 	// a public range may be no larger than /24 or /120 (config), so these are whole blocks or parts of them
-	refused := []string{"192.0.2.0/29", "198.18.0.0/29", "198.19.255.248/29", "192.0.0.0/29", "168.63.129.16/29", "2001:db8::/125", "2002::/125", "64:ff9b::/125"}
-	clean := []string{"93.184.216.0/29", "2606:4700::/125"}
+	refused := []string{"192.0.2.0/29", "198.18.0.0/29", "198.19.255.248/29", "192.0.0.0/29", "168.63.129.16/29", "2001:db8::/125", "2002::/125", "64:ff9b::/125", "2606:4700::5efe:a00:0/125", "2606:4700::200:5efe:a00:0/125"}
+	clean := []string{"93.184.216.0/29", "2606:4700::/125", "2606:4700::5efd:a00:0/125"}
 	var quoted []string
 	for _, r := range append(append([]string{}, refused...), clean...) {
 		quoted = append(quoted, `"`+r+`"`)
 	}
 	cfg := strings.Replace(body, "cidrs: [93.184.216.0/28, 10.0.0.0/30]", "cidrs: ["+strings.Join(quoted, ", ")+"]", 1)
 	cfg = strings.Replace(cfg, "exclude_cidrs: [93.184.216.8/29]", "exclude_cidrs: []", 1)
+	cfg = strings.Replace(cfg, "network: public,", "network: public, max_targets: 1000,", 1)
 	all := strings.Join(Build(load(t, cfg)).Blockers, "\n")
 	const msg = "private or special-use range on a public run would be blocked: "
 	for _, r := range refused {

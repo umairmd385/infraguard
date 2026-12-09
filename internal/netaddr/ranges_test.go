@@ -19,7 +19,7 @@ func TestInPrivateRanges(t *testing.T) {
 	}
 }
 
-// SpecialUse is a coarse refusal for public grants; the full table is M1-C.
+// SpecialUse judges a whole prefix by the destination table (P1), ISATAP included.
 func TestSpecialUse(t *testing.T) {
 	for s, want := range map[string]bool{
 		"10.1.0.0/24": true, "127.0.0.1/32": true, "169.254.0.0/16": true, "100.64.1.0/24": true,
