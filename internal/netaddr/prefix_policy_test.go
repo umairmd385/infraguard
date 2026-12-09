@@ -13,6 +13,30 @@ func isatapOnly(a netip.Addr) bool {
 	return a.Is6() && (b[8] == 0 || b[8] == 2) && b[9] == 0 && b[10] == 0x5e && b[11] == 0xfe
 }
 
+// refusedBesidesISATAP is the address policy with the ISATAP pattern left out:
+// an address is refused for any other reason (written out here independently of
+// PublicDestination, from the table alone).
+func refusedBesidesISATAP(a netip.Addr) bool {
+	a = a.Unmap()
+	if !a.IsValid() || blocked[a] || a == awsResolver6 {
+		return true
+	}
+	for _, p := range transitionPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	if a.Is6() && !globalUnicast6.Contains(a) {
+		return true
+	}
+	for _, p := range notPublic {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // P1 oracle: a prefix is "special use" exactly when some address in it is one
 // that a public run may never connect to (other than an ISATAP pattern). It
 // enumerates, which production code must never do, so it is bounded here.
@@ -61,7 +85,10 @@ func TestSpecialUseAgreesWithTheAddressPolicyEnumerated(t *testing.T) {
 			}
 			want := false
 			for a := p.Addr(); a.IsValid() && p.Contains(a); a = a.Next() {
-				if !PublicDestination(a) && !isatapOnly(a.Unmap()) {
+				if !isatapOnly(a.Unmap()) && refusedBesidesISATAP(a) != !PublicDestination(a) {
+					t.Fatalf("the oracle and PublicDestination disagree on %s", a)
+				}
+				if refusedBesidesISATAP(a) {
 					want = true
 					break
 				}
@@ -115,4 +142,39 @@ func TestResolverAllowancesAreNotDestinationAllowances(t *testing.T) {
 			t.Errorf("%s must not be a public destination", s)
 		}
 	}
+}
+
+// Random prefixes of up to 2^10 addresses, against the enumerated address policy.
+func FuzzSpecialUseAgreesWithTheAddressPolicy(f *testing.F) {
+	for _, s := range []string{"192.0.2.0", "168.63.129.0", "93.184.216.0", "2001:db8::", "2606:4700::", "::ffff:192.0.2.0", "64:ff9b::", "2001::"} {
+		a := netip.MustParseAddr(s)
+		f.Add(a.AsSlice(), uint8(a.BitLen()-6))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte, bits uint8) {
+		a, ok := netip.AddrFromSlice(raw)
+		if !ok || a.Zone() != "" {
+			return
+		}
+		hostBits := a.BitLen() - int(bits)
+		if hostBits < 0 || hostBits > 10 {
+			return
+		}
+		p, err := a.Prefix(int(bits))
+		if err != nil {
+			return
+		}
+		want := false
+		for x := p.Addr(); x.IsValid() && p.Contains(x); x = x.Next() {
+			if !isatapOnly(x.Unmap()) && refusedBesidesISATAP(x) != !PublicDestination(x) {
+				t.Fatalf("the oracle and PublicDestination disagree on %s", x)
+			}
+			if refusedBesidesISATAP(x) {
+				want = true
+				break
+			}
+		}
+		if got := SpecialUse(p); got != want {
+			t.Fatalf("SpecialUse(%s) = %v, but the address policy says %v", p, got, want)
+		}
+	})
 }
