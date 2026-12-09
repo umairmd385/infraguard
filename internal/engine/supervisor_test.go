@@ -20,6 +20,7 @@ type fakeGuard struct {
 	mu               sync.Mutex
 	issued, released []string
 	refuse           bool
+	ended            chan struct{} // nil: never
 }
 
 func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, error) {
@@ -32,7 +33,7 @@ func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, 
 	return netguard.Handle{}, nil
 }
 
-func (g *fakeGuard) Ended() <-chan struct{} { return nil }
+func (g *fakeGuard) Ended() <-chan struct{} { return g.ended }
 
 func (g *fakeGuard) Release(netguard.Handle) {
 	g.mu.Lock()
@@ -386,5 +387,112 @@ func TestFailedHandleDiscardsWhatTheCheckClaims(t *testing.T) {
 	got, err := s.Run(context.Background(), planned("fail", "error"))
 	if want := []string{"fail=ERROR refused", "error=ERROR refused"}; err != nil || !slices.Equal(states(got), want) || len(got.Findings) != 0 {
 		t.Fatalf("%v %v findings=%d", err, states(got), len(got.Findings))
+	}
+}
+
+// IG-M1D-R1-02: a result that arrives after the guard ended is not believed,
+// even before the watcher has acted on the notification.
+func TestResultAfterTheGuardEndedIsDiscardedBeforeTheWatcherActs(t *testing.T) {
+	ended, hold := make(chan struct{}), make(chan struct{})
+	bad := found(t, "later", "app.example.com", "k")
+	s, g := supervisor(map[string]Check{
+		"first": fake(func(context.Context, string) (Result, error) { close(ended); return Result{State: findings.Pass}, nil }),
+		"later": fake(func(context.Context, string) (Result, error) {
+			return Result{State: findings.Fail, Findings: []findings.Finding{bad}}, nil
+		}),
+	})
+	g.ended = ended
+	s.Concurrency = 1
+	s.watchHook = func() { <-hold } // the watcher cannot act until the run is over
+	got, err := s.Run(context.Background(), planned("first", "later"))
+	close(hold)
+	if err != nil || !got.Aborted || len(got.Findings) != 0 || engine_summary(got) == "complete" {
+		t.Fatalf("%v aborted=%v findings=%d %v", err, got.Aborted, len(got.Findings), states(got))
+	}
+	for _, c := range got.Checks {
+		if c.State == findings.Pass || c.State == findings.Fail {
+			t.Errorf("believed after the guard ended: %v", states(got))
+		}
+	}
+}
+
+func engine_summary(r Results) string { return Summarise(r).Execution }
+
+// A panic in one of several concurrent checks cancels the others and stops
+// scheduling (IG-M1D-F03).
+func TestConcurrentPanicCancelsActiveChecksAndStopsScheduling(t *testing.T) {
+	var started atomic.Int32
+	waiting := make(chan struct{}, 2)
+	s, _ := supervisor(map[string]Check{
+		"boom": fake(func(ctx context.Context, _ string) (Result, error) {
+			<-waiting
+			<-waiting // both others are running
+			panic("secret")
+		}),
+		"w1": fake(func(ctx context.Context, _ string) (Result, error) {
+			started.Add(1)
+			waiting <- struct{}{}
+			<-ctx.Done()
+			return Result{State: findings.Pass}, nil
+		}),
+		"w2": fake(func(ctx context.Context, _ string) (Result, error) {
+			started.Add(1)
+			waiting <- struct{}{}
+			<-ctx.Done()
+			return Result{State: findings.Pass}, nil
+		}),
+		"l1": fake(passing), "l2": fake(passing),
+	})
+	s.Concurrency, s.CheckTimeout = 3, 10*time.Second
+	start := time.Now()
+	got, _ := s.Run(context.Background(), planned("boom", "w1", "w2", "l1", "l2"))
+	want := []string{"boom=ERROR panic", "w1=ERROR cancelled", "w2=ERROR cancelled", "l1=SKIPPED cancelled", "l2=SKIPPED cancelled"}
+	if !got.Internal || !got.Aborted || !slices.Equal(states(got), want) || time.Since(start) > 2*time.Second {
+		t.Fatal(states(got), got.Internal, got.Aborted, time.Since(start))
+	}
+}
+
+// IG-M1D-R1: a slot belongs to the run that took it. A check abandoned in one
+// run must not free a slot of the next.
+func TestAbandonedCheckOfAnEarlierRunDoesNotFreeASlotOfThisOne(t *testing.T) {
+	var live, most atomic.Int32
+	count := func() {
+		n := live.Add(1)
+		for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+		}
+	}
+	release1, release2 := make(chan struct{}), make(chan struct{})
+	s, _ := supervisor(map[string]Check{
+		"deaf1": fake(func(context.Context, string) (Result, error) { <-release1; return Result{State: findings.Pass}, nil }),
+		"deaf2": fake(func(context.Context, string) (Result, error) {
+			count()
+			<-release2
+			live.Add(-1)
+			return Result{State: findings.Pass}, nil
+		}),
+		"next": fake(func(context.Context, string) (Result, error) {
+			count()
+			live.Add(-1)
+			return Result{State: findings.Pass}, nil
+		}),
+	})
+	s.Concurrency, s.CheckTimeout = 1, 30*time.Millisecond
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	_, _ = s.Run(ctx1, planned("deaf1"))
+	cancel1()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	done := make(chan struct{})
+	go func() { _, _ = s.Run(ctx2, planned("deaf2", "next")); close(done) }()
+	for live.Load() < 1 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // deaf2 is abandoned and holds this run's only slot
+	close(release1)                    // the first run's goroutine now returns
+	time.Sleep(100 * time.Millisecond)
+	close(release2)
+	<-done
+	if most.Load() != 1 {
+		t.Fatalf("%d live at once in the second run", most.Load())
 	}
 }

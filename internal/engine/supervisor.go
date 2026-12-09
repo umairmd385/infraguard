@@ -38,9 +38,8 @@ type Supervisor struct {
 	CheckTimeout time.Duration
 
 	now       func() time.Time            // nil: the clock; replaced only by tests
+	watchHook func()                      // nil; tests hold the guard watcher here before it aborts
 	handleErr func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
-
-	slots chan struct{} // live check executions; a slot is held until the check returns
 
 	mu        sync.Mutex
 	collector findings.Collector
@@ -57,15 +56,18 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 		return Results{}, ErrPlan
 	}
 	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
-	s.slots = make(chan struct{}, s.Concurrency)
+	// Live check executions. A slot is held until the check returns, and belongs
+	// to this run: a check abandoned by it can free nothing of a later run.
+	slots := make(chan struct{}, s.Concurrency)
 	ctx, abort := context.WithCancel(ctx)
 	defer abort()
 	// The guard ending ends the run now, not at the next handle.
-	watched := make(chan struct{})
 	go func() {
-		defer close(watched)
 		select {
 		case <-s.Guard.Ended():
+			if s.watchHook != nil {
+				s.watchHook()
+			}
 			abort()
 		case <-ctx.Done():
 		}
@@ -76,7 +78,7 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	for range s.Concurrency {
 		workers.Go(func() {
 			for i := range queue {
-				out[i] = s.one(ctx, abort, plan[i])
+				out[i] = s.one(ctx, abort, slots, plan[i])
 			}
 		})
 	}
@@ -85,9 +87,8 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	}
 	close(queue)
 	workers.Wait()
-	aborted := ctx.Err() != nil
+	aborted := ctx.Err() != nil || s.guardEnded() // read directly, not via the watcher
 	abort()
-	<-watched
 
 	omitted := s.collector.Omitted()
 	omitted.Findings += s.omitted
@@ -102,7 +103,7 @@ type returned struct {
 }
 
 // one runs a planned check and decides its state. It never fails to return one.
-func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planner.Check) (c findings.Check) {
+func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots chan struct{}, p planner.Check) (c findings.Check) {
 	c = findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory}
 	end := func(state findings.State, reason string) findings.Check {
 		c.State, c.Reason = state, reason
@@ -127,16 +128,19 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 	// given up on it, so a check that ignores cancellation cannot be joined by
 	// others beyond the limit (IG-M1D-F01). Waiting ends with the run.
 	select {
-	case s.slots <- struct{}{}:
+	case slots <- struct{}{}:
 	case <-ctx.Done():
 		return end(findings.Skipped, "cancelled")
 	}
 	started := false
 	defer func() {
 		if !started {
-			<-s.slots
+			<-slots
 		}
 	}()
+	if ctx.Err() != nil || s.guardEnded() { // select may pick either when both are ready
+		return end(findings.Skipped, "cancelled")
+	}
 	c.Version = check.Version()
 	h, err := s.Guard.Issue(p.ID, p.Target, check.Operations(p.Target)...)
 	switch {
@@ -155,7 +159,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 	done := make(chan returned, 1)
 	started = true
 	go func() {
-		defer func() { <-s.slots }()
+		defer func() { <-slots }()
 		var r returned
 		defer func() {
 			if recover() != nil {
@@ -175,7 +179,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 		s.failed()
 		abort()
 		return end(findings.Error, "panic")
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || s.guardEnded(): // the watcher may not have acted yet
 		return end(findings.Error, "cancelled")
 	case cctx.Err() != nil || s.expired(cctx):
 		return end(findings.Error, "timeout")
@@ -188,6 +192,18 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, p planne
 		return end(findings.Error, "invalid_result")
 	}
 	return end(r.result.State, r.result.Reason)
+}
+
+// guardEnded reads the guard's notification directly. The watcher interrupts
+// checks promptly; this is what keeps a result that has already arrived from
+// being believed (IG-M1D-R1-02).
+func (s *Supervisor) guardEnded() bool {
+	select {
+	case <-s.Guard.Ended():
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Supervisor) handleFailed(h netguard.Handle) bool {

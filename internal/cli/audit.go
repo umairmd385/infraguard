@@ -82,6 +82,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	}
 	report, summary := assemble()
 	during("publishing", run)
+	duringAudit("publishing", ctx)
 	_, err = guard.Publish(report)
 	if errors.Is(err, store.ErrNotComplete) {
 		got.Aborted = true // the run ended while the report was being written

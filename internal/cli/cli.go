@@ -69,6 +69,10 @@ func parse(args []string) (command, bool) {
 // those moments.
 var during = func(string, *authz.Run) {}
 
+// duringAudit is called with the assessment context at the same points as
+// during, so that tests can wait for a cancellation instead of sleeping.
+var duringAudit = func(string, context.Context) {}
+
 // Run executes one command and returns the process exit code. A result that
 // could not be delivered is never reported as success.
 func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
