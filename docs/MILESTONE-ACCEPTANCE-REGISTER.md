@@ -377,3 +377,9 @@ Independent review: evidence and CI accepted as valid for `39e53c1`; M1-D HOLD, 
 local branch `m1-d-r1/remediation`, not pushed; see `docs/M1-D-R1-CLOSURE.md`.
 **M1-D status: PENDING. Not accepted.** IG-M1C-F01 remains a gate before M2; planner alignment
 before operational assessment. Production: NO-GO.
+
+## M1-D R1b (2026-12-09)
+Re-review of `34cb523`: store contract change approved; two further blockers (R1-01 asynchronous
+cancellation forwarding, R1-02 watcher race). Corrected on `m1-d-r1/remediation`, code `fe5a729`:
+108/108 mutations, local full `-race` pass. Not pushed, no CI. **M1-D status: PENDING. Not
+accepted.** IG-M1C-F01 before M2. Production: NO-GO.
