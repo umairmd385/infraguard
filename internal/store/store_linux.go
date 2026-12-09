@@ -492,7 +492,12 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 			return abandon(r.err)
 		}
 		if r.parent.Err() != nil {
-			return abandon(ErrNotComplete)
+			// Refused, not failed: the partial file goes and its bytes are no longer
+			// charged, so that an aborted report is accounted for as it is.
+			if err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {
+				r.written -= int64(len(body))
+			}
+			return "", r.fail(ErrNotComplete)
 		}
 	}
 	// A cancellation from here on does not retract the report.

@@ -40,8 +40,8 @@
       "milestone": "M1-E-R1",
       "invariant": "Publish must re-check failure/cancellation immediately before the report-publishing commit record for a complete report",
       "file": "internal/store/store_linux.go",
-      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
-      "mutated": "\tif false && rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\treturn abandon(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "mutated": "\tif false && rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
       "detecting_test": "TestCancellationAtEachPublicationStagePinsTheCommitPoint",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a complete report whose run was cancelled while writing the partial file still crosses the commit point and is accepted as published"
@@ -1116,10 +1116,10 @@
     {
       "id": "M1DR1-RUN-CANCEL",
       "milestone": "M1-D-R1",
-      "invariant": "a signal or run timeout ends the run seen by storage (IG-M1D-F02)",
+      "invariant": "the storage sees a signal or the run timeout directly (IG-M1D-F02, R1-01)",
       "file": "internal/cli/audit.go",
-      "original": "stopRun := context.AfterFunc(ctx, run.Cancel)",
-      "mutated": "stopRun := context.AfterFunc(ctx, func() {})",
+      "original": "guard, err := netguard.OpenIn(ctx, run, root)",
+      "mutated": "guard, err := netguard.Open(run, root)",
       "detecting_test": "TestCancellationDuringPublicationIsAborted",
       "detecting_package": "./internal/cli/...",
       "expected_failure_mode": "a report cancelled by signal or timeout while being published is committed as complete"
@@ -1145,6 +1145,50 @@
       "detecting_test": "TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "an incomplete report cancelled while the partial file is written is committed"
+    },
+    {
+      "id": "M1DR1B-STORE-CONTEXT",
+      "milestone": "M1-D-R1b",
+      "invariant": "the guard's storage is created under the assessment context (R1-01)",
+      "file": "internal/netguard/guard.go",
+      "original": "createStore(ctx, root, run.RunID())",
+      "mutated": "createStore(run.Context(), root, run.RunID())",
+      "detecting_test": "TestStorageSeesTheAssessmentContextCancelledAtOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a cancelled assessment still publishes a complete report until something forwards the cancellation"
+    },
+    {
+      "id": "M1DR1B-ENDED-ON-RESULT",
+      "milestone": "M1-D-R1b",
+      "invariant": "a result arriving after the guard ended is not believed (R1-02)",
+      "file": "internal/engine/supervisor.go",
+      "original": "case ctx.Err() != nil || s.guardEnded(): // the watcher may not have acted yet",
+      "mutated": "case ctx.Err() != nil:",
+      "detecting_test": "TestResultAfterTheGuardEndedIsDiscardedBeforeTheWatcherActs",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a PASS or finding returned just after a storage failure is accepted"
+    },
+    {
+      "id": "M1DR1B-ENDED-ON-FINAL",
+      "milestone": "M1-D-R1b",
+      "invariant": "the final execution state reads the guard directly (R1-02)",
+      "file": "internal/engine/supervisor.go",
+      "original": "aborted := ctx.Err() != nil || s.guardEnded() // read directly, not via the watcher",
+      "mutated": "aborted := ctx.Err() != nil",
+      "detecting_test": "TestResultAfterTheGuardEndedIsDiscardedBeforeTheWatcherActs",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "a run whose guard ended is not reported aborted"
+    },
+    {
+      "id": "M1DR1B-UNCHARGE",
+      "milestone": "M1-D-R1b",
+      "invariant": "a refused partial file is no longer charged to the disk budget",
+      "file": "internal/store/store_linux.go",
+      "original": "\t\t\t\tr.written -= int64(len(body))",
+      "mutated": "\t\t\t\t_ = body",
+      "detecting_test": "TestCancelledPartialWriteAllowsAnAbortedRetryWithTrueAccounting",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "the budget counts a file that no longer exists"
     }
   ]
 }

@@ -1108,3 +1108,53 @@ func TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport(t *testing.T)
 		}
 	}
 }
+
+// IG-M1D-R1: a report refused because the run was cancelled while the partial
+// file was being written leaves the run able to publish an aborted report, and
+// the refused partial file is no longer charged against the disk budget.
+func TestCancelledPartialWriteAllowsAnAbortedRetryWithTrueAccounting(t *testing.T) {
+	for _, kind := range []string{"complete", "incomplete"} {
+		for _, stage := range []string{"partial-half", "partial-synced"} {
+			root := rootDir(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			old := crash
+			crash = func(at string) {
+				if at == stage {
+					cancel()
+				}
+			}
+			r, err := Create(ctx, root, id('a'), now)
+			must(t, err)
+			rep := report(id('a'))
+			if kind == "incomplete" {
+				rep.Execution, rep.Outcome = "incomplete", "undetermined"
+			}
+			_, pubErr := r.Publish(rep)
+			crash = old
+			if !errors.Is(pubErr, ErrNotComplete) {
+				t.Fatalf("%s at %s: %v", kind, stage, pubErr)
+			}
+			if _, err := os.Stat(filepath.Join(root, id('a'), partialName)); err == nil {
+				t.Errorf("%s at %s: the refused partial file remains", kind, stage)
+			}
+			if _, err := r.Publish(aborted(id('a'))); err != nil {
+				t.Fatalf("%s at %s: aborted retry: %v", kind, stage, err)
+			}
+			var onDisk int64
+			entries, err := os.ReadDir(filepath.Join(root, id('a')))
+			must(t, err)
+			for _, entry := range entries {
+				info, err := entry.Info()
+				must(t, err)
+				onDisk += info.Size()
+			}
+			if gap := onDisk - r.diskUsed(); gap != 0 {
+				t.Errorf("%s at %s: %d bytes on disk are not accounted for (or the reverse)", kind, stage, gap)
+			}
+			must(t, r.Close())
+			if res := inspect(t, root, id('a')); !res.Published {
+				t.Errorf("%s at %s: not published: %q", kind, stage, res.Reason)
+			}
+		}
+	}
+}
