@@ -1,4 +1,6 @@
 # Pre-M2 hardening closure (IG-M1C-F01 and IG-M1D-F05)
+
+> **Superseded: IG-M1C-F01 and IG-M1D-F05 are closed and accepted (register, 2026-12-09). Historical; the code candidate is `a5fb7da`.**
 Branch `pre-m2/hardening`, on `175cf9f` (M1-D R1b, code `fe5a729`). Code candidate
 `a5fb7da0d19f53179074b8cfde7245f56d2d87bc` (second round, after the review of `2ffcb66`). **Not pushed. No CI. Not independently reviewed.** M1-D itself is
 still pending its final acceptance. M2 is not started. Production NO-GO.

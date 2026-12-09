@@ -1,4 +1,6 @@
 # M1-D R1 closure (remediation of the independent review of 2026-12-09)
+
+> **Superseded: all findings here are closed and M1-D is accepted (register, 2026-12-09). Historical.**
 Branch `m1-d-r1/remediation`, from `dc4b929` (qualified code `39e53c1`). **M1-D is not accepted.**
 Second round (R1b, after the independent re-review of `34cb523`): code candidate `fe5a729`. See the
 last section; the first-round text below describes `34cb523`.

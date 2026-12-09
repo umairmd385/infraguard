@@ -1,4 +1,6 @@
 # M1-D acceptance request
+
+> **Superseded: M1-D and the pre-M2 hardening were accepted on 2026-12-09; see `docs/MILESTONE-ACCEPTANCE-REGISTER.md`. The text below is historical.**
 Date: 2026-12-09. Candidate: `39e53c12508dcb3ab7bd0af8ad9ea5629b9845f7` on `m1-d/supervisor` (pushed; later commits are documents only).
 **Recommendation: do not accept yet. R1 and R1b remediation is on `m1-d-r1/remediation` (code `fe5a729`; `docs/M1-D-R1-CLOSURE.md`); it needs CI on both architectures and re-review.** M1-D is PENDING and production is NO-GO.
 

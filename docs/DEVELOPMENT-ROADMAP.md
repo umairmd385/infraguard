@@ -19,7 +19,7 @@ Each gate needs its own independent review before the next starts.
 ## Later
 | M | Deliverable | Depends | Accept when |
 |---|---|---|---|
-| M2 | DNS, email, TLS, HTTP checks | M1-Q | Fixtures per state; AT-11; first preview release |
+| M2 | DNS, email, TLS, HTTP checks | M1-D (accepted); M1-Q is a gate before preview or operational assessment, not before development (2026-12-09 adjustment) | Fixtures per state; AT-11; first preview release only after M1-Q |
 | M3-S | Sandbox mechanism chosen and qualified for offline and passive | M2 | ADR-0003 table passes; independent review |
 | M3 | Passive adapters, inventory | M3-S | S14 and provider bounds |
 | M4-S | Active network qualification | M3 | Address, port and packet-rate containment |

@@ -1,5 +1,21 @@
 # Milestone acceptance register
 
+## Current status (supersedes every earlier "pending" or "not accepted" line below; 2026-12-09)
+| Milestone | Status | Basis |
+|---|---|---|
+| M0 design | Accepted | owner, 2026-12-04 |
+| M1-A, M1-B, M1-E | Accepted | independent review and owner decisions recorded below |
+| M1-C network guard | Accepted (owner, 2026-12-08); IG-M1C-F01 closed | pre-M2 R2 review |
+| M1-D assessment supervisor | **Accepted** (independent review, 2026-12-09), code `a5fb7da` | final acceptance; CI of the documentation successor `d7a9b9a` on both architectures is owner-reported (job logs pasted, **no workflow run ID, no raw files**; not independently authenticated remote CI) |
+| Pre-M2 hardening | **Accepted**; IG-M1D-F05 closed | pre-M2 R2 review |
+| M2 native modules | Design, implementation and isolated fixture testing **authorised**; plan submitted (`docs/M2-IMPLEMENTATION-PLAN.md`); no module implemented | owner and reviewer, 2026-12-09 |
+| M1-Q | Deferred: mandatory before a usable preview release or any operational assessment | sequencing adjustment, 2026-12-09 |
+| Production | **NO-GO** | |
+Findings closed: IG-M1D-F01 to F05, IG-M1D-R1-01, IG-M1D-R1-02, IG-M1C-F01. Not authorised without separate approval: merging PRs, releasing,
+running external scanners, assessing real infrastructure, wiring real checks into the shipped command. Open for later gates: planner destination
+alignment (M2-0 step P1), TLS and HTTP outcome auditing (P3), trust store identification (P5), cross-process budgets (P6, M1-Q).
+Evidence attribution stays with each original commit; the full hosted `qualify` workflow ran only for `39e53c1`.
+
 This register exists because the per-milestone self-verification reports
 (`docs/M1-A-R1-REPORT.md`, `docs/M1-B-R1-REPORT.md`, `docs/M1-E-REPORT.md`)
 each say "not accepted" or "awaiting independent review" in their own

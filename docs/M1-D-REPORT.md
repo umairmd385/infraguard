@@ -1,4 +1,6 @@
 # M1-D report: assessment supervisor
+
+> **M1-D was accepted on 2026-12-09 (code `a5fb7da`); see the register. The text below is the author's report at the time and is kept as written.**
 Date: 2026-12-09. Branch `m1-d/supervisor` (pushed at `39e53c1`, no PR, not merged). Built on the
 accepted M1-C code `a45c846`. **Not accepted. CI and qualification passed on `39e53c1` (see
 below). No independent acceptance review. Production NO-GO.**

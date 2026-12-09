@@ -1,4 +1,6 @@
 # Final acceptance record: M1-D and pre-M2 hardening
+
+> **Decided 2026-12-09: M1-D and pre-M2 hardening accepted; M2 development authorised; M1-Q deferred to the integration gate. The "decision requested" section is answered; see the register.**
 Date: 2026-12-09. Status: **for the owner's and reviewer's final decision. Not an acceptance by itself.**
 M2 not started. Production NO-GO.
 
