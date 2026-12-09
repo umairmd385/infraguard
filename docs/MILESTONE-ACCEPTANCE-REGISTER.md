@@ -395,3 +395,13 @@ hold by construction, or check both authorization and assessment cancellation at
 and add a negative test. Not a bypass of the shipped CLI.
 Gates before M2: IG-M1C-F01 and IG-M1D-F05. Planner alignment before operational assessment.
 **M1-D status: PENDING, awaiting CI and qualify on both architectures.** Production: NO-GO.
+
+## Revised acceptance strategy and waiver (2026-12-09)
+The independent reviewer revised the qualification strategy and **waived the repeat of the full
+GitHub-hosted `qualify` workflow for this M1-D candidate** (code `fe5a729`). It was **not run** on
+`fe5a729`. The earlier full dual-architecture qualification of `39e53c1` (ci 48239897767, qualify
+48239997161) stays attributed to `39e53c1`; it is not a qualification of `fe5a729`.
+Required instead: standard `ci` on the pushed commit `847065b` (both architectures); targeted native arm64
+regression of the remediation; the independent R1b source review (PASS); local full `-race` and
+108/108 mutations on `fe5a729` (local runs). Proposal for the long-term strategy:
+`docs/QUALIFICATION-STRATEGY-PROPOSAL.md` (branch `qualification/targeted-regression`).
