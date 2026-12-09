@@ -163,6 +163,18 @@ func TestPanicIsAnErrorAndAnInternalFailure(t *testing.T) {
 
 // IG-M1D-F01: a check that ignores cancellation and is given up on still
 // occupies its slot, so live executions never exceed the limit.
+// A check that returns frees its slot for the next (IG-M1D-F01).
+func TestFinishedCheckFreesItsSlot(t *testing.T) {
+	s, _ := supervisor(map[string]Check{"a": fake(passing), "b": fake(passing), "c": fake(passing)})
+	s.Concurrency = 1
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	got, _ := s.Run(ctx, planned("a", "b", "c"))
+	if got.Aborted || !slices.Equal(states(got), []string{"a=PASS ", "b=PASS ", "c=PASS "}) {
+		t.Fatal(states(got))
+	}
+}
+
 func TestAbandonedChecksKeepTheirSlot(t *testing.T) {
 	for _, limit := range []int{1, 3} {
 		var live, most atomic.Int32

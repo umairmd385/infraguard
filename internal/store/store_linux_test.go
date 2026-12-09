@@ -1087,6 +1087,14 @@ func TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport(t *testing.T)
 			if want != (pubErr == nil) {
 				t.Errorf("%s at %s: Publish error=%v, want committed=%v", kind, stage, pubErr, want)
 			}
+			if stage == "created" && kind != "aborted" {
+				// Refused before anything was written: the run is not spent, and an
+				// aborted report can still follow (the CLI does exactly this).
+				if _, err := r.Publish(aborted(id('a'))); err != nil {
+					t.Errorf("%s: aborted report after the refusal: %v", kind, err)
+				}
+				want = true
+			}
 			_ = r.Close()
 			if res := inspect(t, root, id('a')); res.Published != want {
 				t.Errorf("%s at %s: Published=%v reason=%q, want %v", kind, stage, res.Published, res.Reason, want)

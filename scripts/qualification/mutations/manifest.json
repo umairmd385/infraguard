@@ -896,10 +896,10 @@
     {
       "id": "M1D-CONCURRENCY",
       "milestone": "M1-D",
-      "invariant": "no more than the configured checks run at once",
+      "invariant": "no more than the configured checks run at once (re-anchored in R1: the worker count and the slot semaphore both bound it, so the mutation now removes both)",
       "file": "internal/engine/supervisor.go",
-      "original": "for range s.Concurrency {",
-      "mutated": "for range maxConcurrency {",
+      "original": "\ts.slots = make(chan struct{}, s.Concurrency)\n\tctx, abort := context.WithCancel(ctx)\n\tdefer abort()\n\t// The guard ending ends the run now, not at the next handle.\n\twatched := make(chan struct{})\n\tgo func() {\n\t\tdefer close(watched)\n\t\tselect {\n\t\tcase <-s.Guard.Ended():\n\t\t\tabort()\n\t\tcase <-ctx.Done():\n\t\t}\n\t}()\n\tout := make([]findings.Check, len(plan))\n\tqueue := make(chan int, maxQueue)\n\tvar workers sync.WaitGroup\n\tfor range s.Concurrency {",
+      "mutated": "\ts.slots = make(chan struct{}, 1000)\n\tctx, abort := context.WithCancel(ctx)\n\tdefer abort()\n\t// The guard ending ends the run now, not at the next handle.\n\twatched := make(chan struct{})\n\tgo func() {\n\t\tdefer close(watched)\n\t\tselect {\n\t\tcase <-s.Guard.Ended():\n\t\t\tabort()\n\t\tcase <-ctx.Done():\n\t\t}\n\t}()\n\tout := make([]findings.Check, len(plan))\n\tqueue := make(chan int, maxQueue)\n\tvar workers sync.WaitGroup\n\tfor range maxConcurrency {",
       "detecting_test": "TestConcurrencyIsNeverExceeded",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "more run at once"
@@ -1042,7 +1042,7 @@
       "invariant": "a run that ended is reported aborted",
       "file": "internal/engine/supervisor.go",
       "original": "Aborted: aborted,",
-      "mutated": "Aborted: false,",
+      "mutated": "Aborted: aborted && false,",
       "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "an ended run looks merely incomplete"
@@ -1052,8 +1052,8 @@
       "milestone": "M1-D",
       "invariant": "a check never started is SKIPPED, not failed",
       "file": "internal/engine/supervisor.go",
-      "original": "return end(findings.Skipped, \"cancelled\")",
-      "mutated": "return end(findings.Error, \"cancelled\")",
+      "original": "\tif ctx.Err() != nil {\n\t\treturn end(findings.Skipped, \"cancelled\")",
+      "mutated": "\tif ctx.Err() != nil {\n\t\treturn end(findings.Error, \"cancelled\")",
       "detecting_test": "TestEndedRunStopsSchedulingAndDiscardsLateResults",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "unstarted checks are called errors"
@@ -1076,7 +1076,7 @@
       "file": "internal/engine/supervisor.go",
       "original": "\t\tdefer func() { <-s.slots }()\n\t\tvar r returned",
       "mutated": "\t\tvar r returned",
-      "detecting_test": "TestAbandonedChecksKeepTheirSlot",
+      "detecting_test": "TestFinishedCheckFreesItsSlot",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "slots are never freed, the run starves until it ends and later checks do not run when they should"
     },
