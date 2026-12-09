@@ -254,12 +254,22 @@ func (h *handle) fail() {
 	}
 }
 
-// authority is nil while h may still be used. The deadline is read here too:
-// the context's timer may not have acted yet.
+// authority is nil while h may still be used. It is the one place that decides
+// expiry: the deadline is read here, because the context's timer may not have
+// acted yet, and a handle found expired is refused, recorded as "expired" and
+// fails its check (ADR-0011, IG-M1C-F01) whichever boundary found it.
 func (g *Guard) authority(h *handle) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.handles[h] || h.failed != nil || !time.Now().Before(h.deadline) {
+	expired := g.handles[h] && h.failed == nil && !time.Now().Before(h.deadline)
+	if expired {
+		h.fail()
+	}
+	refused := !g.handles[h] || h.failed != nil
+	g.mu.Unlock()
+	switch {
+	case expired:
+		return g.refuse(h.check, h.asset, "expired")
+	case refused:
 		return ErrRefused
 	}
 	return nil
@@ -271,15 +281,6 @@ func (g *Guard) authority(h *handle) error {
 func (g *Guard) mayAct(ctx context.Context, h *handle) error {
 	if err := g.healthy(); err != nil {
 		return err
-	}
-	g.mu.Lock()
-	expired := g.handles[h] && h.failed == nil && !time.Now().Before(h.deadline)
-	if expired {
-		h.fail()
-	}
-	g.mu.Unlock()
-	if expired {
-		return g.refuse(h.check, h.asset, "expired")
 	}
 	if err := g.authority(h); err != nil {
 		return err
