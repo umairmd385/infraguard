@@ -370,3 +370,10 @@ not accepted. Production: NO-GO.**
 amd64 sha256:f059112d…79d4a1, arm64 sha256:99487c28…22eda3f. **M1-D status: PENDING. Not
 accepted; awaiting independent review.** IG-M1C-F01 remains mandatory before M2. Production:
 NO-GO.
+
+## M1-D independent review and R1 remediation (2026-12-09)
+Independent review: evidence and CI accepted as valid for `39e53c1`; M1-D HOLD, four findings
+(IG-M1D-F01 to F04). Owner relayed authorisation for R1 remediation only. Remediation is on the
+local branch `m1-d-r1/remediation`, not pushed; see `docs/M1-D-R1-CLOSURE.md`.
+**M1-D status: PENDING. Not accepted.** IG-M1C-F01 remains a gate before M2; planner alignment
+before operational assessment. Production: NO-GO.

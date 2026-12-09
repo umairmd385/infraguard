@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -197,8 +198,14 @@ func TestStorageFailureAbortsTheAudit(t *testing.T) {
 		}
 	})
 	restore()
-	want := []string{"ERROR failed", "ERROR guard", "SKIPPED cancelled"}
-	if err != nil || !got.Aborted || !slices.Equal(states(got), want) || r.queries.Load() != 0 {
+	// Since IG-M1D-F04 the failure is seen at once, so the first check is cut
+	// short (failed or cancelled, depending on which the supervisor sees first)
+	// and the others are never started or refused by the guard.
+	ok := len(got.Checks) == 3 && strings.HasPrefix(states(got)[0], "ERROR ")
+	for _, s := range states(got)[1:] {
+		ok = ok && (s == "ERROR guard" || s == "SKIPPED cancelled")
+	}
+	if err != nil || !got.Aborted || !ok || r.queries.Load() != 0 {
 		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
 	}
 }

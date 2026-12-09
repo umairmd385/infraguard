@@ -54,9 +54,10 @@ catches a gross change.
 ## Behaviour to know
 - A second signal ends the process at once. Depending on the moment, `report.json` may
   exist but does not count unless the ledger records its end; the verifier says so.
-- A signal arriving after the report was assembled, while it is written, does not turn it
-  into an aborted report: it is already past the point where the guard looks.
+- A signal or the run timeout arriving after the report was assembled, before its commit
+  point, makes it an aborted report (R1, IG-M1D-F02). After the commit point it does not.
 - A check that ignores its context is abandoned, not killed. Its handle is released, so it
-  has no way to the network; the goroutine may linger until it returns.
+  has no way to the network; the goroutine may linger until it returns, and it keeps its
+  concurrency slot until then (R1, IG-M1D-F01), so later checks wait for the run to end.
 - The exit code follows the published report, so an oversized report cut to a summary
   exits as incomplete.

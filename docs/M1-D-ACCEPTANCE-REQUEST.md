@@ -1,6 +1,6 @@
 # M1-D acceptance request
 Date: 2026-12-09. Candidate: `39e53c12508dcb3ab7bd0af8ad9ea5629b9845f7` on `m1-d/supervisor` (pushed; later commits are documents only).
-**Recommendation: do not accept yet.** M1-D is PENDING and production is NO-GO.
+**Recommendation: do not accept yet. R1 remediation of four review findings is on `m1-d-r1/remediation` (`docs/M1-D-R1-CLOSURE.md`); it needs CI and re-review.** M1-D is PENDING and production is NO-GO.
 
 ## Blocks acceptance
 | Item | State | Needs |
