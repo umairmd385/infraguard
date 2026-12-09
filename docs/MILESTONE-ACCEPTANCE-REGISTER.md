@@ -405,3 +405,13 @@ Required instead: standard `ci` on the pushed commit `847065b` (both architectur
 regression of the remediation; the independent R1b source review (PASS); local full `-race` and
 108/108 mutations on `fe5a729` (local runs). Proposal for the long-term strategy:
 `docs/QUALIFICATION-STRATEGY-PROPOSAL.md` (branch `qualification/targeted-regression`).
+
+## Standard CI on 847065b (recorded 2026-12-09)
+Job logs for `verify (ubuntu-24.04)` and `verify (ubuntu-24.04-arm)` were supplied by the owner as
+pasted text (run ID not given; raw files not yet collected). Both show: checkout of
+`847065b4619758db6fe02ca283bbabf69342919f`, Go 1.27.4 (linux/amd64 and linux/arm64), `go mod verify`,
+`gofmt`, `go mod tidy -diff`, `go vet`, `go build`, `go test -race -count=1 ./...` with all 15 packages
+`ok` (internal/findings 1143 s amd64, 1190 s arm64), darwin/arm64 and windows/amd64 cross-builds, both fuzz
+targets PASS, `govulncheck`: No vulnerabilities found. Package-level results only: they do not show
+individual test names. This is standard CI, not `qualify`. Targeted native arm64 per-test regression
+(`scripts/qualification/targeted-regression.sh fe5a729`): amd64 run done locally; arm64 run NOT done.
