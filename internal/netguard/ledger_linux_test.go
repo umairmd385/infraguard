@@ -51,6 +51,7 @@ func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 		g.rates = unpaced
+		requireIsolatedFixture(t)
 		g.permit = func([]netip.Addr) bool { return true }
 		g.port, g.roots = web.port, web.roots
 		h := issue(t, g, "http.response", webOps...)

@@ -104,6 +104,7 @@ func reaching(t *testing.T, s *target) (*Guard, *fakeStore, Handle) {
 	d := newServer(t)
 	d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
 	g, fs, _, _ := newGuardFor(t, withResolver(d.addr))
+	requireIsolatedFixture(t)
 	g.permit = func([]netip.Addr) bool { return true }
 	g.port, g.roots = s.port, s.roots
 	return g, fs, issue(t, g, "http.response", webOps...)

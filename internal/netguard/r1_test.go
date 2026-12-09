@@ -120,6 +120,7 @@ func handshaking(t *testing.T) (*silent, *Guard, *fakeStore, Handle, string) {
 	d := newServer(t)
 	d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
 	g, fs, _, path := newGuardFor(t, withResolver(d.addr))
+	requireIsolatedFixture(t)
 	g.permit = func([]netip.Addr) bool { return true }
 	g.port = s.port
 	return s, g, fs, issue(t, g, "http.response", webOps...), path

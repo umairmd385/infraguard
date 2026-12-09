@@ -95,7 +95,19 @@ git -C "$repo_root" worktree add --detach "$worktree_dir" "$candidate" >/dev/nul
 # run_test OUTFILE NAME PKG -> sets test_rc; the stream is go test -json, never cached.
 run_test() {
   test_rc=0
-  timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && go test -json -count=1 -run '^$2\$' '$3'" >"$1" 2>&1 || test_rc=$?
+  case "$3" in
+  ./internal/netguard | ./internal/netguard/...)
+    # Its fixtures replace the destination policy and run only in the verified
+    # no-egress namespace (M2-0 P2); the harness writes the same JSON events.
+    fx="$(mktemp -d "${TMPDIR:-/tmp}/ig-mutfx.XXXXXX")"
+    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && FIXTURE_EVIDENCE_DIR='$fx' FIXTURE_TEST_ARGS='-test.run ^$2\$ -test.count=1 -test.timeout=${TEST_TIMEOUT}s' bash scripts/fixture/run-fixture-tests.sh ./internal/netguard" >"$1.harness" 2>&1 || test_rc=$?
+    cat "$fx"/*.json >"$1" 2>/dev/null || : >"$1"
+    rm -rf -- "$fx"
+    ;;
+  *)
+    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && go test -json -count=1 -run '^$2\$' '$3'" >"$1" 2>&1 || test_rc=$?
+    ;;
+  esac
 }
 # classify OUTFILE NAME PKGSUFFIX -> sets verdict and detail
 classify() {

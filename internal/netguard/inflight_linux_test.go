@@ -140,6 +140,7 @@ func interrupt(t *testing.T, p peers, phase, how string, delay time.Duration) ti
 	}
 	path := privateRun(t, d.addr, notAfter)
 	g, _, run, _ := newGuardAt(t, path)
+	requireIsolatedFixture(t)
 	g.permit = func([]netip.Addr) bool { return true }
 	g.port, g.roots = p.ports[phase], p.hang.roots
 	h := issue(t, g, "http.response", webOps...)

@@ -161,6 +161,7 @@ func TestSlowHeadersEndAtTheOperationTimeout(t *testing.T) {
 	d := newServer(t)
 	d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
 	g, _, _, _ := newGuardFor(t, strings.Replace(withResolver(d.addr), "dns_timeout: 1s", "dns_timeout: 1s, operation_timeout: 1s", 1))
+	requireIsolatedFixture(t)
 	g.permit, g.port, g.roots = func([]netip.Addr) bool { return true }, web.port, web.roots
 	h := issue(t, g, "http.response", webOps...)
 	start := time.Now()

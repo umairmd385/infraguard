@@ -4,6 +4,12 @@
 # is loopback, holding the configured resolver's address; the interface's own
 # packet counter must not move. A control datagram first proves the counter
 # counts. Exits 2 (not run), and says so, without namespaces or ext4.
+#
+# Usage: binary-no-traffic.sh [BINARY]
+# With a BINARY (the release build under verification) that exact file is run;
+# without one the command is built here. The audit is also run with fixture
+# switches in its environment (P2-I05): an ordinary build must ignore them and
+# still send nothing and exit 4.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,7 +27,12 @@ if [ "$fstype" != "ext4" ]; then
   exit 2
 fi
 mkdir -p "$work/root"
-(cd "$repo_root" && CGO_ENABLED=0 go build -o "$work/infraguard" ./cmd/infraguard)
+if [ $# -ge 1 ]; then
+  cp -- "$1" "$work/infraguard"
+else
+  (cd "$repo_root" && CGO_ENABLED=0 go build -o "$work/infraguard" ./cmd/infraguard)
+fi
+echo "binary sha256: $(sha256sum "$work/infraguard" | cut -d' ' -f1)"
 cat >"$work/c.yaml" <<'CONFIG'
 version: 1
 project: {name: p, environment: e}
@@ -60,5 +71,17 @@ unshare -Urnm bash -euc '
     echo "FAIL: $((after - control)) packets left the command" >&2
     exit 1
   fi
-  echo "PASS: audit ran and no packet was sent (control counted $((control - before)))"
+  # fixture switches in the environment of an ordinary build change nothing
+  status=0
+  INFRAGUARD_TEST_CHECK=pass INFRAGUARD_FIXTURE_NETWORK=1 chroot "$root" /infraguard audit --config /work/c.yaml || status=$?
+  after2=$(sent)
+  if [ "$status" -ne 4 ]; then
+    echo "FAIL: with fixture switches in the environment the audit exit $status, want 4" >&2
+    exit 1
+  fi
+  if [ "$after2" -ne "$control" ]; then
+    echo "FAIL: $((after2 - control)) packets left the command with fixture switches set" >&2
+    exit 1
+  fi
+  echo "PASS: audit ran and no packet was sent, with and without fixture switches in the environment (control counted $((control - before)))"
 ' _ "$work" "$reports"
