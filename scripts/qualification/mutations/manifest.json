@@ -381,8 +381,8 @@
       "milestone": "M1-C",
       "invariant": "Nothing is sent unless recorded",
       "file": "internal/netguard/resolve.go",
-      "original": "if err := g.store.Audit(\"query\", record); err != nil {",
-      "mutated": "if err := g.store.Audit(\"query\", record); err != nil && network == \"\" {",
+      "original": "if err := g.record(\"query\", record); err != nil {",
+      "mutated": "if err := g.record(\"query\", record); err != nil && network == \"\" {",
       "detecting_test": "TestQueriesAreAuditedBoundedAndInterruptible",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a query is sent with a failed audit"
@@ -458,8 +458,8 @@
       "milestone": "M1-C",
       "invariant": "Nothing is dialled unless recorded",
       "file": "internal/netguard/dial.go",
-      "original": "if err := g.store.Audit(\"connection\", record); err != nil {",
-      "mutated": "if err := g.store.Audit(\"connection\", record); err != nil && h == nil {",
+      "original": "connection, err := g.begin(h, \"tcp\", map[string]string{\"address\": to.String(), \"transport\": \"tcp\"})\n\tif err != nil {",
+      "mutated": "connection, err := g.begin(h, \"tcp\", map[string]string{\"address\": to.String(), \"transport\": \"tcp\"})\n\tif err != nil && h == nil {",
       "detecting_test": "TestNothingIsDialledWithoutPermission",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a connection is made with a failed audit"
@@ -480,8 +480,8 @@
       "milestone": "M1-C",
       "invariant": "No data over an unverified connection",
       "file": "internal/netguard/dial.go",
-      "original": "InsecureSkipVerify:     observe,",
-      "mutated": "InsecureSkipVerify:     observe || h != nil,",
+      "original": "InsecureSkipVerify:     inspect != nil,",
+      "mutated": "InsecureSkipVerify:     inspect != nil || h != nil,",
       "detecting_test": "TestUnverifiedConnectionCarriesNoApplicationData",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a request is sent to an untrusted peer"
@@ -1937,6 +1937,149 @@
       "detecting_test": "TestTheIsolationGateMustExecute",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "the control no longer holds: the gate body encloses the override"
+    },
+    {
+      "id": "P3-LATCH-STOPS",
+      "milestone": "M2-0-P3",
+      "invariant": "a ledger failure of any kind stops the guard",
+      "file": "internal/netguard/action.go",
+      "original": "g.broken.CompareAndSwap(nil, &err) {",
+      "mutated": "g.broken.CompareAndSwap(nil, &err) && typ == \"\" {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a ledger failure of any kind stops the guard"
+    },
+    {
+      "id": "P3-LATCH-HEALTHY",
+      "milestone": "M2-0-P3",
+      "invariant": "nothing is permitted after a ledger failure",
+      "file": "internal/netguard/guard.go",
+      "original": "if err := g.broken.Load(); err != nil {",
+      "mutated": "if err := g.broken.Load(); err != nil && g == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: nothing is permitted after a ledger failure"
+    },
+    {
+      "id": "P3-TCP-OUTCOME",
+      "milestone": "M2-0-P3",
+      "invariant": "an unrecorded TCP outcome ends the sequence",
+      "file": "internal/netguard/dial.go",
+      "original": "if aerr := connection.end(outcome); aerr != nil {",
+      "mutated": "if aerr := connection.end(outcome); aerr != nil && h == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an unrecorded TCP outcome ends the sequence"
+    },
+    {
+      "id": "P3-TLS-INTENT",
+      "milestone": "M2-0-P3",
+      "invariant": "no handshake without its recorded intent",
+      "file": "internal/netguard/dial.go",
+      "original": "handshake, err := g.begin(h, \"tls\", map[string]string{\"connection\": tcp})\n\tif err != nil {",
+      "mutated": "handshake, err := g.begin(h, \"tls\", map[string]string{\"connection\": tcp})\n\tif err != nil && h == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: no handshake without its recorded intent"
+    },
+    {
+      "id": "P3-TLS-OUTCOME",
+      "milestone": "M2-0-P3",
+      "invariant": "nothing follows an unrecorded handshake outcome",
+      "file": "internal/netguard/dial.go",
+      "original": "if err := handshake.end(outcome); err != nil {",
+      "mutated": "if err := handshake.end(outcome); err != nil && h == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: nothing follows an unrecorded handshake outcome"
+    },
+    {
+      "id": "P3-TLS-FAILED-OUTCOME",
+      "milestone": "M2-0-P3",
+      "invariant": "a failed handshake whose outcome is unrecorded reports the ledger",
+      "file": "internal/netguard/dial.go",
+      "original": "if err := handshake.end(interrupted(ctx, herr, outcome)); err != nil {",
+      "mutated": "if err := handshake.end(interrupted(ctx, herr, outcome)); err != nil && h == nil {",
+      "detecting_test": "TestUnrecordableOutcomeOfAFailedActionStopsTheGuard",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failed handshake whose outcome is unrecorded reports the ledger"
+    },
+    {
+      "id": "P3-HTTP-INTENT",
+      "milestone": "M2-0-P3",
+      "invariant": "no request without its recorded intent",
+      "file": "internal/netguard/dial.go",
+      "original": "request, err := g.begin(h.h, \"http\", map[string]string{\"connection\": tcp})\n\t\tif err != nil {",
+      "mutated": "request, err := g.begin(h.h, \"http\", map[string]string{\"connection\": tcp})\n\t\tif err != nil && h.h == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: no request without its recorded intent"
+    },
+    {
+      "id": "P3-HTTP-OUTCOME",
+      "milestone": "M2-0-P3",
+      "invariant": "a response is not released without its recorded outcome",
+      "file": "internal/netguard/dial.go",
+      "original": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil {",
+      "mutated": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil && h.h == nil {",
+      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a response is not released without its recorded outcome"
+    },
+    {
+      "id": "P3-ACTION-ID",
+      "milestone": "M2-0-P3",
+      "invariant": "every action has its own identifier",
+      "file": "internal/netguard/action.go",
+      "original": "strconv.FormatInt(g.actions.Add(1), 10)",
+      "mutated": "strconv.FormatInt(g.actions.Add(0), 10)",
+      "detecting_test": "TestRequestIsThreeAuditedActions",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: every action has its own identifier"
+    },
+    {
+      "id": "P3-NOT-SENT",
+      "milestone": "M2-0-P3",
+      "invariant": "an action not performed is recorded as not sent",
+      "file": "internal/netguard/dial.go",
+      "original": "return Response{}, errors.Join(err, request.end(\"not-sent\"))",
+      "mutated": "return Response{}, err",
+      "detecting_test": "TestAuthorityEndingBetweenStepsIsRecordedAsNotSent",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an action not performed is recorded as not sent"
+    },
+    {
+      "id": "P3-CANCELLED",
+      "milestone": "M2-0-P3",
+      "invariant": "cancellation is distinguished from timeout",
+      "file": "internal/netguard/action.go",
+      "original": "return \"cancelled\"",
+      "mutated": "return \"timeout\"",
+      "detecting_test": "TestEveryEndingOfEveryActionIsRecorded",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: cancellation is distinguished from timeout"
+    },
+    {
+      "id": "P3-UNVERIFIED",
+      "milestone": "M2-0-P3",
+      "invariant": "an unverified certificate is not recorded as verified",
+      "file": "internal/netguard/dial.go",
+      "original": "outcome = \"unverified\"",
+      "mutated": "outcome = \"verified\"",
+      "detecting_test": "TestHandshakeOnlyRecordsVerificationAndSendsNothing",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an unverified certificate is not recorded as verified"
+    },
+    {
+      "id": "P3-UNTRUSTED",
+      "milestone": "M2-0-P3",
+      "invariant": "a failed verification is recorded as untrusted",
+      "file": "internal/netguard/dial.go",
+      "original": "outcome, result = \"untrusted\", ErrUntrusted",
+      "mutated": "outcome, result = \"failed\", ErrUntrusted",
+      "detecting_test": "TestUnverifiedPeerEndsAtTheHandshake",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failed verification is recorded as untrusted"
     }
   ]
 }

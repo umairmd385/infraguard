@@ -332,3 +332,42 @@ func TestConcurrentActionsKeepTheirOwnIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+// The same when the action itself failed: the caller learns that the ledger
+// failed, not merely that the connection or request did, and nothing follows.
+func TestUnrecordableOutcomeOfAFailedActionStopsTheGuard(t *testing.T) {
+	requireIsolatedFixture(t)
+	for action, breakIt := range map[string]func(*Guard){
+		"tcp":  func(g *Guard) { g.port = 1 },
+		"tls":  func(g *Guard) { g.roots = x509.NewCertPool() },
+		"http": nil,
+	} {
+		t.Run(action, func(t *testing.T) {
+			s := newTarget(t, 1, reply("nonsense\r\n\r\n"))
+			g, fs, h := reaching(t, s)
+			if breakIt != nil {
+				breakIt(g)
+			}
+			fs.failOn = func(_ string, data map[string]string) error {
+				if data["action"] == action && data["outcome"] != "" {
+					return audit.ErrRecord
+				}
+				return nil
+			}
+			if _, err := get(g, h); !errors.Is(err, audit.ErrRecord) {
+				t.Fatal(err)
+			}
+			if steps, _ := actions(fs); len(steps) == 0 || steps[len(steps)-1] != action+":intent" {
+				t.Errorf("%v", steps)
+			}
+			select {
+			case <-g.Ended():
+			default:
+				t.Error("the guard did not stop")
+			}
+			if got := int(s.accepted.Load()); got > 1 {
+				t.Errorf("%d connections: it was retried", got)
+			}
+		})
+	}
+}
