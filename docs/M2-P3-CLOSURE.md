@@ -3,6 +3,8 @@
 Branch `m2/p1-destination-policy`. Reviewed base: `08c1792`. Qualified candidate `47cd642`; one later commit `ca0b98f` adds one test file. Documentation follows.
 **Submitted for independent review. Not pushed. No hosted CI.** P4 not started. No check implemented or wired; nothing assessed. P1 destination policy unchanged. Production NO-GO.
 
+**Review outcome:** revision required (IG-M2-P3-H01, H02, M01, M02). See `docs/M2-P3-R1-CLOSURE.md`; the text below describes P3 as submitted.
+
 ## Inventory at `08c1792`
 | Network step | Gate before it | Ledger before | Ledger after | Gap |
 |---|---|---|---|---|

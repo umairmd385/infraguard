@@ -489,3 +489,7 @@ Independent review of P2-R2 (`db424c2`, test-only `5324505`, documentation `08c1
 
 ## M2-P3 submitted (2026-12-10)
 P3 candidate `47cd642` plus test-only `ca0b98f` (`docs/M2-P3-CLOSURE.md`). On `47cd642`: local `make test` on a clean checkout and 189/189 mutations in one run; `ca0b98f` verified by its affected suites only. **Submitted for independent review**, not pushed, no hosted CI. P4 not started. M1-Q open items unchanged. Production: NO-GO.
+
+## M2-P3 review: revision required; P3-R1 submitted (2026-12-10)
+Independent review of P3 (`47cd642`, test-only `ca0b98f`, documentation `c42c5b9`): 820/820 checksums, bundle, source archive and 378 logs verified; Go runtime qualification not rerun by the reviewer. **Accepted:** the separate audited TCP, TLS and HTTP actions, identifiers, bounded fields, verified TLS before HTTP, authorization and budgets, sequential packet fail-stop, release boundary, `ca0b98f`, and the three retargeted M1-C mutations. **P3 NOT accepted.** Findings: IG-M2-P3-H01, H02 (high), M01, M02 (medium). An unmatched intent is an accepted, explicitly unknown outcome.
+P3-R1 candidate `6458fd4` (`docs/M2-P3-R1-CLOSURE.md`): all four addressed. **Submitted for independent review**, not pushed, no hosted CI; the findings stay open until the reviewer closes them. P4 not authorised or started. Qualified on Linux arm64 only. M1-Q mandatory. Production: NO-GO.

@@ -1,5 +1,5 @@
 # M2 implementation plan: native assessment modules (revision 2, with review round 2 conditions in section 11)
-Status: **PLAN, revision 2, controlling roadmap (accepted with the section 11 conditions). P1 and P1-R1 accepted; P2 ACCEPTED (P2-R2, 2026-12-10). P3 implemented and submitted for review (`docs/M2-P3-CLOSURE.md`); P4 to P11 blocked until P3 is accepted.** Date: 2026-12-09.
+Status: **PLAN, revision 2, controlling roadmap (accepted with the section 11 conditions). P1 and P1-R1 accepted; P2 ACCEPTED (P2-R2, 2026-12-10). P3 reviewed, revision required; P3-R1 submitted for review (`docs/M2-P3-R1-CLOSURE.md`); P4 to P11 blocked until P3 is accepted.** Date: 2026-12-09.
 Revision 1 (`ba648b8`) was reviewed on 2026-12-09: architecture approved in principle, plan revision required (findings
 IG-M2P-01 to IG-M2P-08). This revision answers each finding, adopts the reviewer's severity calibration, and corrects
 the standards it relied on. Production NO-GO. Nothing here authorises a push, merge, release, external scan, assessment of
