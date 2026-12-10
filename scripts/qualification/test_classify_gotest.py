@@ -164,6 +164,9 @@ class Consistency(unittest.TestCase):
         other = "example.invalid/m/internal/y"
         events = one("fail") + [ev("pass")] + one("pass", pkg=other) + [ev("fail", pkg=other)]
         self.assertEqual(run(events, rc=1, packages=(PKG, other)), c.INFRA)
+        # the other failing package ran none of the tests: only the failure's own package shows it
+        events = one("fail") + [ev("pass"), ev("fail", pkg=other)]
+        self.assertEqual(run(events, rc=1, packages=(PKG, other)), c.INFRA)
 
     def test_skipped_subtest_is_not_masked_by_a_failed_one(self):
         events = [ev("run", "TestA"), ev("run", "TestA/a"), ev("skip", "TestA/a"), ev("run", "TestA/b"),
