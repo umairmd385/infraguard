@@ -40,8 +40,8 @@
       "milestone": "M1-E-R1",
       "invariant": "Publish must re-check failure/cancellation immediately before the report-publishing commit record for a complete report",
       "file": "internal/store/store_linux.go",
-      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
-      "mutated": "\tif false && rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "original": "\tif rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil || r.distrusted.Load() {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
+      "mutated": "\tif false && rep.Execution != \"aborted\" {\n\t\tif r.err != nil {\n\t\t\treturn abandon(r.err)\n\t\t}\n\t\tif r.parent.Err() != nil || r.distrusted.Load() {\n\t\t\t// Refused, not failed: the partial file goes and its bytes are no longer\n\t\t\t// charged, so that an aborted report is accounted for as it is.\n\t\t\tif err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {\n\t\t\t\tr.written -= int64(len(body))\n\t\t\t}\n\t\t\treturn \"\", r.fail(ErrNotComplete)\n\t\t}\n\t}\n\t// A cancellation from here on does not retract the report.\n\tcrash(\"cutoff\")\n\tif err := r.append(\"report-publishing\", map[string]string{\"sha256\": digest}); err != nil {",
       "detecting_test": "TestCancellationAtEachPublicationStagePinsTheCommitPoint",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "a complete report whose run was cancelled while writing the partial file still crosses the commit point and is accepted as published"
@@ -1129,8 +1129,8 @@
       "milestone": "M1-D-R1",
       "invariant": "only an aborted report is accepted for a cancelled run at the start of Publish (IG-M1D-F02)",
       "file": "internal/store/store_linux.go",
-      "original": "case rep.Execution != \"aborted\" && (r.err != nil || r.parent.Err() != nil):",
-      "mutated": "case rep.Execution == \"complete\" && (r.err != nil || r.parent.Err() != nil):",
+      "original": "case rep.Execution != \"aborted\" && (r.err != nil || r.parent.Err() != nil || r.distrusted.Load()):",
+      "mutated": "case rep.Execution == \"complete\" && (r.err != nil || r.parent.Err() != nil || r.distrusted.Load()):",
       "detecting_test": "TestCancellationBeforeTheCommitPointOnlyAllowsAnAbortedReport",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "an incomplete report from a cancelled run is accepted"
@@ -1954,8 +1954,8 @@
       "milestone": "M2-0-P3",
       "invariant": "nothing is permitted after a ledger failure",
       "file": "internal/netguard/guard.go",
-      "original": "if err := g.broken.Load(); err != nil {",
-      "mutated": "if err := g.broken.Load(); err != nil && g == nil {",
+      "original": "if err := g.latched(); err != nil {",
+      "mutated": "if err := g.latched(); err != nil && g == nil {",
       "detecting_test": "TestAuditFailureStopsEveryLaterAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: nothing is permitted after a ledger failure"
@@ -2021,7 +2021,7 @@
       "invariant": "a response is not released without its recorded outcome",
       "file": "internal/netguard/dial.go",
       "original": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil {",
-      "mutated": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil && h.h == nil {",
+      "mutated": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil && host == \"\" {",
       "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a response is not released without its recorded outcome"
@@ -2080,6 +2080,149 @@
       "detecting_test": "TestUnverifiedPeerEndsAtTheHandshake",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a failed verification is recorded as untrusted"
+    },
+    {
+      "id": "R1-GUARD-DISTRUST",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a ledger failure reaches the publication boundary",
+      "file": "internal/netguard/action.go",
+      "original": "\t\tg.store.Distrust(err)\n",
+      "mutated": "",
+      "detecting_test": "TestRefusedRecordReachesPublication",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a ledger failure reaches the publication boundary"
+    },
+    {
+      "id": "R1-STORE-REFUSED",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "the real ledger refusing a record distrusts the run under the same lock",
+      "file": "internal/store/store_linux.go",
+      "original": "r.Distrust(err) // under the lock",
+      "mutated": "_ = err // under the lock",
+      "detecting_test": "TestRefusedRecordForbidsACompleteReport",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: the real ledger refusing a record distrusts the run under the same lock"
+    },
+    {
+      "id": "R1-STORE-CANCEL",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a distrusted run accepts no further record",
+      "file": "internal/store/store_linux.go",
+      "original": "r.distrusted.Store(true)\n\tr.cancel(cause)",
+      "mutated": "r.distrusted.Store(true)",
+      "detecting_test": "TestRefusedRecordForbidsACompleteReport",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: a distrusted run accepts no further record"
+    },
+    {
+      "id": "R1-GATE-ENTRY",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a distrusted run is refused a non-aborted report before anything is written",
+      "file": "internal/store/store_linux.go",
+      "original": "r.parent.Err() != nil || r.distrusted.Load()):",
+      "mutated": "r.parent.Err() != nil):",
+      "detecting_test": "TestRefusedRecordForbidsACompleteReport",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: a distrusted run is refused a non-aborted report before anything is written"
+    },
+    {
+      "id": "R1-GATE-COMMIT",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a distrust during publication is honoured at the commit point",
+      "file": "internal/store/store_linux.go",
+      "original": "if r.parent.Err() != nil || r.distrusted.Load() {",
+      "mutated": "if r.parent.Err() != nil {",
+      "detecting_test": "TestDistrustDuringPublication",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: a distrust during publication is honoured at the commit point"
+    },
+    {
+      "id": "R1-APPEND-LOCK",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "an append and the latching of its failure are one step",
+      "file": "internal/netguard/action.go",
+      "original": "g.records.Lock()\n\tdefer g.records.Unlock()\n",
+      "mutated": "",
+      "detecting_test": "TestNoIntentFollowsAFailedAppend",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an append and the latching of its failure are one step"
+    },
+    {
+      "id": "R1-NO-APPEND-AFTER",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "no record is attempted after the failed one",
+      "file": "internal/netguard/action.go",
+      "original": "if p := g.broken.Load(); p != nil && *p != nil {\n\t\treturn *p\n\t}\n\tlive",
+      "mutated": "live",
+      "detecting_test": "TestNoIntentFollowsAFailedAppend",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: no record is attempted after the failed one"
+    },
+    {
+      "id": "R1-ADMIT-LOCK",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "admission waits for an append under way",
+      "file": "internal/netguard/action.go",
+      "original": "g.records.RLock()\n\tdefer g.records.RUnlock()\n",
+      "mutated": "",
+      "detecting_test": "TestNothingLeavesOnceAnAppendHasFailed",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: admission waits for an append under way"
+    },
+    {
+      "id": "R1-LATCH-LIVE",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a refusal that cancels the storage still latches the guard",
+      "file": "internal/netguard/action.go",
+      "original": "err != nil && live && ",
+      "mutated": "err != nil && g.ctx.Err() == nil && live && ",
+      "detecting_test": "TestRecordRefusedByTheRealLedgerStopsTheGuard",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a refusal that cancels the storage still latches the guard"
+    },
+    {
+      "id": "R1-INCOMPLETE",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "an unreceived response is not recorded as invalid",
+      "file": "internal/netguard/dial.go",
+      "original": "outcome = \"incomplete\"",
+      "mutated": "outcome = \"invalid\"",
+      "detecting_test": "TestResponseEndingsAreDistinguished",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an unreceived response is not recorded as invalid"
+    },
+    {
+      "id": "R1-READ-CAUSE",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "the transport cause of a failed read is kept for classification",
+      "file": "internal/netguard/dial.go",
+      "original": "errors.Join(ErrHTTP, errIncomplete, err)",
+      "mutated": "errors.Join(ErrHTTP, errIncomplete)",
+      "detecting_test": "TestExchangeTransportFailures",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the transport cause of a failed read is kept for classification"
+    },
+    {
+      "id": "R1-WRITE-ENDING",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "a failed request write is recorded with its ending",
+      "file": "internal/netguard/dial.go",
+      "original": "request.end(interrupted(ctx, err, \"failed\")))",
+      "mutated": "request.end(\"failed\"))",
+      "detecting_test": "TestExchangeTransportFailures",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failed request write is recorded with its ending"
+    },
+    {
+      "id": "R1-WRITE-UNRECORDED",
+      "milestone": "M2-0-P3-R1",
+      "invariant": "an unrecordable write failure is reported as a ledger failure",
+      "file": "internal/netguard/dial.go",
+      "original": "return Response{}, errors.Join(ErrHTTP, request.end(interrupted(ctx, err, \"failed\")))",
+      "mutated": "_ = request.end(interrupted(ctx, err, \"failed\"))\n\t\treturn Response{}, ErrHTTP",
+      "detecting_test": "TestExchangeTransportFailures",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an unrecordable write failure is reported as a ledger failure"
     }
   ]
 }
