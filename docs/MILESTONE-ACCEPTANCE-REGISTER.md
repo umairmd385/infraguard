@@ -493,3 +493,14 @@ P3 candidate `47cd642` plus test-only `ca0b98f` (`docs/M2-P3-CLOSURE.md`). On `4
 ## M2-P3 review: revision required; P3-R1 submitted (2026-12-10)
 Independent review of P3 (`47cd642`, test-only `ca0b98f`, documentation `c42c5b9`): 820/820 checksums, bundle, source archive and 378 logs verified; Go runtime qualification not rerun by the reviewer. **Accepted:** the separate audited TCP, TLS and HTTP actions, identifiers, bounded fields, verified TLS before HTTP, authorization and budgets, sequential packet fail-stop, release boundary, `ca0b98f`, and the three retargeted M1-C mutations. **P3 NOT accepted.** Findings: IG-M2-P3-H01, H02 (high), M01, M02 (medium). An unmatched intent is an accepted, explicitly unknown outcome.
 P3-R1 candidate `6458fd4` (`docs/M2-P3-R1-CLOSURE.md`): all four addressed. **Submitted for independent review**, not pushed, no hosted CI; the findings stay open until the reviewer closes them. P4 not authorised or started. Qualified on Linux arm64 only. M1-Q mandatory. Production: NO-GO.
+
+## M2-P3-R1 ACCEPTED; P4 authorised (2026-12-10)
+Independent review of `6458fd4` (documentation `347ee22`): 883/883 checksums, source tree, release binary hash and 404 mutation logs verified; Go runtime qualification not rerun by the reviewer. Accepted as local Linux arm64 evidence. **IG-M2-P3-H01, H02, M01, M02: CLOSED.** P4 only is authorised. Not pushed, no hosted CI. M1-Q mandatory. Production: NO-GO.
+
+| Follow-up (non-blocking) | Disposition |
+|---|---|
+| IG-M2-P3R1-L01: the bundle needed `ef67665`, beyond the reviewer's history | the next review bundle starts at `c42c5b9` |
+| IG-M2-P3R1-L02: unmatched intents | Run-level audit failure, distrust, cancellation, expiry or revocation: the run is publishable only as aborted. An individually abandoned operation: its outcome stays unknown, its check is an error or incomplete observation, never PASS; this alone does not abort the run. Supervisor and report enforcement: **P8/P9, before any native check is wired** |
+| IG-M2-P3R1-L03: VM restoration had no command output | the output is included in the P4 review package |
+
+P4 candidate `2759fc2` (`docs/M2-P4-CLOSURE.md`): **submitted for independent review**, not pushed, no hosted CI. P5 not started.

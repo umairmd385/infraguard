@@ -64,7 +64,7 @@ Clean checkout of `6458fd4`, go1.27.4 linux/arm64, ext4. All 15 steps exited 0.
 - The VM adds fallback tunnel devices to new network namespaces, which the isolation check refuses. With the owner's approval `net.core.fb_tunnels_only_for_init_net` was set to 2 in that VM for the runs and restored to 0. The isolation check was not changed.
 
 ## Residual risk
-- An unmatched intent remains whenever authority ended or the ledger failed. No outcome is invented. A run in that state can publish only an aborted report.
+- An unmatched intent remains whenever authority ended or the ledger failed. No outcome is invented. After a run-level audit failure, distrust, cancellation, expiry or revocation only an aborted report can be published. An individually abandoned operation does not by itself abort the run; its outcome stays unknown and must never become PASS (IG-M2-P3R1-L02, enforcement at P8/P9).
 - An action still in flight when a report is published (a check the supervisor abandoned) may keep its intent without an outcome in a published ledger. Its check is reported as an error, not as passed. No check exists yet; revisit when the first one is wired.
 - `incomplete` does not separate a clean close from a reset.
 - With a ledger other than the real store, there is a moment between its refusal and `Distrust` in which a concurrent publication could commit. The real store closes it under its own lock.
