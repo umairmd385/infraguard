@@ -130,21 +130,32 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 		if err := g.mayAct(ctx, h.h); err != nil {
 			return Response{}, errors.Join(err, request.end("not-sent"))
 		}
-		// The asset is a canonical hostname: it cannot break out of the header.
-		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+h.h.asset+
-			"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
-			return Response{}, errors.Join(ErrHTTP, request.end(interrupted(ctx, err, "failed")))
-		}
-		sent()
-		got, err := readHead(conn)
-		if err != nil {
-			return Response{}, errors.Join(err, request.end(interrupted(ctx, err, "invalid")))
-		}
-		if err := request.end("response", "status", strconv.Itoa(got.Status)); err != nil {
-			return Response{}, err
-		}
-		return got, nil
+		return exchange(ctx, conn, request, h.h.asset, sent)
 	})
+}
+
+// exchange sends the one request on a verified connection, reads the response
+// head and records how that ended. sent is called once the request has left.
+// The errors returned carry no transport or remote detail.
+func exchange(ctx context.Context, conn io.ReadWriter, request action, host string, sent func()) (Response, error) {
+	// The asset is a canonical hostname: it cannot break out of the header.
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+host+
+		"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
+		return Response{}, errors.Join(ErrHTTP, request.end(interrupted(ctx, err, "failed")))
+	}
+	sent()
+	got, err := readHead(conn)
+	if err != nil {
+		outcome := "invalid"
+		if errors.Is(err, errIncomplete) {
+			outcome = "incomplete"
+		}
+		return Response{}, errors.Join(ErrHTTP, request.end(interrupted(ctx, err, outcome)))
+	}
+	if err := request.end("response", "status", strconv.Itoa(got.Status)); err != nil {
+		return Response{}, err
+	}
+	return got, nil
 }
 
 // reachable checks, before anything is dialled, that the handle grants every
@@ -312,8 +323,13 @@ func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Con
 	return conn, connection.id, nil
 }
 
+// errIncomplete marks a response head that did not arrive: the transport ended
+// or failed first, so nothing is known about what the peer would have sent.
+var errIncomplete = errors.New("response not received")
+
 // readHead reads up to the end of the headers one byte at a time, so that no
-// byte of the body is taken.
+// byte of the body is taken. A failure to read wraps errIncomplete and the
+// transport's error; anything else is a head that was received and is wrong.
 func readHead(conn io.Reader) (Response, error) {
 	var head []byte
 	total, one := 0, make([]byte, 1)
@@ -323,7 +339,7 @@ func readHead(conn io.Reader) (Response, error) {
 				return Response{}, ErrHTTP
 			}
 			if _, err := io.ReadFull(conn, one); err != nil {
-				return Response{}, ErrHTTP
+				return Response{}, errors.Join(ErrHTTP, errIncomplete, err)
 			}
 			head = append(head, one[0])
 		}

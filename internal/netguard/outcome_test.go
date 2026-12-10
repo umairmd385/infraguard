@@ -44,7 +44,7 @@ func checkRecords(t *testing.T, records []map[string]string) {
 	outcomes := map[string][]string{
 		"tcp":  {"connected", "failed", "timeout", "cancelled", "not-sent"},
 		"tls":  {"verified", "unverified", "untrusted", "failed", "timeout", "cancelled", "not-sent"},
-		"http": {"response", "invalid", "failed", "timeout", "cancelled", "not-sent"},
+		"http": {"response", "invalid", "incomplete", "failed", "timeout", "cancelled", "not-sent"},
 	}
 	intents, closed, kind := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, r := range records {
