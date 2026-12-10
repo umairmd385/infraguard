@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -57,6 +58,7 @@ type Run struct {
 	parent, ctx        context.Context
 	cancel             context.CancelCauseFunc
 	err                error
+	distrusted         atomic.Bool // a record was refused: only an aborted report may follow
 	limits             limits
 	written, evidenced int64
 	count, omitted     int
@@ -229,8 +231,18 @@ func (r *Run) fail(err error) error {
 	return err
 }
 
-// append records an event; any failure other than a malformed record stops the
-// run. The caller holds the lock. audit.MaxLine is a conservative bound on
+// Distrust says that something which had to be on record is not. The storage
+// stays usable for an aborted report, but ordinary records and evidence are
+// refused, work derived from Context is cancelled and no other report can be
+// published. It takes no lock, so that a publication under way sees it before
+// its commit point.
+func (r *Run) Distrust(cause error) {
+	r.distrusted.Store(true)
+	r.cancel(cause)
+}
+
+// append records an event; a refused record distrusts the run, any other
+// failure stops it. The caller holds the lock. audit.MaxLine is a conservative bound on
 // one encoded record: using it here, before the write, keeps every audit
 // append inside the same aggregate disk budget that AddEvidence and Publish
 // already enforce for their own writes, rather than only catching an
@@ -241,7 +253,11 @@ func (r *Run) append(typ string, data map[string]string) error {
 		return r.fail(ErrBudget)
 	}
 	err := r.ledger.Append(typ, data)
-	if err == nil || errors.Is(err, audit.ErrRecord) {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, audit.ErrRecord) {
+		r.Distrust(err) // under the lock: nothing is accepted in between
 		return err
 	}
 	if errors.Is(err, audit.ErrFull) {
@@ -395,7 +411,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		return "", ErrPublished
 	case r.ledger.Err() != nil:
 		return "", ErrWrite
-	case rep.Execution != "aborted" && (r.err != nil || r.parent.Err() != nil):
+	case rep.Execution != "aborted" && (r.err != nil || r.parent.Err() != nil || r.distrusted.Load()):
 		return "", ErrNotComplete
 	case rep.RunID != r.id || rep.Omitted.Evidence < r.omitted:
 		return "", findings.ErrReport
@@ -491,7 +507,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		if r.err != nil {
 			return abandon(r.err)
 		}
-		if r.parent.Err() != nil {
+		if r.parent.Err() != nil || r.distrusted.Load() {
 			// Refused, not failed: the partial file goes and its bytes are no longer
 			// charged, so that an aborted report is accounted for as it is.
 			if err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {

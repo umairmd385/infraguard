@@ -13,14 +13,34 @@ import (
 // network action follows one that is not on file, whatever kind of failure the
 // storage reported.
 
-// record writes one ledger record. The first failure stops the guard for good
-// and interrupts whatever is in flight.
+// record writes one ledger record. The first failure stops the guard for good,
+// interrupts whatever is in flight and leaves the run publishable only as
+// aborted. No other record is attempted and nothing is admitted between the
+// failed append and that (see Guard.records).
 func (g *Guard) record(typ string, data map[string]string) error {
+	g.records.Lock()
+	defer g.records.Unlock()
+	if p := g.broken.Load(); p != nil && *p != nil {
+		return *p
+	}
+	live := g.ctx.Err() == nil // read before: the storage may cancel as it refuses
 	err := g.store.Audit(typ, data)
-	if err != nil && g.ctx.Err() == nil && g.broken.CompareAndSwap(nil, &err) {
+	if err != nil && live && g.broken.CompareAndSwap(nil, &err) {
+		g.store.Distrust(err)
 		g.cancel()
 	}
 	return err
+}
+
+// latched is the ledger failure that stopped the guard, if any. It waits for an
+// append under way, so that its failure cannot be overtaken.
+func (g *Guard) latched() error {
+	g.records.RLock()
+	defer g.records.RUnlock()
+	if p := g.broken.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // action is one network step: a TCP connection, a TLS handshake or an HTTP

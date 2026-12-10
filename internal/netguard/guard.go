@@ -31,6 +31,7 @@ type ledger interface {
 	Audit(typ string, data map[string]string) error
 	Context() context.Context
 	Err() error
+	Distrust(cause error)
 	AddEvidence(findings.Evidence) error
 	Publish(findings.Report) (string, error)
 	Close() error
@@ -58,6 +59,10 @@ type Guard struct {
 
 	actions atomic.Int64          // identifies each network action in the ledger
 	broken  atomic.Pointer[error] // the first ledger failure; nothing follows it
+	// records is held for writing from an append until its failure, if any, is
+	// latched, and for reading to admit anything. It is never held across
+	// network input or output.
+	records sync.RWMutex
 
 	// Fixed in production; only this package's tests change them.
 	permit                      func([]netip.Addr) bool
@@ -222,8 +227,8 @@ func (g *Guard) healthy() error {
 	if err := g.store.Err(); err != nil {
 		return err
 	}
-	if err := g.broken.Load(); err != nil {
-		return *err
+	if err := g.latched(); err != nil {
+		return err
 	}
 	if g.ctx.Err() != nil {
 		return ErrClosed
