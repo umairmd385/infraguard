@@ -2154,7 +2154,7 @@
       "file": "internal/netguard/action.go",
       "original": "if p := g.broken.Load(); p != nil && *p != nil {\n\t\treturn *p\n\t}\n\tlive",
       "mutated": "live",
-      "detecting_test": "TestNoIntentFollowsAFailedAppend",
+      "detecting_test": "TestAdmittedActionsAreCancelledAndNotBelieved",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: no record is attempted after the failed one"
     },

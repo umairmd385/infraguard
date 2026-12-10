@@ -162,4 +162,8 @@ func TestAdmittedActionsAreCancelledAndNotBelieved(t *testing.T) {
 			t.Fatal("an admitted request was not cancelled")
 		}
 	}
+	// their outcomes stay unknown: nothing is written after the failed append
+	if n := l.attempts.Load(); n != 0 {
+		t.Errorf("%d records were attempted after the failed one", n)
+	}
 }
