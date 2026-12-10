@@ -56,6 +56,9 @@ type Guard struct {
 	maxQueries int64
 	queries    atomic.Int64
 
+	actions atomic.Int64          // identifies each network action in the ledger
+	broken  atomic.Pointer[error] // the first ledger failure; nothing follows it
+
 	// Fixed in production; only this package's tests change them.
 	permit                      func([]netip.Addr) bool
 	port                        uint16
@@ -219,6 +222,9 @@ func (g *Guard) healthy() error {
 	if err := g.store.Err(); err != nil {
 		return err
 	}
+	if err := g.broken.Load(); err != nil {
+		return *err
+	}
 	if g.ctx.Err() != nil {
 		return ErrClosed
 	}
@@ -227,7 +233,7 @@ func (g *Guard) healthy() error {
 
 // refuse records a refusal. The refusal stands even if recording fails.
 func (g *Guard) refuse(check, asset, op string) error {
-	err := g.store.Audit("blocked", map[string]string{
+	err := g.record("blocked", map[string]string{
 		"check": clip(check), "asset": clip(asset), "operation": clip(op)})
 	return errors.Join(ErrRefused, err)
 }
@@ -255,7 +261,7 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 	}
 	h := &handle{check: check, asset: asset, ops: slices.Clone(ops), guard: g,
 		deadline: time.Now().Add(settings.Assessment.CheckTimeout)}
-	if err := g.store.Audit("handle", map[string]string{"check": check, "asset": asset}); err != nil {
+	if err := g.record("handle", map[string]string{"check": check, "asset": asset}); err != nil {
 		return Handle{}, err
 	}
 	g.mu.Lock()
@@ -360,7 +366,7 @@ func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action f
 	if isDNS(op) {
 		record = "query"
 	}
-	if err := g.store.Audit(record, map[string]string{"check": h.h.check, "asset": h.h.asset, "operation": op}); err != nil {
+	if err := g.record(record, map[string]string{"check": h.h.check, "asset": h.h.asset, "operation": op}); err != nil {
 		return zero, err
 	}
 

@@ -31,8 +31,8 @@ func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
 	restore := func() { _ = unix.Setrlimit(unix.RLIMIT_FSIZE, &old) }
 	t.Cleanup(restore)
 
-	sawNothing, sawQuery, sawConnection := false, false, false
-	for extra := 0; extra <= 4000; extra += 100 {
+	sawNothing, sawQuery, sawConnection, sawRequest := false, false, false, false
+	for extra := 0; extra <= 6000; extra += 100 {
 		web := newTarget(t, 1, reply(ok))
 		d := newServer(t)
 		d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A 127.0.0.1"}}))
@@ -71,7 +71,7 @@ func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var queries, connections int
+		var queries, connections, handshakes, requests int
 		for _, line := range strings.SplitAfter(string(log), "\n") {
 			if !strings.HasSuffix(line, "}\n") || strings.Contains(line, `"outcome"`) {
 				continue // a torn line records nothing
@@ -82,16 +82,27 @@ func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
 			if strings.Contains(line, `"transport":"tcp"`) {
 				connections++
 			}
+			if strings.Contains(line, `"action":"tls"`) {
+				handshakes++
+			}
+			if strings.Contains(line, `"action":"http"`) {
+				requests++
+			}
 		}
 		sent, dialled := int(d.queries.Load()), int(web.accepted.Load())
 		if sent > queries || dialled > connections {
 			t.Fatalf("limit +%d: %d queries for %d records, %d connections for %d", extra, sent, queries, dialled, connections)
 		}
+		// P3: a request that reached the server has its handshake and request intents on file
+		if gets := strings.Count(web.requests(), "GET "); gets > requests || gets > handshakes {
+			t.Fatalf("limit +%d: %d requests for %d request and %d handshake records", extra, gets, requests, handshakes)
+		}
+		sawRequest = sawRequest || strings.Contains(web.requests(), "GET ")
 		sawNothing = sawNothing || sent == 0
 		sawQuery = sawQuery || sent > 0 && dialled == 0
 		sawConnection = sawConnection || dialled > 0
 	}
-	if !sawNothing || !sawQuery || !sawConnection {
-		t.Fatalf("setup: the limits did not span the sequence: %v %v %v", sawNothing, sawQuery, sawConnection)
+	if !sawNothing || !sawQuery || !sawConnection || !sawRequest {
+		t.Fatalf("setup: the limits did not span the sequence: %v %v %v %v", sawNothing, sawQuery, sawConnection, sawRequest)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"syscall"
 )
 
@@ -77,23 +78,25 @@ func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSIn
 	}
 	return perform(ctx, g, h, "tls", func(ctx context.Context) (TLSInfo, error) {
 		// Verification is done below so that a bad certificate can be described.
-		conn, done, err := g.connect(ctx, h.h, addr, true)
+		var info TLSInfo
+		_, done, _, err := g.connect(ctx, h.h, addr, func(state tls.ConnectionState) bool {
+			info = TLSInfo{Version: tls.VersionName(state.Version), CipherSuite: tls.CipherSuiteName(state.CipherSuite),
+				Chain: state.PeerCertificates}
+			opts := x509.VerifyOptions{DNSName: h.h.asset, Roots: g.roots, Intermediates: x509.NewCertPool()}
+			for _, c := range state.PeerCertificates[1:] {
+				opts.Intermediates.AddCert(c)
+			}
+			if _, err := state.PeerCertificates[0].Verify(opts); err != nil {
+				info.Problem = clip(err.Error())
+			} else {
+				info.Verified = true
+			}
+			return info.Verified
+		})
 		if err != nil {
 			return TLSInfo{}, err
 		}
-		defer done()
-		state := conn.ConnectionState()
-		info := TLSInfo{Version: tls.VersionName(state.Version), CipherSuite: tls.CipherSuiteName(state.CipherSuite),
-			Chain: state.PeerCertificates}
-		opts := x509.VerifyOptions{DNSName: h.h.asset, Roots: g.roots, Intermediates: x509.NewCertPool()}
-		for _, c := range state.PeerCertificates[1:] {
-			opts.Intermediates.AddCert(c)
-		}
-		if _, err := state.PeerCertificates[0].Verify(opts); err != nil {
-			info.Problem = clip(err.Error())
-		} else {
-			info.Verified = true
-		}
+		done()
 		return info, nil
 	})
 }
@@ -108,7 +111,7 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 		if !g.take(g.requests, h.h.asset, g.maxRequests) {
 			return Response{}, ErrTargetBudget
 		}
-		conn, done, err := g.connect(ctx, h.h, addr, false)
+		conn, done, tcp, err := g.connect(ctx, h.h, addr, nil)
 		if err != nil {
 			return Response{}, err
 		}
@@ -120,16 +123,27 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 			return Response{}, err
 		}
 		defer sent()
-		if err := g.mayAct(ctx, h.h); err != nil {
+		request, err := g.begin(h.h, "http", map[string]string{"connection": tcp})
+		if err != nil {
 			return Response{}, err
+		}
+		if err := g.mayAct(ctx, h.h); err != nil {
+			return Response{}, errors.Join(err, request.end("not-sent"))
 		}
 		// The asset is a canonical hostname: it cannot break out of the header.
 		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+h.h.asset+
 			"\r\nUser-Agent: infraguard\r\nAccept: */*\r\nConnection: close\r\n\r\n"); err != nil {
-			return Response{}, ErrHTTP
+			return Response{}, errors.Join(ErrHTTP, request.end(interrupted(ctx, err, "failed")))
 		}
 		sent()
-		return readHead(conn)
+		got, err := readHead(conn)
+		if err != nil {
+			return Response{}, errors.Join(err, request.end(interrupted(ctx, err, "invalid")))
+		}
+		if err := request.end("response", "status", strconv.Itoa(got.Status)); err != nil {
+			return Response{}, err
+		}
+		return got, nil
 	})
 }
 
@@ -183,26 +197,28 @@ func (g *Guard) take(counts map[string]int, asset string, limit int) bool {
 }
 
 // connect dials the pinned address literal and completes a handshake for the
-// asset's name. done closes the socket.
-func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe bool) (*tls.Conn, func(), error) {
+// asset's name: a TCP action, then a TLS action. With inspect nil the handshake
+// verifies the certificate and the connection may carry data. With inspect set
+// verification is left to it, for a connection on which nothing is ever written.
+// done closes the socket; tcp identifies the connection in the ledger.
+func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect func(tls.ConnectionState) bool) (conn *tls.Conn, done func(), tcp string, err error) {
 	to := netip.AddrPortFrom(addr, g.port)
 	var raw net.Conn
 	for attempt := 0; ; attempt++ {
-		var err error
-		if raw, err = g.dial(ctx, h, to); err == nil {
+		if raw, tcp, err = g.dial(ctx, h, to); err == nil {
 			break
 		}
 		if !errors.Is(err, ErrConnect) || attempt >= g.run.Settings().Assessment.Retries || ctx.Err() != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	done := func() { stop(); _ = raw.Close() }
+	done = func() { stop(); _ = raw.Close() }
 	bounded := &boundedConn{Conn: raw, left: maxHandshake}
 	long := false
-	conn := tls.Client(bounded, &tls.Config{
+	conn = tls.Client(bounded, &tls.Config{
 		ServerName: h.asset, RootCAs: g.roots, NextProtos: []string{"http/1.1"},
-		InsecureSkipVerify:     observe, // only where nothing is ever written
+		InsecureSkipVerify:     inspect != nil, // only where nothing is ever written
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.PeerCertificates) == 0 || len(s.PeerCertificates) > maxChain {
@@ -212,37 +228,57 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, observe
 			return nil
 		},
 	})
+	handshake, err := g.begin(h, "tls", map[string]string{"connection": tcp})
+	if err != nil {
+		done()
+		return nil, nil, "", err
+	}
 	if err := g.mayAct(ctx, h); err != nil {
 		done()
-		return nil, nil, err
+		return nil, nil, "", errors.Join(err, handshake.end("not-sent"))
 	}
-	if err := conn.HandshakeContext(ctx); err != nil {
+	if herr := conn.HandshakeContext(ctx); herr != nil {
 		done()
+		outcome, result := "failed", ErrTLS
 		var untrusted *tls.CertificateVerificationError
-		if !long && errors.As(err, &untrusted) {
-			return nil, nil, ErrUntrusted
+		if !long && errors.As(herr, &untrusted) {
+			outcome, result = "untrusted", ErrUntrusted
 		}
-		return nil, nil, ErrTLS
+		if err := handshake.end(interrupted(ctx, herr, outcome)); err != nil {
+			return nil, nil, "", err
+		}
+		return nil, nil, "", result
+	}
+	outcome := "verified"
+	if inspect != nil && !inspect(conn.ConnectionState()) {
+		outcome = "unverified"
+	}
+	if err := handshake.end(outcome); err != nil {
+		done()
+		return nil, nil, "", err
 	}
 	bounded.lifted = true
-	return conn, done, nil
+	return conn, done, tcp, nil
 }
 
-// dial is one TCP connection, recorded before and after, with the address and
-// authorization checked again just before the system call.
-func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Conn, error) {
+// dial is one TCP connection action, with the address and authorization checked
+// again just before the system call.
+func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Conn, string, error) {
 	sent, err := g.budget(ctx, limit{"tcp", g.rates.tcp},
 		limit{"tcp name " + h.asset, g.rates.tcpEach}, limit{"tcp address " + to.Addr().String(), g.rates.tcpEach})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer sent()
 	if !g.take(g.connections, h.asset, g.maxConnections) {
-		return nil, ErrTargetBudget
+		return nil, "", ErrTargetBudget
 	}
-	record := map[string]string{"check": h.check, "asset": h.asset, "address": to.String(), "transport": "tcp"}
-	if err := g.store.Audit("connection", record); err != nil {
-		return nil, err
+	connection, err := g.begin(h, "tcp", map[string]string{"address": to.String(), "transport": "tcp"})
+	if err != nil {
+		return nil, "", err
+	}
+	if err := g.mayAct(ctx, h); err != nil {
+		return nil, "", errors.Join(err, connection.end("not-sent"))
 	}
 	var refused error
 	dialer := net.Dialer{KeepAlive: -1, Control: func(_, address string, _ syscall.RawConn) error {
@@ -257,24 +293,23 @@ func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Con
 		return refused
 	}}
 	conn, err := dialer.DialContext(ctx, "tcp", to.String())
-	record["outcome"] = "connected"
-	if err != nil {
-		record["outcome"] = "failed"
+	outcome, result := "connected", error(nil)
+	switch {
+	case refused != nil:
+		outcome, result = "not-sent", refused
+	case err != nil:
+		outcome, result = interrupted(ctx, err, "failed"), ErrConnect
 	}
-	if aerr := g.store.Audit("connection", record); aerr != nil {
-		err = aerr
-	} else if refused != nil {
-		err = refused
-	} else if err != nil {
-		err = ErrConnect
+	if aerr := connection.end(outcome); aerr != nil {
+		result = aerr
 	}
-	if err != nil {
+	if result != nil {
 		if conn != nil {
 			_ = conn.Close()
 		}
-		return nil, err
+		return nil, "", result
 	}
-	return conn, nil
+	return conn, connection.id, nil
 }
 
 // readHead reads up to the end of the headers one byte at a time, so that no

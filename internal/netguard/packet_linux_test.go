@@ -32,6 +32,7 @@ type packet struct {
 	dst      netip.Addr
 	from, to uint16
 	flags    byte
+	data     int // TCP payload bytes
 }
 
 type capture struct {
@@ -88,6 +89,7 @@ func startCapture(t *testing.T) *capture {
 				p.from, p.to = binary.BigEndian.Uint16(buf[l:]), binary.BigEndian.Uint16(buf[l+2:])
 				if p.proto == unix.IPPROTO_TCP {
 					p.flags = buf[l+13]
+					p.data = int(binary.BigEndian.Uint16(buf[2:])) - l - int(buf[l+12]>>4)*4
 				}
 			}
 			c.mu.Lock()

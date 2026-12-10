@@ -54,6 +54,6 @@ unshare -Urnm --pid --fork bash -euc '
   ip addr add 10.9.9.9/32 dev lo
   unshare --root="$root" --wd=/ /usr/bin/python3 -I /verify/verify_no_egress.py ||
     { echo "NOT RUN: the namespace could not be shown to have no way out" >&2; exit 2; }
-  INFRAGUARD_PACKET=1 TMPDIR=/tmp chroot "$root" /netguard.test -test.run "^TestQualifyPackets\$" -test.v
+  INFRAGUARD_PACKET=1 TMPDIR=/tmp chroot "$root" /netguard.test -test.run "^TestQualifyPackets(FailStop)?\$" -test.v
 ' _ "$work" "$reports" "$repo_root/scripts/fixture"
 

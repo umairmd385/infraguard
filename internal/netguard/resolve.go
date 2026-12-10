@@ -141,7 +141,7 @@ func (g *Guard) Addresses(ctx context.Context, h Handle) ([]netip.Addr, error) {
 		return nil, ErrDNS
 	}
 	if !g.permit(out) {
-		return nil, errors.Join(ErrBlocked, g.store.Audit("blocked",
+		return nil, errors.Join(ErrBlocked, g.record("blocked",
 			map[string]string{"check": h.h.check, "asset": h.h.asset, "reason": "destination"}))
 	}
 	return out, nil
@@ -297,7 +297,7 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 		"check": h.check, "asset": h.asset, "name": clip(q.Question[0].Name),
 		"qtype": dns.TypeToString[q.Question[0].Qtype], "resolver": g.resolver.String(), "transport": network,
 	}
-	if err := g.store.Audit("query", record); err != nil {
+	if err := g.record("query", record); err != nil {
 		return nil, discard, err
 	}
 	var refused error
@@ -322,7 +322,7 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 		}
 	}
 	record["outcome"], record["discarded"] = outcome, strconv.Itoa(discarded)
-	aerr := g.store.Audit("query", record)
+	aerr := g.record("query", record)
 	if refused != nil {
 		return nil, discard, errors.Join(refused, aerr)
 	}

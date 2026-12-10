@@ -146,7 +146,7 @@ jobs:
           # Namespaces were enabled above; without them the capture reports NOT RUN.
           rc=0
           INFRAGUARD_PACKET_EVIDENCE="$PWD/evidence/packet-capture" \
-            bash scripts/qualification/mandatory.sh evidence/packet-capture.log TestQualifyPackets -- \
+            bash scripts/qualification/mandatory.sh evidence/packet-capture.log "TestQualifyPackets TestQualifyPacketsFailStop" -- \
             bash scripts/qualification/packet-capture.sh || rc=$?
           if [ "$rc" -eq 2 ]; then
             reason="$(grep -m1 '^NOT RUN:' evidence/packet-capture.log || echo 'a mandatory test was skipped or missing')"

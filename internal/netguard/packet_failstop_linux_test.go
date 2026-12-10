@@ -1,0 +1,128 @@
+//go:build linux
+
+package netguard
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"example.invalid/infraguard/internal/audit"
+)
+
+// unrecorded refuses chosen records of the real ledger with an error that does
+// not end the storage by itself.
+type unrecorded struct {
+	ledger
+	refuse func(data map[string]string) bool
+}
+
+func (u *unrecorded) Audit(typ string, data map[string]string) error {
+	if u.refuse != nil && u.refuse(data) {
+		return audit.ErrRecord
+	}
+	return u.ledger.Audit(typ, data)
+}
+
+// P3-I05 on the wire: what actually leaves when the intent or the outcome of
+// each action cannot be recorded, and that nothing leaves afterwards. Run by
+// scripts/qualification/packet-capture.sh, with the production destination
+// policy, port and rates.
+func TestQualifyPacketsFailStop(t *testing.T) {
+	if os.Getenv("INFRAGUARD_PACKET") != "1" {
+		t.Skip("run scripts/qualification/packet-capture.sh")
+	}
+	requireIsolatedFixture(t)
+	allowed := netip.MustParseAddr("93.184.216.34")
+	web := newTarget(t, 1, reply(ok), netip.AddrPortFrom(allowed, 443).String())
+	d := newServer(t)
+	d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A " + allowed.String()}}))
+	resolver := netip.MustParseAddrPort(d.addr).Port()
+	wire := startCapture(t)
+	// left counts what the guard itself put on the wire.
+	left := func() (queries, syns, data int) {
+		for _, p := range wire.take() {
+			switch {
+			case p.proto == unix.IPPROTO_UDP && p.to == resolver:
+				queries++
+			case p.proto == unix.IPPROTO_TCP && p.to == 443:
+				if p.flags&0x12 == 0x02 {
+					syns++
+				}
+				data += p.data
+			}
+		}
+		return
+	}
+	full := 0 // payload bytes of a whole request, measured first
+	for i, c := range []struct {
+		action, phase string
+		syns, gets    int
+		payload       string // none, handshake (less than a request) or whole
+	}{
+		{"", "", 1, 1, "whole"},
+		{"tcp", "intent", 0, 0, "none"},
+		{"tcp", "outcome", 1, 0, "none"},
+		{"tls", "intent", 1, 0, "none"},
+		{"tls", "outcome", 1, 0, "handshake"},
+		{"http", "intent", 1, 0, "handshake"},
+		{"http", "outcome", 1, 1, "whole"},
+	} {
+		name := strings.TrimSpace(c.action + " " + c.phase + " refused")
+		run, _ := newRun(t, withResolver(d.addr))
+		g, err := Open(run, "/reports/failstop"+string(rune('a'+i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		g.roots = web.roots
+		store := &unrecorded{ledger: g.store}
+		g.store = store
+		h := issue(t, g, "http.response", webOps...)
+		left()
+		if c.action != "" {
+			store.refuse = func(data map[string]string) bool {
+				return data["action"] == c.action && (data["outcome"] == "") == (c.phase == "intent")
+			}
+		}
+		before := strings.Count(web.requests(), "GET ")
+		_, err = g.Get(context.Background(), h, allowed)
+		if (c.action == "") != (err == nil) || c.action != "" && !errors.Is(err, audit.ErrRecord) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, syns, data := left()
+		gets := strings.Count(web.requests(), "GET ") - before
+		t.Logf("%s: %d SYN, %d payload bytes, %d requests received", name, syns, data, gets)
+		if c.action == "" {
+			full = data
+		}
+		wrong := syns != c.syns || gets != c.gets
+		switch c.payload {
+		case "none":
+			wrong = wrong || data != 0
+		case "handshake":
+			wrong = wrong || data == 0 || data > full-80 // the request alone is longer than 80 bytes
+		}
+		if wrong {
+			t.Errorf("%s: %d SYN, %d payload bytes (whole request %d), %d requests", name, syns, data, full, gets)
+		}
+		if c.action != "" {
+			store.refuse = nil // the storage works again; the guard must stay stopped
+			if _, err := g.Get(context.Background(), h, allowed); err == nil {
+				t.Errorf("%s: a later request succeeded", name)
+			}
+			if _, err := g.Query(context.Background(), h, app, "A"); err == nil {
+				t.Errorf("%s: a later query succeeded", name)
+			}
+			if q, s, n := left(); q+s+n != 0 {
+				t.Errorf("%s: afterwards %d queries, %d SYN, %d bytes left", name, q, s, n)
+			}
+		}
+		g.Close()
+	}
+}

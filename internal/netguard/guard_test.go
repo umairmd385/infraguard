@@ -3,6 +3,7 @@ package netguard
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,8 @@ type fakeStore struct {
 	outcomes   []string                     // of what was sent
 	transports []string                     // one per datagram or connection intended
 	full       error                        // the next append fails while the store still looks healthy
+	failOn     func(typ string, data map[string]string) error
+	logged     []map[string]string // every record accepted, with its type
 }
 
 // Publication is tested over the real store, in the engine package.
@@ -46,6 +49,11 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	if f.full != nil {
 		return f.full
 	}
+	if f.failOn != nil {
+		if err := f.failOn(typ, data); err != nil {
+			return err
+		}
+	}
 	if f.noDial && data["address"] != "" {
 		return store.ErrWrite
 	}
@@ -53,6 +61,9 @@ func (f *fakeStore) Audit(typ string, data map[string]string) error {
 		return store.ErrWrite
 	}
 	f.records = append(f.records, typ+" "+data["operation"])
+	logged := maps.Clone(data)
+	logged["_type"] = typ
+	f.logged = append(f.logged, logged)
 	if data["outcome"] != "" {
 		f.outcomes = append(f.outcomes, data["outcome"])
 	}
