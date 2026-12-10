@@ -1,4 +1,5 @@
 # M2-0 P2: qualification integrity and isolated fixture harness
+**Superseded in part by `M2-P2-R1-CLOSURE.md`: the independent review did not accept this submission (IG-M2-P2-H01 to H05, M01, M02, L01).**
 Branch `m2/p1-destination-policy`. Base (reviewed): `b4269d3`. Code candidate for the full mutation run: `c07773b`. One later code commit changes only `Makefile` and `.github/workflows/qualify.yml` (see "Last change"); documentation follows.
 **Submitted for independent review. Not pushed. No hosted CI. No extended fuzzing.** P3 not started. No check is implemented; the shipped command sends nothing. Production NO-GO.
 
