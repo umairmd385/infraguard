@@ -1625,7 +1625,7 @@
       "invariant": "a missing IPv6 table is not isolation",
       "file": "internal/netguard/fixture_isolation_linux_test.go",
       "original": "if !disabled {",
-      "mutated": "if false {",
+      "mutated": "if !disabled && false {",
       "detecting_test": "TestEgressRefusesUnreadableState",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "the control no longer holds: a missing IPv6 table is not isolation"

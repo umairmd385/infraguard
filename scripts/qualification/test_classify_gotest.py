@@ -57,6 +57,8 @@ class Lifecycle(unittest.TestCase):
 
     def test_second_execution_never_ends(self):
         self.assertEqual(run(one("pass") + [ev("run", "TestA"), ev("pass")], count=2), c.INCOMPLETE)
+        # as reproduced by the reviewer, with one execution requested: the count alone would not see it
+        self.assertEqual(run(one("pass") + [ev("run", "TestA"), ev("pass")]), c.INCOMPLETE)
 
     def test_no_package_termination(self):
         self.assertEqual(run(one("pass")), c.INCOMPLETE)

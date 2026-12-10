@@ -187,8 +187,8 @@ func TestEgressRefusesUnreadableState(t *testing.T) {
 	} {
 		s := cleanState()
 		edit(&s)
-		if v, err := egress(s); err == nil && len(v) == 0 {
-			t.Errorf("%s: accepted as isolated", name)
+		if v, err := egress(s); err == nil {
+			t.Errorf("%s: not reported as unreadable (violations %v)", name, v)
 		}
 	}
 }

@@ -29,3 +29,8 @@ Every earlier local "targeted test" and "race" run of `internal/engine`, `intern
 
 ## Fuzz inventory
 `scripts/qualification/fuzz.sh` now lists 11 targets (added `FuzzSpecialUseAgreesWithTheAddressPolicy` and `FuzzSpecialUseISATAPIdentifier`; every `func Fuzz` in the repository is registered). `qualify.yml` says "all eleven targets" and `test-gating.sh` expects 33 invocations. Extended campaigns stay deferred to M1-Q.
+
+## P2-R1: what the P2.0 runner still got wrong (IG-M2-P2-H01, H03)
+The independent review reproduced four streams the P2 classifier accepted (PASS without RUN; test PASS then package FAIL; FAIL without RUN or package end; a second execution that never ends), and a harness summary that reported SKIP-then-PASS as one pass. All reproduced again here before the fix (`evidence/p2r1/red/`). The release gate also discarded `go test`'s exit status.
+Now: per-execution lifecycle, exact import paths from `go list`, a package end after the tests, an exit status that agrees, a requested execution count; crashes, timeouts and incomplete streams are separate verdicts and never `CAUGHT`; the whole-package accounting uses the same code. **The P2 results "135 of 135 CAUGHT" were judged by the weaker rules**; the P2-R1 full run replaces them.
+

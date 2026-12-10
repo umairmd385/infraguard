@@ -373,9 +373,17 @@ func TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse(t *testing.T) {
 	r.guard.Close()
 	root := filepath.Join(filepath.Dir(r.ledger), "..", "third")
 	for _, bad := range []*netguard.Assessment{nil, {}} {
-		if _, err := netguard.OpenIn(bad, root); !errors.Is(err, netguard.ErrAssessment) {
-			t.Errorf("an assessment not made by Begin: %v", err)
-		}
+		func() {
+			// it must be refused with an error; a panic is a failure that says so
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("an assessment not made by Begin was used and panicked: %v", p)
+				}
+			}()
+			if _, err := netguard.OpenIn(bad, root); !errors.Is(err, netguard.ErrAssessment) {
+				t.Errorf("an assessment not made by Begin: %v", err)
+			}
+		}()
 	}
 	a := netguard.Begin(r.run, time.Hour)
 	defer a.Cancel()
