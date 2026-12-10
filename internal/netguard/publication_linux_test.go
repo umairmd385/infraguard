@@ -101,16 +101,17 @@ func refusing(action, phase string) func(map[string]string) bool {
 func TestRefusedRecordReachesPublication(t *testing.T) {
 	for name, c := range map[string]struct {
 		action, phase string
-		breakIt       func(*Guard)
+		closedPort    bool
 	}{
-		"intent":                      {"tcp", "intent", nil},
-		"outcome of a success":        {"http", "outcome", nil},
-		"outcome of a failed connect": {"tcp", "outcome", func(g *Guard) { g.port = 1 }},
+		"intent":                      {"tcp", "intent", false},
+		"outcome of a success":        {"http", "outcome", false},
+		"outcome of a failed connect": {"tcp", "outcome", true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			requireIsolatedFixture(t)
 			s := storedGuard(t)
-			if c.breakIt != nil {
-				c.breakIt(s.g)
+			if c.closedPort {
+				s.g.port = 1
 			}
 			rep := completed(s) // prepared before the failure, as a supervisor's would be
 			s.led.refuse = refusing(c.action, c.phase)

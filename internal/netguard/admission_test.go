@@ -69,6 +69,7 @@ const settle = 300 * time.Millisecond // far longer than a loopback connect
 
 // An action whose intent is on file but which has not left yet.
 func TestNothingLeavesOnceAnAppendHasFailed(t *testing.T) {
+	requireIsolatedFixture(t)
 	s := newTarget(t, 1, reply(ok))
 	g, _, h := reaching(t, s)
 	l := hold(g)
