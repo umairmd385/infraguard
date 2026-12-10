@@ -45,7 +45,7 @@ done
 # own step. Exact names per package.
 allowed_skips() {
   case "$1" in
-  ./internal/netguard) echo "TestQualifyCancellationRepeated,TestQualifyPackets,TestQualifyPacketsFailStop" ;;
+  ./internal/netguard) echo "TestQualifyCancellationRepeated,TestQualifyPackets,TestQualifyPacketsFailStop,TestQualifyPacketsHandshake" ;;
   *) echo "" ;;
   esac
 }
