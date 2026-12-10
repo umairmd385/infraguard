@@ -9,10 +9,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"example.invalid/infraguard/internal/audit"
+	"example.invalid/infraguard/internal/store"
 )
 
 // unrecorded refuses chosen records of the real ledger with an error that does
@@ -81,12 +83,12 @@ func TestQualifyPacketsFailStop(t *testing.T) {
 		}
 		t.Cleanup(g.Close)
 		g.roots = web.roots
-		store := &unrecorded{ledger: g.store}
-		g.store = store
+		led := &unrecorded{ledger: g.store}
+		g.store = led
 		h := issue(t, g, "http.response", webOps...)
 		left()
 		if c.action != "" {
-			store.refuse = func(data map[string]string) bool {
+			led.refuse = func(data map[string]string) bool {
 				return data["action"] == c.action && (data["outcome"] == "") == (c.phase == "intent")
 			}
 		}
@@ -112,7 +114,7 @@ func TestQualifyPacketsFailStop(t *testing.T) {
 			t.Errorf("%s: %d SYN, %d payload bytes (whole request %d), %d requests", name, syns, data, full, gets)
 		}
 		if c.action != "" {
-			store.refuse = nil // the storage works again; the guard must stay stopped
+			led.refuse = nil // the storage works again; the guard must stay stopped
 			if _, err := g.Get(context.Background(), h, allowed); err == nil {
 				t.Errorf("%s: a later request succeeded", name)
 			}
@@ -122,7 +124,40 @@ func TestQualifyPacketsFailStop(t *testing.T) {
 			if q, s, n := left(); q+s+n != 0 {
 				t.Errorf("%s: afterwards %d queries, %d SYN, %d bytes left", name, q, s, n)
 			}
+			// P3-R1 H01: nor may the run be published as anything but aborted
+			if _, err := g.Publish(completed(stored{g: g, id: run.RunID()})); !errors.Is(err, store.ErrNotComplete) {
+				t.Errorf("%s: complete publication: %v", name, err)
+			}
 		}
 		g.Close()
+	}
+
+	// P3-R1 H02: while a failed append is still being acted on, a concurrent
+	// request puts nothing on the wire.
+	run, _ := newRun(t, withResolver(d.addr))
+	g, err := Open(run, "/reports/concurrent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	g.roots = web.roots
+	h := issue(t, g, "http.response", webOps...)
+	if _, err := g.Addresses(context.Background(), h); err != nil { // pinned before the failure
+		t.Fatal(err)
+	}
+	l := hold(g)
+	left()
+	release := l.fail(t, g)
+	got := make(chan error, 1)
+	go func() { _, err := g.Get(context.Background(), h, allowed); got <- err }()
+	time.Sleep(settle)
+	release()
+	if err := <-got; err == nil {
+		t.Error("the concurrent request succeeded")
+	}
+	q, syns, data := left()
+	t.Logf("concurrent with a failing append: %d queries, %d SYN, %d payload bytes", q, syns, data)
+	if q+syns+data != 0 {
+		t.Errorf("concurrent: %d queries, %d SYN, %d bytes left", q, syns, data)
 	}
 }
