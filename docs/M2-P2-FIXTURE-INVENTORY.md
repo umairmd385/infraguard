@@ -63,4 +63,3 @@ The submitted P2 left the `resolver` overrides and the packet test's root overri
 - The verifier shows the state of one namespace at one moment; it is not a defence against a kernel or namespace-escape fault.
 - The harness trusts the tools on `PATH` (`mount`, `unshare`, `go`, `python3`); a hostile build machine is out of scope.
 - `FIXTURE_EVIDENCE_DIR` (output location) is the only environment input of the fixture runner besides `TMPDIR`; neither affects what counts as a pass.
-
