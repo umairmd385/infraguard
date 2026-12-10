@@ -371,3 +371,65 @@ func TestUnrecordableOutcomeOfAFailedActionStopsTheGuard(t *testing.T) {
 		})
 	}
 }
+
+// Two layers stop a run whose ledger fails: each step checks its own record, and
+// the latch stops everything. Each would hide a fault in the other, so here the
+// latch is disarmed (a latch already holding "no error" cannot be set) and every
+// step has to stop the sequence by itself.
+func TestEachStepStopsOnItsOwnUnrecordedAction(t *testing.T) {
+	requireIsolatedFixture(t)
+	for name, c := range map[string]struct {
+		action, phase     string
+		reply             string
+		breakIt           func(*Guard)
+		connections, gets int
+	}{
+		"dns intent":          {"dns", "intent", ok, nil, 0, 0},
+		"tcp intent":          {"tcp", "intent", ok, nil, 0, 0},
+		"tcp outcome":         {"tcp", "outcome", ok, nil, 1, 0},
+		"tcp failed outcome":  {"tcp", "outcome", ok, func(g *Guard) { g.port = 1 }, 0, 0},
+		"tls intent":          {"tls", "intent", ok, nil, 1, 0},
+		"tls outcome":         {"tls", "outcome", ok, nil, 1, 0},
+		"tls failed outcome":  {"tls", "outcome", ok, func(g *Guard) { g.roots = x509.NewCertPool() }, 1, 0},
+		"http intent":         {"http", "intent", ok, nil, 1, 0},
+		"http outcome":        {"http", "outcome", ok, nil, 1, 1},
+		"http failed outcome": {"http", "outcome", "nonsense\r\n\r\n", nil, 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTarget(t, 1, reply(c.reply))
+			g, fs, h := reaching(t, s)
+			var none error
+			g.broken.Store(&none)
+			if c.breakIt != nil {
+				c.breakIt(g)
+			}
+			refused, after := false, 0
+			fs.failOn = func(typ string, data map[string]string) error {
+				if refused {
+					after++
+					return nil
+				}
+				kind := data["action"]
+				if typ == "query" && data["transport"] != "" {
+					kind = "dns"
+				}
+				if kind == c.action && (data["outcome"] == "") == (c.phase == "intent") {
+					refused = true
+					return audit.ErrRecord
+				}
+				return nil
+			}
+			got, err := get(g, h)
+			if !refused || !errors.Is(err, audit.ErrRecord) || got.Status != 0 {
+				t.Fatalf("refused=%v %+v %v", refused, got, err)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if after != 0 {
+				t.Errorf("%d records were written after the one that failed", after)
+			}
+			if int(s.accepted.Load()) != c.connections || strings.Count(s.requests(), "GET ") != c.gets {
+				t.Errorf("%d connections and %q sent", s.accepted.Load(), s.requests())
+			}
+		})
+	}
+}

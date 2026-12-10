@@ -383,7 +383,7 @@
       "file": "internal/netguard/resolve.go",
       "original": "if err := g.record(\"query\", record); err != nil {",
       "mutated": "if err := g.record(\"query\", record); err != nil && network == \"\" {",
-      "detecting_test": "TestQueriesAreAuditedBoundedAndInterruptible",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a query is sent with a failed audit"
     },
@@ -460,7 +460,7 @@
       "file": "internal/netguard/dial.go",
       "original": "connection, err := g.begin(h, \"tcp\", map[string]string{\"address\": to.String(), \"transport\": \"tcp\"})\n\tif err != nil {",
       "mutated": "connection, err := g.begin(h, \"tcp\", map[string]string{\"address\": to.String(), \"transport\": \"tcp\"})\n\tif err != nil && h == nil {",
-      "detecting_test": "TestNothingIsDialledWithoutPermission",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "a connection is made with a failed audit"
     },
@@ -1967,7 +1967,7 @@
       "file": "internal/netguard/dial.go",
       "original": "if aerr := connection.end(outcome); aerr != nil {",
       "mutated": "if aerr := connection.end(outcome); aerr != nil && h == nil {",
-      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: an unrecorded TCP outcome ends the sequence"
     },
@@ -1978,7 +1978,7 @@
       "file": "internal/netguard/dial.go",
       "original": "handshake, err := g.begin(h, \"tls\", map[string]string{\"connection\": tcp})\n\tif err != nil {",
       "mutated": "handshake, err := g.begin(h, \"tls\", map[string]string{\"connection\": tcp})\n\tif err != nil && h == nil {",
-      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: no handshake without its recorded intent"
     },
@@ -1989,7 +1989,7 @@
       "file": "internal/netguard/dial.go",
       "original": "if err := handshake.end(outcome); err != nil {",
       "mutated": "if err := handshake.end(outcome); err != nil && h == nil {",
-      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: nothing follows an unrecorded handshake outcome"
     },
@@ -2000,7 +2000,7 @@
       "file": "internal/netguard/dial.go",
       "original": "if err := handshake.end(interrupted(ctx, herr, outcome)); err != nil {",
       "mutated": "if err := handshake.end(interrupted(ctx, herr, outcome)); err != nil && h == nil {",
-      "detecting_test": "TestUnrecordableOutcomeOfAFailedActionStopsTheGuard",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a failed handshake whose outcome is unrecorded reports the ledger"
     },
@@ -2011,7 +2011,7 @@
       "file": "internal/netguard/dial.go",
       "original": "request, err := g.begin(h.h, \"http\", map[string]string{\"connection\": tcp})\n\t\tif err != nil {",
       "mutated": "request, err := g.begin(h.h, \"http\", map[string]string{\"connection\": tcp})\n\t\tif err != nil && h.h == nil {",
-      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: no request without its recorded intent"
     },
@@ -2022,7 +2022,7 @@
       "file": "internal/netguard/dial.go",
       "original": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil {",
       "mutated": "if err := request.end(\"response\", \"status\", strconv.Itoa(got.Status)); err != nil && h.h == nil {",
-      "detecting_test": "TestAuditFailureStopsEveryLaterAction",
+      "detecting_test": "TestEachStepStopsOnItsOwnUnrecordedAction",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a response is not released without its recorded outcome"
     },
