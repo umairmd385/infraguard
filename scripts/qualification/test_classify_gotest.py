@@ -151,6 +151,31 @@ class SkipsAndCounts(unittest.TestCase):
         self.assertEqual(run(one("fail") + one("pass") + [ev("fail")], rc=1, count=2), c.FAILED)
 
 
+class Consistency(unittest.TestCase):
+    """IG-M2-P2R1-H02: the three streams the reviewer reproduced."""
+
+    def test_package_end_before_its_tests(self):
+        self.assertEqual(run([ev("pass")] + one("pass") + [ev("pass")]), c.INCOMPLETE)
+
+    def test_two_package_ends(self):
+        self.assertEqual(run(one("pass") + [ev("pass"), ev("pass")]), c.INCOMPLETE)
+
+    def test_failure_in_a_passing_package(self):
+        other = "example.invalid/m/internal/y"
+        events = one("fail") + [ev("pass")] + one("pass", pkg=other) + [ev("fail", pkg=other)]
+        self.assertEqual(run(events, rc=1, packages=(PKG, other)), c.INFRA)
+
+    def test_skipped_subtest_is_not_masked_by_a_failed_one(self):
+        events = [ev("run", "TestA"), ev("run", "TestA/a"), ev("skip", "TestA/a"), ev("run", "TestA/b"),
+                  ev("fail", "TestA/b"), ev("fail", "TestA"), ev("fail")]
+        self.assertEqual(run(events, rc=1), c.SKIPPED)
+
+    def test_a_whole_run_reports_both(self):
+        r = whole(one("fail") + one("skip", "TestB") + [ev("fail")], rc=1)
+        self.assertEqual(r.status, c.FAILED)
+        self.assertIn("TestB", r.detail)
+
+
 def whole(events, expected=("TestA", "TestB"), count=1, rc=0, allowed=(), required=()):
     return c.summarize(stream(*events), PKG, set(expected), count, rc, set(allowed), set(required))
 

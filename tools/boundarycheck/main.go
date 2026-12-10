@@ -353,8 +353,40 @@ func (k *checker) constructor(fn *ast.FuncDecl, rel string) {
 	})
 }
 
-// testGates requires the isolation gate before every sensitive override in the
-// guard's test files, in the same top-level function.
+type gate struct {
+	at   token.Pos
+	body *ast.BlockStmt
+}
+
+// gates finds the places where the gate certainly runs: a plain call statement
+// directly in a function body (the function's own, or a function literal's). A
+// gate that is conditional, deferred, in a loop, a block or a goroutine does not
+// count. This is a restrictive pattern, not control-flow analysis.
+func (k *checker) gates(fn *ast.FuncDecl) []gate {
+	var out []gate
+	direct := func(body *ast.BlockStmt) {
+		for _, s := range body.List {
+			if e, ok := s.(*ast.ExprStmt); ok {
+				if call, ok := e.X.(*ast.CallExpr); ok && types.ExprString(call.Fun) == k.c.Gate {
+					out = append(out, gate{call.Pos(), body})
+					return
+				}
+			}
+		}
+	}
+	direct(fn.Body)
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if f, ok := n.(*ast.FuncLit); ok {
+			direct(f.Body)
+		}
+		return true
+	})
+	return out
+}
+
+// testGates requires that the isolation gate executes before every sensitive
+// override in the guard's test files: it must be a plain statement, earlier in a
+// function body that also encloses the override.
 func (k *checker) testGates(root string) error {
 	matches, err := filepath.Glob(filepath.Join(root, k.c.GuardDir, "*_test.go"))
 	if err != nil {
@@ -371,17 +403,14 @@ func (k *checker) testGates(root string) error {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			gate := token.Pos(0)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok && gate == 0 && types.ExprString(call.Fun) == k.c.Gate {
-					gate = call.Pos()
-				}
-				return true
-			})
+			gates := k.gates(fn)
 			ungated := func(n ast.Node, field string) {
-				if gate == 0 || n.Pos() < gate {
-					k.report(n, rel, "a test overrides %s without the isolation gate %s before it", field, k.c.Gate)
+				for _, g := range gates {
+					if g.at < n.Pos() && n.Pos() < g.body.End() {
+						return
+					}
 				}
+				k.report(n, rel, "a test overrides %s without the isolation gate %s executing before it", field, k.c.Gate)
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch n := n.(type) {

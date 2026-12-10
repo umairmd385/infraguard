@@ -125,6 +125,7 @@ jq -s '{schema:1,candidate_description:"toy",mutations:.}' \
   <(m T-LATE-FAIL B calc/calc.go 'var late = 0' 'var late = 1' TestCaught) \
   <(py T-PY-CAUGHT C 'return 1' 'return 2' T.test_one) \
   <(py T-PY-SKIP C 'return 1' 'return 2' T.test_skip) \
+  <(py T-PY-ERROR C 'return 1' 'return {}["k"]' T.test_one) \
   >scripts/qualification/mutations/manifest.json
 git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm toy
 
@@ -153,6 +154,7 @@ expect "$res" T-CRASH INFRA_ERROR
 expect "$res" T-LATE-FAIL INFRA_ERROR
 expect "$res" T-PY-CAUGHT CAUGHT
 expect "$res" T-PY-SKIP TEST_SKIPPED
+expect "$res" T-PY-ERROR INFRA_ERROR   # an unexpected exception is never CAUGHT
 
 # selection: by id and by milestone; an unknown selector is an error; the default runs everything
 rc=0; bash scripts/qualification/run-mutations.sh --id T-CAUGHT >"$work/id.log" 2>&1 || rc=$?
@@ -164,6 +166,6 @@ rc=0; bash scripts/qualification/run-mutations.sh --milestone A >"$work/ms.log" 
 [ "$(jq length "$(ls -d evidence/qualification/mutations/*/ | tail -n 1)results.json")" = 2 ] || { echo "FAIL: --milestone A should select 2"; fail=1; }
 rc=0; bash scripts/qualification/run-mutations.sh --id NOPE >"$work/no.log" 2>&1 || rc=$?
 [ "$rc" -ne 0 ] || { echo "FAIL: an unknown id must fail"; fail=1; }
-[ "$(jq length "$res")" = 14 ] || { echo "FAIL: the default run did not cover the whole manifest"; fail=1; }
+[ "$(jq length "$res")" = 15 ] || { echo "FAIL: the default run did not cover the whole manifest"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "run-mutations.sh regression test PASSED" || { echo "run-mutations.sh regression test FAILED"; exit 1; }

@@ -1525,8 +1525,8 @@
       "milestone": "M2-0-P2-R1",
       "invariant": "a test override needs the isolation gate",
       "file": "tools/boundarycheck/main.go",
-      "original": "if gate == 0 || n.Pos() < gate {",
-      "mutated": "if false {",
+      "original": "if g.at < n.Pos() && n.Pos() < g.body.End() {",
+      "mutated": "if true || g.at < n.Pos() {",
       "detecting_test": "TestTestOverridesNeedTheIsolationGate",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "the control no longer holds: a test override needs the isolation gate"
@@ -1536,8 +1536,8 @@
       "milestone": "M2-0-P2-R1",
       "invariant": "the gate precedes the override",
       "file": "tools/boundarycheck/main.go",
-      "original": "if gate == 0 || n.Pos() < gate {",
-      "mutated": "if gate == 0 {",
+      "original": "if g.at < n.Pos() && n.Pos() < g.body.End() {",
+      "mutated": "if n.Pos() < g.body.End() {",
       "detecting_test": "TestTestOverridesNeedTheIsolationGate",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "the control no longer holds: the gate precedes the override"
@@ -1668,7 +1668,7 @@
       "milestone": "M2-0-P2-R1",
       "invariant": "the package must end after its tests",
       "file": "scripts/qualification/classify_gotest.py",
-      "original": "problems.append(f\"package {p} has no single end after its tests\")",
+      "original": "problems.append(f\"package {p} does not have exactly one end, after its tests\")",
       "mutated": "pass",
       "detecting_test": "Lifecycle.test_no_package_termination",
       "detecting_package": "python:scripts/qualification/test_classify_gotest.py",
@@ -1679,8 +1679,8 @@
       "milestone": "M2-0-P2-R1",
       "invariant": "a failed package is not a pass",
       "file": "scripts/qualification/classify_gotest.py",
-      "original": "    if any(a == \"fail\" for a in ends.values()):",
-      "mutated": "    if False:",
+      "original": "if p not in failed_in and action == \"fail\":",
+      "mutated": "if False:",
       "detecting_test": "Lifecycle.test_package_fail_with_exit_zero",
       "detecting_package": "python:scripts/qualification/test_classify_gotest.py",
       "expected_failure_mode": "the control no longer holds: a failed package is not a pass"
@@ -1849,6 +1849,94 @@
       "detecting_test": "Blocked.test_ipv6_absence_without_independent_evidence",
       "detecting_package": "python:scripts/fixture/test_verify_no_egress.py",
       "expected_failure_mode": "the control no longer holds: disabled IPv6 means no IPv6 address"
+    },
+    {
+      "id": "R2-CLASSIFY-END-ORDER",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "the package end follows its tests and is unique",
+      "file": "scripts/qualification/classify_gotest.py",
+      "original": "if len(found) != 1 or found[0][0] < i:",
+      "mutated": "if not found:",
+      "detecting_test": "Consistency.test_two_package_ends",
+      "detecting_package": "python:scripts/qualification/test_classify_gotest.py",
+      "expected_failure_mode": "the control no longer holds: the package end follows its tests and is unique"
+    },
+    {
+      "id": "R2-CLASSIFY-PACKAGE-OF-FAILURE",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "a failure is checked against its own package",
+      "file": "scripts/qualification/classify_gotest.py",
+      "original": "if p in failed_in and action != \"fail\":",
+      "mutated": "if False:",
+      "detecting_test": "Consistency.test_failure_in_a_passing_package",
+      "detecting_package": "python:scripts/qualification/test_classify_gotest.py",
+      "expected_failure_mode": "the control no longer holds: a failure is checked against its own package"
+    },
+    {
+      "id": "R2-CLASSIFY-SKIP-FIRST",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "a failed sibling does not mask a skip",
+      "file": "scripts/qualification/classify_gotest.py",
+      "original": "    if skips:  # before failures",
+      "mutated": "    if skips and not fails:  # before failures",
+      "detecting_test": "Consistency.test_skipped_subtest_is_not_masked_by_a_failed_one",
+      "detecting_package": "python:scripts/qualification/test_classify_gotest.py",
+      "expected_failure_mode": "the control no longer holds: a failed sibling does not mask a skip"
+    },
+    {
+      "id": "R2-PYUNIT-ERROR-IS-CRASH",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "an unexpected exception is not an assertion failure",
+      "file": "scripts/qualification/pyunit_json.py",
+      "original": "broken = bool(result.errors or result.unexpectedSuccesses)",
+      "mutated": "broken = bool(result.unexpectedSuccesses)",
+      "detecting_test": "Adapter.test_unexpected_exception",
+      "detecting_package": "python:scripts/qualification/test_pyunit_json.py",
+      "expected_failure_mode": "the control no longer holds: an unexpected exception is not an assertion failure"
+    },
+    {
+      "id": "R2-PYUNIT-UNEXPECTED-SUCCESS",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "an unexpected success does not qualify",
+      "file": "scripts/qualification/pyunit_json.py",
+      "original": "broken = bool(result.errors or result.unexpectedSuccesses)",
+      "mutated": "broken = bool(result.errors)",
+      "detecting_test": "Adapter.test_unexpected_success_is_not_detection",
+      "detecting_package": "python:scripts/qualification/test_pyunit_json.py",
+      "expected_failure_mode": "the control no longer holds: an unexpected success does not qualify"
+    },
+    {
+      "id": "R2-PYUNIT-SKIP-RECORDED",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "skips and expected failures are recorded",
+      "file": "scripts/qualification/pyunit_json.py",
+      "original": "skipped = len(result.skipped) + len(result.expectedFailures)",
+      "mutated": "skipped = 0",
+      "detecting_test": "Adapter.test_skipped_subtest_beside_a_failed_one",
+      "detecting_package": "python:scripts/qualification/test_pyunit_json.py",
+      "expected_failure_mode": "the control no longer holds: skips and expected failures are recorded"
+    },
+    {
+      "id": "R2-GATE-DIRECT",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "the gate is a plain statement of a function body",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if e, ok := s.(*ast.ExprStmt); ok {",
+      "mutated": "var found *ast.ExprStmt\n\t\t\tast.Inspect(s, func(n ast.Node) bool {\n\t\t\t\tif x, ok := n.(*ast.ExprStmt); ok && found == nil {\n\t\t\t\t\tfound = x\n\t\t\t\t}\n\t\t\t\treturn true\n\t\t\t})\n\t\t\tif e, ok := found, found != nil; ok {",
+      "detecting_test": "TestTheIsolationGateMustExecute",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "the control no longer holds: the gate is a plain statement of a function body"
+    },
+    {
+      "id": "R2-GATE-ENCLOSES",
+      "milestone": "M2-0-P2-R2",
+      "invariant": "the gate body encloses the override",
+      "file": "tools/boundarycheck/main.go",
+      "original": "if g.at < n.Pos() && n.Pos() < g.body.End() {",
+      "mutated": "if g.at < n.Pos() {",
+      "detecting_test": "TestTheIsolationGateMustExecute",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "the control no longer holds: the gate body encloses the override"
     }
   ]
 }

@@ -22,6 +22,7 @@ import (
 // no complete, durable intent record. A file size limit fails the write without
 // filling a disk.
 func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
+	requireIsolatedFixture(t)
 	signal.Ignore(syscall.SIGXFSZ)
 	var old unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &old); err != nil {
@@ -51,7 +52,6 @@ func TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 		g.rates = unpaced
-		requireIsolatedFixture(t)
 		g.permit = func([]netip.Addr) bool { return true }
 		g.port, g.roots = web.port, web.roots
 		h := issue(t, g, "http.response", webOps...)

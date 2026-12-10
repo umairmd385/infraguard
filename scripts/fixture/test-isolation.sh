@@ -125,6 +125,39 @@ fixture "$real" --run '^TestNothingIsDialledWithoutPermission$' --require TestRe
 fixture "$real" --run '^TestDoesNotExist$' ./internal/netguard; rc=$?
 [ $rc -eq 3 ] && ok "a pattern matching no test blocks" || ko "empty selection: rc=$rc"
 
+# 5b. the fixture binary is executed ONLY inside the verified namespace, test
+# discovery included (IG-M2-P2R1-M01): a package whose init() ends the process
+# wherever there is any interface but loopback.
+mkdir -p "$real/probe"
+cat >"$real/probe/probe_test.go" <<'GO'
+package probe
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+func init() {
+	b, err := os.ReadFile("/proc/net/dev")
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if err != nil || len(lines) != 3 || !strings.HasPrefix(strings.TrimSpace(lines[2]), "lo:") {
+		fmt.Fprintln(os.Stderr, "FIXTURE BINARY INITIALISED OUTSIDE ISOLATION")
+		os.Exit(97)
+	}
+}
+
+func TestProbe(t *testing.T) {}
+GO
+if python3 -I "$here/verify_no_egress.py" >/dev/null 2>&1; then
+  echo "n/a: this host is itself isolated, so the initialisation control cannot be shown here"
+else
+  rm -rf -- "${real:?}/ev"
+  fixture "$real" ./probe; rc=$?
+  if [ $rc -eq 0 ] && ! grep -q 'OUTSIDE ISOLATION' "$real/out.txt" && grep -q '1 passed' "$real/out.txt"; then ok "the fixture binary is never executed outside the namespace (discovery included)"; else ko "initialisation ran outside isolation (rc=$rc)"; tail -n 4 "$real/out.txt" | sed 's/^/    /'; fi
+fi
+
 # 6. a policy-replacing fixture test FAILS (never skips) outside the harness
 if python3 -I "$here/verify_no_egress.py" >/dev/null 2>&1; then
   echo "n/a: this host is itself isolated, so the outside-the-harness control cannot be shown here"

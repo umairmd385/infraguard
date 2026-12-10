@@ -87,28 +87,31 @@ def _executions(events, wanted):
 
 
 def _package_ends(events, last):
-    """The terminal action of each package that ran something, which must come after it."""
+    """The one terminal action of each package that ran something. There must be
+    exactly one in the whole stream, and after the package's tests."""
     ends, problems = {}, []
     for p, i in last.items():
-        after = [e["Action"] for e in events[i + 1:] if e.get("Package") == p and not e.get("Test") and e["Action"] in ENDS]
-        if len(after) != 1:
-            problems.append(f"package {p} has no single end after its tests")
+        found = [(n, e["Action"]) for n, e in enumerate(events) if e.get("Package") == p and not e.get("Test") and e["Action"] in ENDS]
+        if len(found) != 1 or found[0][0] < i:
+            problems.append(f"package {p} does not have exactly one end, after its tests")
         else:
-            ends[p] = after[0]
+            ends[p] = found[0][1]
     return ends, problems
 
 
-def _exit_agrees(failed, ends, exit_status):
-    if failed:
+def _exit_agrees(ended, ends, exit_status):
+    """Each package's end must agree with its own tests, and the exit status with all."""
+    failed_in = {p for p, _, a in ended if a == "fail"}
+    for p, action in ends.items():
+        if p in failed_in and action != "fail":
+            return f"a test failed in {p} but that package did not"
+        if p not in failed_in and action == "fail":
+            return f"package {p} failed although none of its tests did"
+    if failed_in:
         if exit_status != 1:
             return f"a test failed but the exit status is {exit_status}, not 1"
-        if "fail" not in ends.values():
-            return "a test failed but its package did not"
-        return None
-    if exit_status != 0:
+    elif exit_status != 0:
         return f"no test failed but the exit status is {exit_status}"
-    if any(a == "fail" for a in ends.values()):
-        return "the package failed although no test did"
     return None
 
 
@@ -138,15 +141,16 @@ def classify(text, name, packages, exit_status, count=1):
             return INCOMPLETE, f"{name} ran {runs} time(s) in {p}, expected {count}"
     fails = sorted({t for _, t, a in ended if a == "fail"})
     skips = sorted({t for _, t, a in ended if a == "skip"})
-    disagreement = _exit_agrees(bool(fails), ends, exit_status)
+    disagreement = _exit_agrees(ended, ends, exit_status)
     if disagreement:
         return INFRA, disagreement
-    if fails:
-        return FAILED, "failed: " + ", ".join(fails)
-    if skips:
+    if skips:  # before failures: a failed sibling does not make skipped coverage evidence
         why = [str(e.get("Output", "")).strip() for e in events
                if e.get("Test") in skips and ".go:" in str(e.get("Output", ""))]
-        return SKIPPED, "skipped: " + ", ".join(skips) + (" | " + " / ".join(why[:3]) if why else "")
+        return SKIPPED, ("skipped: " + ", ".join(skips) + (" (and failed: " + ", ".join(fails) + ")" if fails else "")
+                         + (" | " + " / ".join(why[:3]) if why else ""))
+    if fails:
+        return FAILED, "failed: " + ", ".join(fails)
     return PASSED, f"passed {count} time(s)"
 
 
@@ -176,13 +180,14 @@ def summarize(text, package, expected, count, exit_status, allowed_skips, requir
         if runs != count:
             return result(INCOMPLETE, f"{t} ran {runs} time(s), expected {count}", ended)
     fails = sorted({t for _, t, a in ended if a == "fail"})
-    disagreement = _exit_agrees(bool(fails), ends, exit_status)
+    disagreement = _exit_agrees(ended, ends, exit_status)
     if disagreement:
         return result(INFRA, disagreement, ended)
-    if fails:
-        return result(FAILED, "failed: " + ", ".join(fails), ended)
     allowed = allowed_skips - required
     skips = sorted({t for _, t, a in ended if a == "skip" and t not in allowed})
+    if fails:
+        also = "; unexpected skips: " + ", ".join(skips) if skips else ""
+        return result(FAILED, "failed: " + ", ".join(fails) + also, ended)
     if skips:
         return result(SKIPPED, "unexpected skips: " + ", ".join(skips), ended)
     return result(PASSED, f"{len(expected)} tests, {count} execution(s) each", ended)

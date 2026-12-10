@@ -10,6 +10,7 @@
 # Test binaries are built OUTSIDE (the namespace has no module cache or network);
 # they run on a tmpfs root holding a copy of the source tree, a bound report
 # directory on ext4 (under TMPDIR or ~/.cache), /usr and the system certificates.
+# The binary is executed ONLY inside the finished root, test discovery included.
 # The namespace is verified before the root is built and again from inside the
 # finished root. Every setup step must succeed. The list of tests is taken from
 # the binary and every one must run COUNT times; the only skips tolerated are the
@@ -72,8 +73,6 @@ for pkg in "$@"; do
   import="$(cd "$repo" && go list "$pkg")" || blocked "cannot resolve $pkg"
   (cd "$repo" && go test -c $race -o "$work/$name.test" "$pkg") || blocked "$pkg did not build"
   [ -x "$work/$name.test" ] || blocked "$pkg has no tests"
-  "$work/$name.test" -test.list "${runre:-.}" >"$work/$name.list" || blocked "cannot list the tests of $pkg"
-  grep -E '^(Test|Fuzz|Example)' "$work/$name.list" >"$work/$name.expected" || blocked "$pkg: no test matches '${runre:-.}'"
 
   # the package's own directory inside a copy of the source tree (some tests read ../..)
   src="$work/$name.src"
@@ -120,12 +119,17 @@ for pkg in "$@"; do
     unsh="$(command -v unshare)"
     # again, from inside the finished root, with the /proc the tests will see
     verify "$unsh" --root="$root" --wd=/ /usr/bin/python3 -I /verify/verify_no_egress.py
+    vars=(PATH=/ TMPDIR=/tmp HOME=/tmp)
+    [ -z "$qualify" ] || vars+=(INFRAGUARD_QUALIFY=1)
+    # Test discovery executes the binary (its init and any TestMain), so it too
+    # happens only here, inside the verified root.
+    "$unsh" --root="$root" --wd="/repo/$dir" /usr/bin/env -i "${vars[@]}" "/repo/$dir/t.test" "-test.list=${runre:-.}" >"$work/$name.list"
+    grep -E "^(Test|Fuzz|Example)" "$work/$name.list" >"$work/$name.expected" ||
+      { echo "BLOCKED: no test matches ${runre:-.}" >&2; trap - ERR; exit 3; }
     : >"$marker"
     trap - ERR
     args=(-test.v=test2json "-test.count=$count" "-test.timeout=$timeout")
     [ -z "$runre" ] || args+=("-test.run=$runre")
-    vars=(PATH=/ TMPDIR=/tmp HOME=/tmp)
-    [ -z "$qualify" ] || vars+=(INFRAGUARD_QUALIFY=1)
     exec "$unsh" --root="$root" --wd="/repo/$dir" /usr/bin/env -i "${vars[@]}" "/repo/$dir/t.test" "${args[@]}"
   ' _ "$here" "$work" "$name" "$dir" "$reports" "$marker" "$count" "$runre" "$timeout" "$qualify" >"$out/$name.raw" 2>"$out/$name.stderr" || rc=$?
   cat "$out/$name.stderr" >&2
