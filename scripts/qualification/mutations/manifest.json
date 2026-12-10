@@ -2223,6 +2223,138 @@
       "detecting_test": "TestExchangeTransportFailures",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: an unrecordable write failure is reported as a ledger failure"
+    },
+    {
+      "id": "P4-PIN-MAX",
+      "milestone": "M2-0-P4",
+      "invariant": "the probe offers nothing above the requested version",
+      "file": "internal/netguard/probe.go",
+      "original": "MinVersion: result.Version, MaxVersion: result.Version,",
+      "mutated": "MinVersion: result.Version,",
+      "detecting_test": "TestTheMaximumIsPinnedToo",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the probe offers nothing above the requested version"
+    },
+    {
+      "id": "P4-PIN-MIN",
+      "milestone": "M2-0-P4",
+      "invariant": "the requested legacy version is offered",
+      "file": "internal/netguard/probe.go",
+      "original": "MinVersion: result.Version, MaxVersion: result.Version,",
+      "mutated": "MaxVersion: result.Version,",
+      "detecting_test": "TestEachVersionIsPinnedAndNegotiated",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the requested legacy version is offered"
+    },
+    {
+      "id": "P4-VERSION-SET",
+      "milestone": "M2-0-P4",
+      "invariant": "only TLS 1.0 to 1.3 may be requested",
+      "file": "internal/netguard/probe.go",
+      "original": "version < tls.VersionTLS10 || version > tls.VersionTLS13",
+      "mutated": "version == 0",
+      "detecting_test": "TestProbeRefusals",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: only TLS 1.0 to 1.3 may be requested"
+    },
+    {
+      "id": "P4-ALERT",
+      "milestone": "M2-0-P4",
+      "invariant": "only the protocol_version alert is a rejection",
+      "file": "internal/netguard/probe.go",
+      "original": "op.Op == \"remote error\" && op.Err.Error() == protocolVersion.Error() ||",
+      "mutated": "op.Op == \"remote error\" && protocolVersion != 0 ||",
+      "detecting_test": "TestOnlyAVersionAlertIsARejection",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: only the protocol_version alert is a rejection"
+    },
+    {
+      "id": "P4-OLDER-HELLO",
+      "milestone": "M2-0-P4",
+      "invariant": "a ServerHello choosing an unoffered version is a rejection",
+      "file": "internal/netguard/probe.go",
+      "original": "strings.HasPrefix(err.Error(), \"tls: server selected",
+      "mutated": "strings.HasPrefix(\"\", \"tls: server selected",
+      "detecting_test": "TestOnlyAVersionAlertIsARejection",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a ServerHello choosing an unoffered version is a rejection"
+    },
+    {
+      "id": "P4-LOCAL",
+      "milestone": "M2-0-P4",
+      "invariant": "a client that offered nothing is not a server result",
+      "file": "internal/netguard/probe.go",
+      "original": "if !wrote {",
+      "mutated": "if !wrote && err == nil {",
+      "detecting_test": "TestLocalInabilityIsNotARejection",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a client that offered nothing is not a server result"
+    },
+    {
+      "id": "P4-VERIFY",
+      "milestone": "M2-0-P4",
+      "invariant": "verification is evaluated and reported separately",
+      "file": "internal/netguard/probe.go",
+      "original": "g.verification(h.asset, state.PeerCertificates), \"unverified\"",
+      "mutated": "Verified, \"unverified\"",
+      "detecting_test": "TestVerificationDoesNotChangeNegotiation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: verification is evaluated and reported separately"
+    },
+    {
+      "id": "P4-EXPIRED",
+      "milestone": "M2-0-P4",
+      "invariant": "an expired certificate is named as such",
+      "file": "internal/netguard/probe.go",
+      "original": "return Expired",
+      "mutated": "return VerificationError",
+      "detecting_test": "TestVerificationDoesNotChangeNegotiation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an expired certificate is named as such"
+    },
+    {
+      "id": "P4-NAME",
+      "milestone": "M2-0-P4",
+      "invariant": "the certificate is checked against the asset name",
+      "file": "internal/netguard/probe.go",
+      "original": "DNSName: asset, ",
+      "mutated": "",
+      "detecting_test": "TestVerificationDoesNotChangeNegotiation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the certificate is checked against the asset name"
+    },
+    {
+      "id": "P4-CHAIN",
+      "milestone": "M2-0-P4",
+      "invariant": "a chain over the limit is not verified",
+      "file": "internal/netguard/probe.go",
+      "original": "len(chain) > maxChain",
+      "mutated": "len(chain) > 99",
+      "detecting_test": "TestVerificationDoesNotChangeNegotiation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a chain over the limit is not verified"
+    },
+    {
+      "id": "P4-UNKNOWN",
+      "milestone": "M2-0-P4",
+      "invariant": "a failed observation is inconclusive, never blank or accepted",
+      "file": "internal/netguard/probe.go",
+      "original": "return unknown, err\n\t}\n\treturn got, nil",
+      "mutated": "return got, err\n\t}\n\treturn got, nil",
+      "detecting_test": "TestUnrecordedProbeStepsStopTheGuard",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failed observation is inconclusive, never blank or accepted"
+    },
+    {
+      "id": "P4-ENDING",
+      "milestone": "M2-0-P4",
+      "invariant": "a cancelled probe is recorded as cancelled, not classified",
+      "file": "internal/netguard/probe.go",
+      "original": "outcome = interrupted(ctx, herr, \"failed\"); outcome",
+      "mutated": "outcome = \"failed\"; outcome",
+      "detecting_test": "TestSilenceAndCancellationAreInconclusive",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a cancelled probe is recorded as cancelled, not classified"
     }
   ]
 }

@@ -4,6 +4,8 @@ package netguard
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/netip"
 	"os"
@@ -159,5 +161,62 @@ func TestQualifyPacketsFailStop(t *testing.T) {
 	t.Logf("concurrent with a failing append: %d queries, %d SYN, %d payload bytes", q, syns, data)
 	if q+syns+data != 0 {
 		t.Errorf("concurrent: %d queries, %d SYN, %d bytes left", q, syns, data)
+	}
+}
+
+// P4 on the wire, with the production destination policy, port and rates: one
+// connection per probe, and no application data whatever the certificate. The
+// peer counts what it decrypts after each handshake.
+func TestQualifyPacketsHandshake(t *testing.T) {
+	if os.Getenv("INFRAGUARD_PACKET") != "1" {
+		t.Skip("run scripts/qualification/packet-capture.sh")
+	}
+	requireIsolatedFixture(t)
+	allowed := netip.MustParseAddr("93.184.216.34")
+	cert, roots := certFor(t, app, time.Now().Add(time.Hour))
+	web := tlsPeer(t, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS10},
+		roots, netip.AddrPortFrom(allowed, 443).String())
+	d := newServer(t)
+	d.set(zone(map[string][]string{app + ". A": {app + ". 60 IN A " + allowed.String()}}))
+	wire := startCapture(t)
+	left := func() (syns, data int) {
+		for _, p := range wire.take() {
+			if p.proto == unix.IPPROTO_TCP && p.to == 443 {
+				if p.flags&0x12 == 0x02 {
+					syns++
+				}
+				data += p.data
+			}
+		}
+		return
+	}
+	for name, c := range map[string]struct {
+		roots *x509.CertPool
+		want  Verification
+	}{"trusted": {roots, Verified}, "untrusted": {x509.NewCertPool(), Untrusted}} {
+		run, _ := newRun(t, withResolver(d.addr))
+		g, err := Open(run, "/reports/handshake-"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		g.roots = c.roots
+		h := issue(t, g, "http.response", webOps...)
+		left()
+		for _, v := range versions {
+			got, err := g.HandshakeAt(context.Background(), h, allowed, v)
+			if err != nil || got.Negotiation != Accepted || got.Verification != c.want {
+				t.Fatalf("%s %x: %+v %v", name, v, got, err)
+			}
+			time.Sleep(200 * time.Millisecond)
+			syns, data := left()
+			t.Logf("%s %s: %d SYN, %d handshake payload bytes, %d application bytes at the peer", name, tls.VersionName(v), syns, data, web.data.Load())
+			if syns != 1 || data == 0 || web.data.Load() != 0 {
+				t.Errorf("%s %x: %d SYN, %d bytes, %d application bytes", name, v, syns, data, web.data.Load())
+			}
+		}
+	}
+	if web.accepted.Load() != 8 || web.closed.Load() != 8 {
+		t.Errorf("accepted %d, closed %d", web.accepted.Load(), web.closed.Load())
 	}
 }

@@ -56,6 +56,12 @@ type boundedConn struct {
 	net.Conn
 	left   int
 	lifted bool
+	wrote  bool // anything was offered to the socket
+}
+
+func (c *boundedConn) Write(p []byte) (int, error) {
+	c.wrote = true
+	return c.Conn.Write(p)
 }
 
 func (c *boundedConn) Read(p []byte) (int, error) {
@@ -207,14 +213,10 @@ func (g *Guard) take(counts map[string]int, asset string, limit int) bool {
 	return true
 }
 
-// connect dials the pinned address literal and completes a handshake for the
-// asset's name: a TCP action, then a TLS action. With inspect nil the handshake
-// verifies the certificate and the connection may carry data. With inspect set
-// verification is left to it, for a connection on which nothing is ever written.
-// done closes the socket; tcp identifies the connection in the ledger.
-func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect func(tls.ConnectionState) bool) (conn *tls.Conn, done func(), tcp string, err error) {
+// socket is the TCP connection to a pinned address, retried as configured. It
+// is closed by done and when ctx ends.
+func (g *Guard) socket(ctx context.Context, h *handle, addr netip.Addr) (raw net.Conn, done func(), tcp string, err error) {
 	to := netip.AddrPortFrom(addr, g.port)
-	var raw net.Conn
 	for attempt := 0; ; attempt++ {
 		if raw, tcp, err = g.dial(ctx, h, to); err == nil {
 			break
@@ -225,6 +227,19 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect
 	}
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	done = func() { stop(); _ = raw.Close() }
+	return raw, done, tcp, nil
+}
+
+// connect dials the pinned address literal and completes a handshake for the
+// asset's name: a TCP action, then a TLS action. With inspect nil the handshake
+// verifies the certificate and the connection may carry data. With inspect set
+// verification is left to it, for a connection on which nothing is ever written.
+// done closes the socket; tcp identifies the connection in the ledger.
+func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect func(tls.ConnectionState) bool) (conn *tls.Conn, done func(), tcp string, err error) {
+	raw, done, tcp, err := g.socket(ctx, h, addr)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	bounded := &boundedConn{Conn: raw, left: maxHandshake}
 	long := false
 	conn = tls.Client(bounded, &tls.Config{
