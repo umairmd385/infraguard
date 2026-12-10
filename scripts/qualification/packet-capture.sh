@@ -37,15 +37,23 @@ fi
 mkdir -p "$work/root"
 (cd "$repo_root" && CGO_ENABLED=0 go test -c -o "$work/netguard.test" ./internal/netguard)
 
-unshare -Urnm bash -euc '
-  work=$1 reports=$2 root=$1/root
+unshare -Urnm --pid --fork bash -euc '
+  work=$1 reports=$2 here=$3 root=$1/root
   mount -t tmpfs none "$root"
   mkdir -m 700 "$root/tmp" "$root/reports"
+  mkdir "$root/proc" "$root/usr" "$root/verify"
+  mount -t proc proc "$root/proc"   # the fixture gate reads the namespace state
+  mount --bind /usr "$root/usr"
+  for d in lib lib64 bin sbin; do if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$root/$d"; fi; done
   mount --bind "$reports" "$root/reports"
   cp "$work/netguard.test" "$root/"
+  cp "$here/verify_no_egress.py" "$root/verify/"
   ip link set lo up
+  # local addresses on loopback only: the capture stays inside this namespace
   ip addr add 93.184.216.34/32 dev lo
   ip addr add 10.9.9.9/32 dev lo
+  unshare --root="$root" --wd=/ /usr/bin/python3 -I /verify/verify_no_egress.py ||
+    { echo "NOT RUN: the namespace could not be shown to have no way out" >&2; exit 2; }
   INFRAGUARD_PACKET=1 TMPDIR=/tmp chroot "$root" /netguard.test -test.run "^TestQualifyPackets\$" -test.v
-' _ "$work" "$reports"
+' _ "$work" "$reports" "$repo_root/scripts/fixture"
 

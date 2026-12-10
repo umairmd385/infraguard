@@ -244,6 +244,7 @@ func TestQualifyCancellationRepeated(t *testing.T) {
 
 // One name with two addresses is still one name. Linux serves all of 127/8.
 func TestAddressesSharingANameShareItsRate(t *testing.T) {
+	requireIsolatedFixture(t)
 	second := netip.MustParseAddr("127.0.0.2")
 	for name, set := range map[string]func(*rates){
 		"tcp":  func(r *rates) { r.tcpEach = 4 },

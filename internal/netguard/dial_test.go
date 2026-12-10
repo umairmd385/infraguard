@@ -145,6 +145,7 @@ func TestProxyVariablesAreIgnored(t *testing.T) {
 }
 
 func TestUnverifiedConnectionCarriesNoApplicationData(t *testing.T) {
+	requireIsolatedFixture(t)
 	for name, change := range map[string]func(*Guard){
 		"unknown authority": func(g *Guard) { g.roots = x509.NewCertPool() },
 		"system roots":      func(g *Guard) { g.roots = nil },
@@ -172,6 +173,7 @@ func TestUnverifiedConnectionCarriesNoApplicationData(t *testing.T) {
 }
 
 func TestCertificateForAnotherNameIsNotVerified(t *testing.T) {
+	requireIsolatedFixture(t)
 	const other = "mismatch.example.net"
 	s := newTarget(t, 1, reply(ok))
 	g, _, _ := reaching(t, s)
@@ -191,6 +193,7 @@ func TestCertificateForAnotherNameIsNotVerified(t *testing.T) {
 }
 
 func TestNothingIsDialledWithoutPermission(t *testing.T) {
+	requireIsolatedFixture(t)
 	for name, c := range map[string]struct {
 		arrange func(*Guard, *fakeStore, *Handle)
 		addr    netip.Addr
@@ -253,6 +256,7 @@ func TestRemoteInputIsBounded(t *testing.T) {
 }
 
 func TestCancellationInterruptsHandshakeAndRead(t *testing.T) { // N37
+	requireIsolatedFixture(t)
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

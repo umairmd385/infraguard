@@ -10,7 +10,7 @@ trap 'rm -rf "$work"' EXIT
 repo="$work/toy"
 mkdir -p "$repo/scripts/qualification/mutations" "$repo/calc"
 cp "$here/run-mutations.sh" "$repo/scripts/qualification/"
-[ -f "$here/classify_gotest.py" ] && cp "$here/classify_gotest.py" "$repo/scripts/qualification/"
+cp "$here/classify_gotest.py" "$here/pyunit_json.py" "$repo/scripts/qualification/"
 cd "$repo"
 cat >go.mod <<'GO'
 module toy
@@ -34,7 +34,42 @@ func Wait() {
 }
 
 var ready = true
+var late = 0
 GO
+cat >calc/main_test.go <<'GO'
+package calc
+
+import (
+	"os"
+	"testing"
+)
+
+// the package fails after every test has passed
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if late != 0 {
+		code = 1
+	}
+	os.Exit(code)
+}
+GO
+cat >calc/one.py <<'PY'
+def one():
+    return 1
+PY
+cat >calc/test_one.py <<'PY'
+import unittest
+
+import one
+
+
+class T(unittest.TestCase):
+    def test_one(self):
+        self.assertEqual(one.one(), 1)
+
+    def test_skip(self):
+        self.skipTest("no")
+PY
 cat >calc/calc_test.go <<'GO'
 package calc
 
@@ -71,6 +106,10 @@ m() { # id milestone file original mutated test
   jq -n --arg id "$1" --arg ms "$2" --arg f "$3" --arg o "$4" --arg mu "$5" --arg t "$6" \
     '{id:$id,milestone:$ms,invariant:"x",file:$f,original:$o,mutated:$mu,detecting_test:$t,detecting_package:"./calc/...",expected_failure_mode:"x"}'
 }
+py() { # id milestone original mutated test
+  jq -n --arg id "$1" --arg ms "$2" --arg o "$3" --arg mu "$4" --arg t "$5" \
+    '{id:$id,milestone:$ms,invariant:"x",file:"calc/one.py",original:$o,mutated:$mu,detecting_test:$t,detecting_package:"python:calc/test_one.py",expected_failure_mode:"x"}'
+}
 jq -s '{schema:1,candidate_description:"toy",mutations:.}' \
   <(m T-CAUGHT A calc/calc.go 'return a + b' 'return a - b' TestCaught) \
   <(m T-SURVIVED A calc/calc.go 'return a * b' 'return b * a' TestSurvives) \
@@ -82,6 +121,10 @@ jq -s '{schema:1,candidate_description:"toy",mutations:.}' \
   <(m T-INFRA B calc/calc.go 'var ready = true' 'var ready = func() bool { panic("boom") }()' TestReady) \
   <(m T-BASELINE B calc/calc.go 'return a + b' 'return a - b' TestAlwaysFails) \
   <(m T-SOURCE B calc/calc.go 'return a / b' 'return a - b' TestCaught) \
+  <(m T-CRASH B calc/calc.go 'return a * b' 'var p *int; return *p' TestSurvives) \
+  <(m T-LATE-FAIL B calc/calc.go 'var late = 0' 'var late = 1' TestCaught) \
+  <(py T-PY-CAUGHT C 'return 1' 'return 2' T.test_one) \
+  <(py T-PY-SKIP C 'return 1' 'return 2' T.test_skip) \
   >scripts/qualification/mutations/manifest.json
 git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm toy
 
@@ -106,6 +149,10 @@ expect "$res" T-TIMEOUT TIMEOUT
 expect "$res" T-INFRA INFRA_ERROR
 expect "$res" T-BASELINE BASELINE_FAILED
 expect "$res" T-SOURCE SOURCE_MISMATCH
+expect "$res" T-CRASH INFRA_ERROR
+expect "$res" T-LATE-FAIL INFRA_ERROR
+expect "$res" T-PY-CAUGHT CAUGHT
+expect "$res" T-PY-SKIP TEST_SKIPPED
 
 # selection: by id and by milestone; an unknown selector is an error; the default runs everything
 rc=0; bash scripts/qualification/run-mutations.sh --id T-CAUGHT >"$work/id.log" 2>&1 || rc=$?
@@ -117,6 +164,6 @@ rc=0; bash scripts/qualification/run-mutations.sh --milestone A >"$work/ms.log" 
 [ "$(jq length "$(ls -d evidence/qualification/mutations/*/ | tail -n 1)results.json")" = 2 ] || { echo "FAIL: --milestone A should select 2"; fail=1; }
 rc=0; bash scripts/qualification/run-mutations.sh --id NOPE >"$work/no.log" 2>&1 || rc=$?
 [ "$rc" -ne 0 ] || { echo "FAIL: an unknown id must fail"; fail=1; }
-[ "$(jq length "$res")" = 10 ] || { echo "FAIL: the default run did not cover the whole manifest"; fail=1; }
+[ "$(jq length "$res")" = 14 ] || { echo "FAIL: the default run did not cover the whole manifest"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "run-mutations.sh regression test PASSED" || { echo "run-mutations.sh regression test FAILED"; exit 1; }

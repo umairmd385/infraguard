@@ -28,15 +28,20 @@ jobs:
       - run: go mod tidy -diff
       - run: go vet ./...
       - run: go build ./...
-      # M1E-B01-R2 closed a real sanitization bypass by making
-      # Evidence.Verify's redaction re-check unconditional on Truncated;
-      # that is genuinely more work, not a weaker test, and
-      # TestEmbeddedEvidenceTotalIsBounded's already-large synthetic
-      # workload (1000 Findings sharing 8 truncated evidence records,
-      # each re-verified) now takes close to Go's default 10m test
-      # timeout under -race. 20m gives it headroom without touching any
-      # assertion.
-      - run: go test -race -count=1 -timeout 40m ./...
+      # Prerequisites of the test entrypoint (docs/DEVELOPING.md), before it runs.
+      # Ubuntu 24.04 restricts unprivileged user namespaces; lifted on this
+      # disposable runner only. If that fails the harness reports BLOCKED.
+      - name: Enable unprivileged namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Qualified temporary directory
+        run: |
+          mkdir -p -m 700 "$HOME/.cache/infraguard-tmp"
+          test "$(findmnt -T "$HOME/.cache/infraguard-tmp" -n -o FSTYPE)" = ext4
+          echo "TMPDIR=$HOME/.cache/infraguard-tmp" >> "$GITHUB_ENV"
+      - run: bash scripts/qualification/test-gating.sh
+      # -race, 40m per package: internal/findings alone takes many minutes.
+      - run: bash scripts/test.sh
+      - run: bash scripts/release/verify-boundary.sh
       - run: GOOS=darwin GOARCH=arm64 go build ./...
       - run: GOOS=windows GOARCH=amd64 go build ./...
       - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/config

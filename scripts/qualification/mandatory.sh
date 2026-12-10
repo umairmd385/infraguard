@@ -12,6 +12,8 @@ mkdir -p "$(dirname "$log")"
 if [ "$rc" -eq 0 ] && [ -n "$tests" ]; then
   # shellcheck disable=SC2086 # a list of test names
   bash "$(dirname "${BASH_SOURCE[0]}")/require-pass.sh" "$log" $tests || rc=$?
+elif [ "$rc" -eq 3 ] || [ "$rc" -eq 4 ] || [ "$rc" -eq 5 ]; then
+  rc=2 # BLOCKED, REFUSED or INCOMPLETE from the fixture, test or release scripts
 elif [ "$rc" -ne 2 ]; then
   [ "$rc" -eq 0 ] || rc=1
 fi

@@ -24,6 +24,7 @@ func main() { fmt.Println(os.Args) }
 
 var checksFor = func() []string { return nil }
 var during = func(string) {}
+var duringAudit = func(string) {}
 `,
 	"internal/cli/checks_testhook.go": `//go:build infraguard_testchecks
 
@@ -33,13 +34,30 @@ func init() { checksFor = func() []string { return []string{"x"} } }
 `,
 	"internal/netguard/guard.go": `package netguard
 
+type settings struct{ Resolver string }
+type authRun struct{}
+
+func (authRun) ScopePermitsAll() bool { return false }
+func (authRun) Settings() settings    { return settings{} }
+func systemResolver() (string, error) { return "", nil }
+
 type Guard struct {
-	permit func() bool
-	port   uint16
-	roots  []byte
+	permit   func() bool
+	port     uint16
+	roots    []byte
+	resolver string
 }
 
-func open() *Guard { return &Guard{permit: func() bool { return false }, port: 443} }
+func open(run authRun) (*Guard, error) {
+	resolver := run.Settings().Resolver
+	if resolver == "" {
+		var err error
+		if resolver, err = systemResolver(); err != nil {
+			return nil, err
+		}
+	}
+	return &Guard{permit: run.ScopePermitsAll, port: 443, resolver: resolver}, nil
+}
 `,
 }
 
@@ -73,7 +91,7 @@ func writeModule(t *testing.T, edits map[string]string) string {
 // shipped command must not link the testing packages.
 func dependencyViolations(t *testing.T, root string, c config) []string {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", c.MainPackage)
+	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/infraguard")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=-mod=mod")
 	b, err := cmd.Output()
@@ -136,7 +154,7 @@ func TestEveryDeliberateViolationIsDetected(t *testing.T) {
 		"trust-root override outside open": {map[string]string{"internal/netguard/override.go": "package netguard\n\nfunc (g *Guard) trust(r []byte) { g.roots = r }\n"},
 			"roots"},
 		"override in a literal outside open": {map[string]string{"internal/netguard/override.go": "package netguard\n\nfunc other() *Guard { return &Guard{permit: func() bool { return true }} }\n"},
-			"permit"},
+			"outside the constructor"},
 		"production assigns a hook": {map[string]string{"internal/cli/hook.go": "package cli\n\nfunc init() { during = func(string) {} }\n"},
 			"hook"},
 		"production reassigns the check supplier": {map[string]string{"internal/cli/real.go": "package cli\n\nfunc init() { checksFor = func() []string { return []string{\"real\"} } }\n"},
@@ -162,7 +180,7 @@ func TestEveryDeliberateViolationIsDetected(t *testing.T) {
 // Test files may do all of this; only production files are inspected.
 func TestTestFilesAreNotProduction(t *testing.T) {
 	v := run(t, map[string]string{
-		"internal/netguard/guard_test.go": "package netguard\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { g := open(); g.permit = func() bool { return true }; g.port = 1 }\n",
+		"internal/netguard/guard_test.go": "package netguard\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { requireIsolatedFixture(t); var g *Guard; g.permit = func() bool { return true }; g.port = 1 }\n",
 		"internal/cli/audit_test.go":      "package cli\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestY(t *testing.T) { during = func(string) {}; _ = os.Getenv(\"INFRAGUARD_TEST_CHECK\") }\n",
 	})
 	if len(v) != 0 {

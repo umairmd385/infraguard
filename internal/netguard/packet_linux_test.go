@@ -138,6 +138,7 @@ func TestQualifyPackets(t *testing.T) {
 	if os.Getenv("INFRAGUARD_PACKET") != "1" {
 		t.Skip("run scripts/qualification/packet-capture.sh")
 	}
+	requireIsolatedFixture(t)
 	const blocked = "blocked.example.com"
 	allowed, private := netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("10.9.9.9")
 	web := newTarget(t, 1, reply(ok), netip.AddrPortFrom(allowed, 443).String())

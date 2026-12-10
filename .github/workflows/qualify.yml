@@ -75,6 +75,17 @@ jobs:
           echo "TMPDIR=$QUALIFICATION_DIR" >> "$GITHUB_ENV"
           echo "INFRAGUARD_QUALIFIED_FSTYPE=$FSTYPE" >> "$GITHUB_ENV"
 
+      # Before any step that needs them (fixtures, packet capture, zero-packet).
+      - name: Enable unprivileged namespaces
+        id: namespaces
+        if: ${{ !cancelled() }}
+        run: |
+          trap 'rc=$?; [ "$rc" -eq 0 ] || rc=2; echo "code=$rc" >> "$GITHUB_OUTPUT"; exit "$rc"' EXIT
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Lifted on this
+          # disposable runner only.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -Urnm --pid --fork true
+
       # Every step below is mandatory. Each runs even if an earlier one failed,
       # and "Qualification status" at the end is PASS only if all succeeded.
       - name: Gating script tests
@@ -88,16 +99,8 @@ jobs:
         run: |
           go build ./...
           go vet ./...
-          # M1E-B01-R2 made Evidence.Verify's redaction re-check
-          # unconditional on Truncated, genuinely more work, not a
-          # weaker test; TestEmbeddedEvidenceTotalIsBounded's large
-          # synthetic workload now runs close to Go's default 10m
-          # timeout under -race. 20m gives it headroom, no assertion
-          # changed.
-          pkgs="$(go list ./...)"   # a failing list must fail the step, not shrink the test set
-          go test -race -count=1 -timeout 40m $(printf '%s\n' "$pkgs" | grep -v '/internal/netguard$')
-          # internal/netguard fixtures replace the destination policy: no-egress namespace only (M2-0 P2)
-          FIXTURE_TEST_ARGS='-test.count=1 -test.timeout=40m' bash scripts/fixture/run-fixture-tests.sh -race ./internal/netguard
+          # -race, 40m per package; netguard runs in the no-egress namespace.
+          bash scripts/qualification/mandatory.sh evidence/race.log "" -- bash scripts/test.sh
 
       - name: Repeated storage and authorization tests (flake/race surfacing)
         id: repeat_store
@@ -107,14 +110,17 @@ jobs:
       - name: Repeated network guard race tests
         id: repeat_netguard
         if: ${{ !cancelled() }}
-        run: FIXTURE_TEST_ARGS='-test.count=20 -test.timeout=40m' bash scripts/fixture/run-fixture-tests.sh -race ./internal/netguard
+        run: |
+          bash scripts/qualification/mandatory.sh evidence/repeat-netguard.log "" -- \
+            bash scripts/fixture/run-fixture-tests.sh --race --count 20 --timeout 40m ./internal/netguard
 
       - name: Real audit ledger failures
         id: ledger
         if: ${{ !cancelled() }}
         run: |
-          bash scripts/qualification/mandatory.sh evidence/ledger.log TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded -- \
-            go test -count=1 -v -run '^TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded$' ./internal/netguard
+          bash scripts/qualification/mandatory.sh evidence/ledger.log "" -- \
+            bash scripts/fixture/run-fixture-tests.sh --run '^TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded$' \
+            --require TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded ./internal/netguard
 
       - name: Opt-in real-filesystem, crash-kill and cross-process qualification
         id: store
@@ -129,17 +135,15 @@ jobs:
         id: cancellation
         if: ${{ !cancelled() }}
         run: |
-          INFRAGUARD_QUALIFY=1 bash scripts/qualification/mandatory.sh evidence/cancellation.log TestQualifyCancellationRepeated -- \
-            go test -count=1 -run '^TestQualifyCancellationRepeated$' -v -timeout 20m ./internal/netguard
+          bash scripts/qualification/mandatory.sh evidence/cancellation.log "" -- \
+            bash scripts/fixture/run-fixture-tests.sh --qualify --timeout 20m --run '^TestQualifyCancellationRepeated$' \
+            --require TestQualifyCancellationRepeated ./internal/netguard
 
       - name: Network guard packet capture
         id: packet
         if: ${{ !cancelled() }}
         run: |
-          # Ubuntu 24.04 restricts unprivileged user namespaces, which the
-          # capture needs. Lifted on this disposable runner only; if that
-          # fails, the capture reports NOT RUN.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          # Namespaces were enabled above; without them the capture reports NOT RUN.
           rc=0
           INFRAGUARD_PACKET_EVIDENCE="$PWD/evidence/packet-capture" \
             bash scripts/qualification/mandatory.sh evidence/packet-capture.log TestQualifyPackets -- \
@@ -154,8 +158,7 @@ jobs:
         id: notraffic
         if: ${{ !cancelled() }}
         run: |
-          # The namespaces were enabled by the capture step above, which runs
-          # first even if it failed.
+          # Namespaces were enabled above.
           rc=0
           bash scripts/qualification/mandatory.sh evidence/no-traffic.log TestShippedAuditSendsNoPacket -- \
             go test -count=1 -v -run '^TestShippedAuditSendsNoPacket$' ./cmd/infraguard || rc=$?
@@ -163,6 +166,11 @@ jobs:
             echo "::error::The no-traffic proof did not run on this runner: qualification is INCOMPLETE"
           fi
           exit "$rc"
+
+      - name: Release boundary
+        id: release
+        if: ${{ !cancelled() }}
+        run: bash scripts/qualification/mandatory.sh evidence/release-boundary.log "" -- bash scripts/release/verify-boundary.sh evidence/release-boundary
 
       - name: Shutdown latency, 100 repetitions each
         id: shutdown
@@ -194,10 +202,12 @@ jobs:
           RESULTS: >-
             environment:${{ steps.environment.outcome }}:${{ steps.environment.outputs.code }}
             ext4:${{ steps.ext4.outcome }}:${{ steps.ext4.outputs.code }}
+            namespaces:${{ steps.namespaces.outcome }}:${{ steps.namespaces.outputs.code }}
+            release:${{ steps.release.outcome }}:${{ steps.release.outputs.code }}
             gating:${{ steps.gating.outcome }}:
-            race:${{ steps.race.outcome }}:
+            race:${{ steps.race.outcome }}:${{ steps.race.outputs.code }}
             repeat-store:${{ steps.repeat_store.outcome }}:
-            repeat-netguard:${{ steps.repeat_netguard.outcome }}:
+            repeat-netguard:${{ steps.repeat_netguard.outcome }}:${{ steps.repeat_netguard.outputs.code }}
             ledger:${{ steps.ledger.outcome }}:${{ steps.ledger.outputs.code }}
             store:${{ steps.store.outcome }}:${{ steps.store.outputs.code }}
             cancellation:${{ steps.cancellation.outcome }}:${{ steps.cancellation.outputs.code }}

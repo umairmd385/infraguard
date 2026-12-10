@@ -18,7 +18,7 @@
 #   TEST_NOT_RUN         the named test is absent from the output (misnamed or uncommitted)
 #   COMPILE_ERROR        the mutated source did not build
 #   TIMEOUT              build or test exceeded its time limit
-#   INFRA_ERROR          the test binary crashed or exited without the test reporting a result
+#   INFRA_ERROR          crash, incomplete or inconsistent evidence, or a harness failure
 #   BASELINE_FAILED      the detecting test already fails on the unmodified candidate
 #   SOURCE_MISMATCH      original snippet absent or not unique
 #   UNSUPPORTED_PLATFORM file is platform-gated for a platform not available here
@@ -92,26 +92,45 @@ trap cleanup EXIT
 } | tee "$evidence_dir/environment.txt"
 git -C "$repo_root" worktree add --detach "$worktree_dir" "$candidate" >/dev/null
 
-# run_test OUTFILE NAME PKG -> sets test_rc; the stream is go test -json, never cached.
+# run_test OUTFILE NAME PKG -> sets test_rc (the test process's own status). The
+# stream is go test -json (or the same events from pyunit_json.py), never cached.
 run_test() {
   test_rc=0
   case "$3" in
+  python:*)
+    timeout "$TEST_TIMEOUT" python3 -I -B "$worktree_dir/scripts/qualification/pyunit_json.py" "$worktree_dir/${3#python:}" "$2" >"$1" 2>"$1.stderr" || test_rc=$?
+    ;;
   ./internal/netguard | ./internal/netguard/...)
     # Its fixtures replace the destination policy and run only in the verified
     # no-egress namespace (M2-0 P2); the harness writes the same JSON events.
     fx="$(mktemp -d "${TMPDIR:-/tmp}/ig-mutfx.XXXXXX")"
-    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && FIXTURE_EVIDENCE_DIR='$fx' FIXTURE_TEST_ARGS='-test.run ^$2\$ -test.count=1 -test.timeout=${TEST_TIMEOUT}s' bash scripts/fixture/run-fixture-tests.sh ./internal/netguard" >"$1.harness" 2>&1 || test_rc=$?
+    harness=0
+    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && FIXTURE_EVIDENCE_DIR='$fx' bash scripts/fixture/run-fixture-tests.sh --run '^$2\$' --timeout ${TEST_TIMEOUT}s ./internal/netguard" >"$1.harness" 2>&1 || harness=$?
     cat "$fx"/*.json >"$1" 2>/dev/null || : >"$1"
-    rm -rf -- "$fx"
+    if [ "$harness" -eq 124 ]; then
+      test_rc=124
+    elif [ -r "$fx/__internal_netguard.exit" ] && [ -s "$1" ]; then
+      test_rc="$(cat "$fx/__internal_netguard.exit")"
+    else
+      test_rc=125 # the harness did not produce a result
+    fi
+    rm -rf -- "${fx:?}"
     ;;
   *)
     timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && go test -json -count=1 -run '^$2\$' '$3'" >"$1" 2>&1 || test_rc=$?
     ;;
   esac
 }
-# classify OUTFILE NAME PKGSUFFIX -> sets verdict and detail
+# packages_of PKG -> the exact import paths the pattern names, comma separated
+packages_of() {
+  case "$1" in
+  python:*) printf 'py:%s' "$worktree_dir/${1#python:}" ;;
+  *) (cd "$worktree_dir" && go list "$1") | paste -sd, - ;;
+  esac
+}
+# classify OUTFILE NAME PACKAGES EXIT -> sets verdict and detail
 classify() {
-  { read -r verdict; read -r detail; } < <(python3 -I "$classify" "$1" "$2" "$3")
+  { read -r verdict; read -r detail; } < <(python3 -I "$classify" "$1" "$2" "$3" "$4")
 }
 
 failures=0
@@ -122,7 +141,6 @@ for i in "${selected[@]+"${selected[@]}"}"; do
   mutated="$(jq -r ".mutations[$i].mutated" "$manifest")"
   test_name="$(jq -r ".mutations[$i].detecting_test" "$manifest")"
   pkg="$(jq -r ".mutations[$i].detecting_package" "$manifest")"
-  suffix="${pkg#./}"; suffix="${suffix%/...}"; case "$suffix" in *...* | .) suffix="" ;; esac
   target="$worktree_dir/$file"
 
   echo "--- $id ---"
@@ -140,9 +158,11 @@ PYEOF
   elif [ "$occurrences" != "1" ]; then
     echo "SOURCE_MISMATCH: expected original snippet exactly once in $file, found $occurrences"
     status="SOURCE_MISMATCH"
+  elif ! packages="$(packages_of "$pkg")" || [ -z "$packages" ]; then
+    echo "INFRA_ERROR: cannot resolve the detecting package $pkg"; status="INFRA_ERROR"
   else
     run_test "$evidence_dir/$id.baseline.log" "$test_name" "$pkg"
-    classify "$evidence_dir/$id.baseline.log" "$test_name" "$suffix"
+    classify "$evidence_dir/$id.baseline.log" "$test_name" "$packages" "$test_rc"
     if [ "$test_rc" -eq 124 ]; then
       echo "TIMEOUT: the baseline run exceeded ${TEST_TIMEOUT}s"; status="TIMEOUT"
     elif [ "$verdict" = FAILED ]; then
@@ -165,14 +185,17 @@ with open(path, "w") as f:
     f.write(data.replace(original, mutated, 1))
 PYEOF
       build_rc=0
-      timeout "$BUILD_TIMEOUT" bash -c "cd '$worktree_dir' && go build ./..." >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$?
+      case "$file" in
+      *.py) timeout "$BUILD_TIMEOUT" python3 -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$target" >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$? ;;
+      *) timeout "$BUILD_TIMEOUT" bash -c "cd '$worktree_dir' && go build ./..." >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$? ;;
+      esac
       if [ "$build_rc" -eq 124 ]; then
         echo "TIMEOUT: build exceeded ${BUILD_TIMEOUT}s"; status="TIMEOUT"
       elif [ "$build_rc" -ne 0 ]; then
         echo "COMPILE_ERROR: the mutation does not compile (see $evidence_dir/$id.build.log)"; status="COMPILE_ERROR"
       else
         run_test "$evidence_dir/$id.test.log" "$test_name" "$pkg"
-        classify "$evidence_dir/$id.test.log" "$test_name" "$suffix"
+        classify "$evidence_dir/$id.test.log" "$test_name" "$packages" "$test_rc"
         if [ "$test_rc" -eq 124 ]; then
           echo "TIMEOUT: $test_name exceeded ${TEST_TIMEOUT}s with the mutation applied"; status="TIMEOUT"
         elif [ "$verdict" = BUILD_FAILED ]; then

@@ -79,6 +79,10 @@ step 2 TestMissing -- cat "$tmp/good"
 step 1 TestA -- cat "$tmp/fail"
 step 1 TestA -- sh -c 'cat "$0"; exit 1' "$tmp/good"
 step 2 TestA -- sh -c 'echo "NOT RUN"; exit 2'
+step 2 "" -- sh -c 'exit 3'
+step 2 "" -- sh -c 'exit 4'
+step 2 "" -- sh -c 'exit 5'
+step 1 "" -- sh -c 'exit 1'
 step 0 "" -- true
 
 # Every step of the workflow, prerequisites included, counts toward the status,
@@ -87,7 +91,7 @@ workflow=../../.github/workflows/qualify.yml
 for id in $(sed -n 's/^        id: //p' "$workflow"); do
   grep -q "steps\.$id\.outcome" "$workflow" || { echo "FAIL workflow: $id is not counted"; failed=1; }
 done
-for id in environment ext4 ledger store cancellation packet notraffic shutdown; do
+for id in environment ext4 namespaces race repeat_netguard ledger store cancellation packet release notraffic shutdown; do
   grep -q "steps\.$id\.outputs\.code" "$workflow" || { echo "FAIL workflow: no exit code from $id"; failed=1; }
 done
 
@@ -96,6 +100,19 @@ done
 grep -q '^      fail-fast: false$' "$workflow" || { echo "FAIL workflow: one architecture can cancel the other"; failed=1; }
 grep -q 'kernel.apparmor_restrict_unprivileged_userns=0' "$workflow" || { echo "FAIL workflow: namespaces are not enabled for the capture"; failed=1; }
 grep -qF 'NOT RUN on this runner ($reason)' "$workflow" || { echo "FAIL workflow: the reason for NOT RUN is not reported"; failed=1; }
+
+# Test entrypoints (IG-M2-P2-M02): no workflow runs netguard or the whole module
+# with plain go test, the shared entrypoint is used, and prerequisites come first.
+for f in "$workflow" ../../.github/workflows/ci.yml; do
+  if grep -E 'go test [^#]*(\./internal/netguard|[ ]\./\.\.\.)' "$f"; then echo "FAIL workflow: $f runs unrestricted tests"; failed=1; fi
+  grep -q 'scripts/test.sh' "$f" || { echo "FAIL workflow: $f does not use the test entrypoint"; failed=1; }
+  grep -q 'scripts/release/verify-boundary.sh' "$f" || { echo "FAIL workflow: $f does not verify the release boundary"; failed=1; }
+  first_ns="$(grep -n 'apparmor_restrict_unprivileged_userns=0' "$f" | head -n 1 | cut -d: -f1)"
+  first_use="$(grep -nE 'scripts/(test\.sh|fixture/|release/|qualification/packet)' "$f" | head -n 1 | cut -d: -f1)"
+  [ -n "$first_ns" ] && [ "$first_ns" -lt "$first_use" ] || { echo "FAIL workflow: $f uses namespaces before enabling them"; failed=1; }
+  for s in $(grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$f"); do [ -f "../../$s" ] || { echo "FAIL workflow: $f names a missing script $s"; failed=1; }; done
+done
+grep -q 'bash scripts/test.sh' ../../Makefile || { echo "FAIL Makefile does not use the test entrypoint"; failed=1; }
 
 [ "$failed" -eq 0 ] && echo "gating tests passed"
 exit "$failed"

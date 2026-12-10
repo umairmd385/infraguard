@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Tests the isolation harness itself, using only local infrastructure (M2-0 P2,
-# P2-I03 and P2-I08). A deliberately leaky namespace is built from a veth pair
-# between two namespaces we create; nothing leaves this machine.
-# Exit 0: every control behaved. Exit 3: BLOCKED (namespaces or veth unavailable).
+# P2-I03, P2-I06, P2-I08). Leaky namespaces are built from veth pairs between
+# namespaces we create; nothing leaves this machine. Failures of setup, of
+# observation and of conversion are injected into a temporary COPY of the scripts
+# or by stand-in tools on PATH, never by a switch in the harness.
+# Needs TMPDIR on ext4. Exit 0: every control behaved. 3: BLOCKED.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
 fail=0
 ok() { echo "ok: $*"; }
 ko() { echo "FAIL: $*"; fail=1; }
@@ -12,17 +15,15 @@ ko() { echo "FAIL: $*"; fail=1; }
 if ! unshare -Urnm bash -c 'ip link add t0 type veth peer name t1' 2>/dev/null; then
   echo "BLOCKED: cannot create a veth pair in an unprivileged namespace; the positive controls cannot run"; exit 3
 fi
+top="$(mktemp -d)" || exit 3
+trap 'rm -rf -- "${top:?}"' EXIT
 
-# 1. a clean harness namespace runs the command, and the command sees no way out
-out="$(bash "$here/isolate.sh" -- bash -c 'echo ran; awk -F: "NR>2{gsub(/ /,\"\",\$1);print \$1}" /proc/net/dev' 2>&1)"; rc=$?
-if [ $rc -eq 0 ] && grep -q '^ran' <<<"$out" && [ "$(grep -cv '^ran\|^lo$\|^NO EGRESS' <<<"$out")" -eq 0 ]; then ok "a clean namespace runs the command (only lo visible)"; else ko "clean namespace: rc=$rc: $out"; fi
+# 1. a clean harness namespace runs the command, which sees only loopback
+out="$(bash "$here/isolate.sh" -- cat /proc/net/dev 2>"$top/e")"; rc=$?
+if [ $rc -eq 0 ] && [ "$(awk -F: 'NR>2{gsub(/ /,"",$1); print $1}' <<<"$out")" = lo ]; then ok "a clean namespace runs the command (only lo visible)"; else ko "clean namespace: rc=$rc: $out $(cat "$top/e")"; fi
 
-# 2. the command cannot reach a documentation address from inside it
-if bash "$here/isolate.sh" -- bash -c 'if (exec 3<>/dev/udp/192.0.2.1/9) 2>/dev/null; then exit 1; fi' >/dev/null 2>&1; then ok "a datagram to 192.0.2.1 finds no route inside the harness"; else ko "192.0.2.1 was reachable inside the harness"; fi
-
-# 3. positive controls: accidental external paths, each built locally, must be REFUSED
-leaky() { # NAME SETUP-IN-INNER-NS ; runs the verifier in a namespace given a leak
-  name="$1"; setup="$2"
+# 2. positive controls: each real leak must be observed (exit 1), and is shown to be real
+leaky() { # NAME SETUP-IN-INNER-NS
   res="$(unshare -Urnm bash -c '
     here=$1; setup=$2
     ip link set lo up
@@ -32,75 +33,105 @@ leaky() { # NAME SETUP-IN-INNER-NS ; runs the verifier in a namespace given a le
     ip link set v1 netns "$inner" || exit 91
     ip addr add 10.99.0.1/24 dev v0 && ip link set v0 up
     nsenter -t "$inner" -n bash -c "ip link set lo up; ip addr add 10.99.0.2/24 dev v1; ip link set v1 up; $setup"
-    # the leak is real: a datagram from inside the leaky namespace reaches the outside end
     rx0=$(awk -F"[: ]+" "\$2==\"v0\"{print \$4}" /proc/net/dev)
     nsenter -t "$inner" -n bash -c "echo x >/dev/udp/10.99.0.1/9" 2>/dev/null
     rx1=$(awk -F"[: ]+" "\$2==\"v0\"{print \$4}" /proc/net/dev)
     echo "leak-reaches-outside=$([ "$rx1" -gt "$rx0" ] && echo yes || echo no)"
-    nsenter -t "$inner" -n bash "$here/verify-no-egress.sh"; echo "verifier-exit=$?"
+    nsenter -t "$inner" -n python3 -I "$here/verify_no_egress.py"; echo "verifier-exit=$?"
     kill "$inner"
-  ' _ "$here" "$setup" 2>&1)"
-  if grep -q 'verifier-exit=1' <<<"$res" && grep -q 'leak-reaches-outside=yes' <<<"$res"; then ok "detected: $name (and the path really reaches the outside end)"; else ko "NOT detected: $name"; echo "$res" | sed 's/^/    /'; fi
+  ' _ "$here" "$2" 2>&1)"
+  if grep -q 'verifier-exit=1' <<<"$res" && grep -q 'leak-reaches-outside=yes' <<<"$res"; then ok "refused: $1 (the path really reaches the outside end)"; else ko "NOT refused: $1"; sed 's/^/    /' <<<"$res"; fi
 }
 leaky "a veth interface with a default route" "ip route add default via 10.99.0.1"
 leaky "a second interface and no default route" ":"
-leaky "a route only (blackhole to a documentation range)" "ip route add blackhole 192.0.2.0/24"
+only_lo() { # NAME SETUP WANTED-EXIT
+  res="$(unshare -Urnm bash -c 'ip link set lo up; eval "$2"; python3 -I "$1/verify_no_egress.py"; echo "verifier-exit=$?"' _ "$here" "$2" 2>&1)"
+  if grep -q "verifier-exit=$3" <<<"$res"; then ok "$1"; else ko "$1: $res"; fi
+}
+only_lo "a clean loopback-only namespace is allowed" ":" 0
+only_lo "a route on a loopback-only namespace is refused" "ip route add 192.0.2.0/24 dev lo" 1
+only_lo "loopback down (no readable IPv4 table) is BLOCKED, not allowed" "ip link set lo down" 3
 
-# 4. the harness itself refuses to run a command in a leaky namespace (fail closed)
-res="$(unshare -Urnm bash -c '
-  here=$1
-  ip link set lo up; ip link add v0 type veth peer name v1 || exit 90
-  ip addr add 10.99.0.1/24 dev v0; ip addr add 10.99.0.2/24 dev v1; ip link set v0 up; ip link set v1 up
-  ip route add default via 10.99.0.1 dev v1 2>/dev/null
-  bash "$here/verify-no-egress.sh" >/dev/null 2>&1; echo "verifier-exit=$?"
-' _ "$here" 2>&1)"
-if grep -q 'verifier-exit=1' <<<"$res"; then ok "fail closed: a namespace with extra interfaces is refused by the verifier"; else ko "a leaky namespace was accepted: $res"; fi
+# A copy of the scripts whose verifier is replaced, to inject observation failures.
+copy() { # NAME VERIFIER-BODY
+  d="$top/$1"; mkdir -p "$d/scripts/fixture" "$d/scripts/qualification"
+  cp "$here/isolate.sh" "$here/run-fixture-tests.sh" "$d/scripts/fixture/"
+  cp "$repo/scripts/qualification/classify_gotest.py" "$d/scripts/qualification/"
+  printf '%s\n' "$2" >"$d/scripts/fixture/verify_no_egress.py"
+  cp -r "$repo/go.mod" "$repo/go.sum" "$repo/internal" "$repo/tools" "$repo/cmd" "$d/"
+  echo "$d"
+}
+ran() { grep -qs '=== RUN' "$1"/ev/*.raw; }
+fixture() { # DIR ARGS... -> rc; output in DIR/out.txt
+  local d=$1; shift
+  FIXTURE_EVIDENCE_DIR="$d/ev" bash "$d/scripts/fixture/run-fixture-tests.sh" "$@" >"$d/out.txt" 2>&1
+}
+expect_stop() { # NAME DIR WANTED-RC ARGS...
+  local name=$1 d=$2 want=$3; shift 3
+  fixture "$d" "$@"; rc=$?
+  if [ $rc -eq "$want" ] && ! ran "$d"; then ok "$name (exit $rc, no test run)"; else ko "$name: exit $rc, want $want"; tail -n 5 "$d/out.txt" | sed 's/^/    /'; fi
+}
+pkg=./tools/boundarycheck
 
-# 5. isolate.sh never starts the command when the verifier fails
-tmp="$(mktemp -d)"; fake="$tmp/verify-no-egress.sh"; mkdir -p "$tmp/f"; cp "$here/isolate.sh" "$tmp/f/"; printf '#!/usr/bin/env bash\necho EGRESS: forced\nexit 1\n' >"$tmp/f/verify-no-egress.sh"
-if bash "$tmp/f/isolate.sh" -- bash -c "touch $tmp/ran" >/dev/null 2>&1; rc=$?; [ $rc -eq 4 ] && [ ! -e "$tmp/ran" ]; then ok "isolate.sh exits 4 and does not run the command when the verifier fails"; else ko "isolate.sh ran the command or exited $rc"; fi
-rm -rf "$tmp"
+# 3. observation failures
+d="$(copy refuse 'raise SystemExit(1)')"
+bash "$d/scripts/fixture/isolate.sh" -- touch "$d/ran" >/dev/null 2>&1; rc=$?
+[ $rc -eq 4 ] && [ ! -e "$d/ran" ] && ok "isolate.sh exits 4 and runs nothing when a way out is observed" || ko "isolate.sh refuse: rc=$rc"
+expect_stop "the fixture runner refuses a namespace with a way out" "$d" 4 $pkg
+d="$(copy block 'raise SystemExit(3)')"
+bash "$d/scripts/fixture/isolate.sh" -- touch "$d/ran" >/dev/null 2>&1; rc=$?
+[ $rc -eq 3 ] && [ ! -e "$d/ran" ] && ok "isolate.sh exits 3 and runs nothing when isolation cannot be shown" || ko "isolate.sh block: rc=$rc"
+expect_stop "the fixture runner blocks when isolation cannot be shown" "$d" 3 $pkg
+d="$(copy crash 'raise RuntimeError("verifier broke")')"
+expect_stop "a crashing verifier is not a pass" "$d" 4 $pkg
+# clean outside, a way out only from inside the finished root
+d="$(copy inner 'import sys; sys.exit(1 if __file__.startswith("/verify/") else 0)')"
+expect_stop "the second verification, inside the finished root, really runs" "$d" 4 $pkg
 
-# 6. a route with no extra interface (loopback only) is still refused
-res="$(unshare -Urnm bash -c 'ip link set lo up; ip route add blackhole 192.0.2.0/24; bash "$1/verify-no-egress.sh" 2>&1; echo "verifier-exit=$?"' _ "$here" 2>&1)"
-if grep -q 'verifier-exit=1' <<<"$res" && ! grep -q 'interface' <<<"$res"; then ok "a route on a loopback-only namespace is refused"; else ko "a route alone was accepted: $res"; fi
-
-# 7. run-fixture-tests.sh never runs a test when the verifier fails
-repo="$(cd "$here/../.." && pwd)"
-tmp="$(mktemp -d)"; mkdir -p "$tmp/scripts/fixture"; cp "$here/run-fixture-tests.sh" "$tmp/scripts/fixture/"; printf '#!/usr/bin/env bash\necho EGRESS: forced\nexit 1\n' >"$tmp/scripts/fixture/verify-no-egress.sh"
-ln -s "$repo/go.mod" "$tmp/go.mod"; ln -s "$repo/internal" "$tmp/internal"; ln -s "$repo/tools" "$tmp/tools"; ln -s "$repo/cmd" "$tmp/cmd"; ln -s "$repo/go.sum" "$tmp/go.sum"
-FIXTURE_EVIDENCE_DIR="$tmp/ev" bash "$tmp/scripts/fixture/run-fixture-tests.sh" ./tools/boundarycheck >"$tmp/out.txt" 2>&1; rc=$?
-if [ $rc -eq 4 ] && grep -q REFUSED "$tmp/out.txt" && ! grep -q '"Action":"run"' "$tmp"/ev/*.json 2>/dev/null; then ok "run-fixture-tests.sh exits 4 (REFUSED) and runs no test when the namespace check fails"; else ko "run-fixture-tests.sh did not fail closed (rc=$rc)"; sed 's/^/    /' "$tmp/out.txt" | tail -5; fi
-rm -rf "$tmp"
-
-# 8. a fixture test that replaces the destination policy FAILS (never skips) outside the harness
-if bash "$here/verify-no-egress.sh" >/dev/null 2>&1; then
-  echo "n/a: this host is itself isolated, so the outside-the-harness control cannot be shown here"
-else
-  res="$(cd "$repo" && go test -json -count=1 -run '^TestNothingIsDialledWithoutPermission$' ./internal/netguard 2>&1)"
-  verdict="$(python3 -I "$here/../qualification/classify_gotest.py" <(echo "$res") TestNothingIsDialledWithoutPermission internal/netguard | head -n 1)"
-  if [ "$verdict" = FAILED ] && grep -q "no way out" <<<"$res"; then ok "a policy-replacing fixture test fails outside the harness (it does not skip or pass)"; else ko "outside the harness the fixture test was $verdict"; fi
+# 4. setup failures: a stand-in tool on PATH that fails
+standin() { # NAME TOOL CONDITION
+  mkdir -p "$top/bin-$1"
+  printf '#!/bin/sh\nif %s; then echo "stand-in %s failure" >&2; exit 1; fi\nexec %s "$@"\n' "$3" "$2" "$(command -v "$2")" >"$top/bin-$1/$2"
+  chmod +x "$top/bin-$1/$2"
+  echo "$top/bin-$1"
+}
+real="$(copy real "$(cat "$here/verify_no_egress.py")")"
+for spec in 'tmpfs mount case "$*" in *tmpfs*) true;; *) false;; esac' \
+            'report-bind mount case "$*" in */tmp) true;; *) false;; esac' \
+            'usr-bind mount case "$*" in */usr*) true;; *) false;; esac' \
+            'copy cp case "$*" in *-r*) true;; *) false;; esac' \
+            'tar tar case "$*" in *-xf*) true;; *) false;; esac'; do
+  read -r label tool cond <<<"$spec"
+  rm -rf -- "${real:?}/ev"
+  PATH="$(standin "$label" "$tool" "$cond"):$PATH" expect_stop "a failing $label step blocks" "$real" 3 $pkg
+  grep -q "stand-in $tool failure" "$real/out.txt" || ko "the $label control stopped for another reason: $(tail -n 2 "$real/out.txt")"
+done
+rm -rf -- "${real:?}/ev"
+PATH="$(standin conv go '[ "$1 $2" = "tool test2json" ]'):$PATH" fixture "$real" $pkg; rc=$?
+[ $rc -eq 3 ] && ok "a failing event converter is BLOCKED, not a result" || { ko "converter failure: rc=$rc"; tail -n 4 "$real/out.txt"; }
+if [ "$(findmnt -T /dev/shm -n -o FSTYPE)" = tmpfs ]; then
+  rm -rf -- "${real:?}/ev"
+  TMPDIR=/dev/shm expect_stop "a report directory that is not on ext4 blocks" "$real" 3 $pkg
 fi
 
-# 9. each check fires on its own: synthetic interface and route tables in a real loopback-only
-# namespace, so a removed check cannot hide behind another one
-syn="$(mktemp -d)"; mkdir -p "$syn/clean/net" "$syn/iface/net" "$syn/route4/net" "$syn/route6/net"
-dev_head=$'Inter-|   Receive\n face |bytes\n    lo: 10 1 0 0 0 0 0 0 10 1 0 0 0 0 0 0\n'
-r4_head=$'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'
-for d in clean iface route4 route6; do printf '%s' "$dev_head" >"$syn/$d/net/dev"; printf '%s' "$r4_head" >"$syn/$d/net/route"; : >"$syn/$d/net/ipv6_route"; done
-printf '  eth0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n' >>"$syn/iface/net/dev"
-printf 'eth0\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\t0\t0\n' >>"$syn/route4/net/route"
-printf '%s\n' '00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0' >"$syn/route6/net/ipv6_route"
-synth() { # DIR -> verifier exit status in a loopback-only namespace reading that synthetic /proc/net
-  unshare -Urnm bash -c 'ip link set lo up; EGRESS_PROC_ROOT=$2 bash "$1/verify-no-egress.sh" >/dev/null 2>&1; echo $?' _ "$here" "$syn/$1" 2>/dev/null
-}
-[ "$(synth clean)" = 0 ] && ok "synthetic tables: a clean namespace is accepted" || ko "synthetic clean tables were refused"
-[ "$(synth iface)" = 1 ] && ok "the interface check fires on its own" || ko "an extra interface alone was accepted"
-[ "$(synth route4)" = 1 ] && ok "the IPv4 route check fires on its own" || ko "an IPv4 route alone was accepted"
-[ "$(synth route6)" = 1 ] && ok "the IPv6 route check fires on its own" || ko "an IPv6 route alone was accepted"
-# probe-only: a real route to the probe address while the tables the verifier reads are clean
-pr="$(unshare -Urnm bash -c 'ip link set lo up; ip route add 192.0.2.0/24 dev lo; EGRESS_PROC_ROOT=$2 bash "$1/verify-no-egress.sh" 2>&1; echo "exit=$?"' _ "$here" "$syn/clean" 2>&1)"
-if grep -q 'exit=1' <<<"$pr" && grep -q 'datagram socket to 192.0.2.1' <<<"$pr"; then ok "the probe check fires on its own"; else ko "a reachable probe address alone was accepted: $pr"; fi
-rm -rf -- "$syn"
+# 5. accounting on the real netguard package
+rm -rf -- "${real:?}/ev"
+fixture "$real" --count 3 --run '^TestNothingIsDialledWithoutPermission$' ./internal/netguard; rc=$?
+if [ $rc -eq 0 ] && grep -q '3 passed, 0 failed, 0 skipped' "$real/out.txt"; then ok "three requested executions are all counted"; else ko "count 3: rc=$rc"; tail -n 4 "$real/out.txt"; fi
+fixture "$real" --run '^TestQualifyCancellationRepeated$' --require TestQualifyCancellationRepeated ./internal/netguard; rc=$?
+[ $rc -eq 5 ] && ok "a required test that skips is INCOMPLETE, even though it is a tolerated skip elsewhere" || { ko "required skip: rc=$rc"; tail -n 4 "$real/out.txt"; }
+fixture "$real" --run '^TestNothingIsDialledWithoutPermission$' --require TestRealLedgerFailureNeverLetsAnythingLeaveUnrecorded ./internal/netguard; rc=$?
+[ $rc -eq 5 ] && ok "a required test missing from the run is INCOMPLETE" || ko "required missing: rc=$rc"
+fixture "$real" --run '^TestDoesNotExist$' ./internal/netguard; rc=$?
+[ $rc -eq 3 ] && ok "a pattern matching no test blocks" || ko "empty selection: rc=$rc"
+
+# 6. a policy-replacing fixture test FAILS (never skips) outside the harness
+if python3 -I "$here/verify_no_egress.py" >/dev/null 2>&1; then
+  echo "n/a: this host is itself isolated, so the outside-the-harness control cannot be shown here"
+else
+  rc=0; (cd "$repo" && go test -json -count=1 -run '^TestNothingIsDialledWithoutPermission$' ./internal/netguard) >"$top/outside.json" 2>&1 || rc=$?
+  verdict="$(python3 -I "$repo/scripts/qualification/classify_gotest.py" "$top/outside.json" TestNothingIsDialledWithoutPermission "$(cd "$repo" && go list ./internal/netguard)" "$rc" | head -n 1)"
+  if [ "$verdict" = FAILED ] && grep -q "no way out" "$top/outside.json"; then ok "a policy-replacing fixture test fails outside the harness"; else ko "outside the harness the fixture test was $verdict"; fi
+fi
 
 [ "$fail" -eq 0 ] && echo "isolation harness tests PASSED" || { echo "isolation harness tests FAILED"; exit 1; }

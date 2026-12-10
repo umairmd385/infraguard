@@ -1,98 +1,154 @@
 #!/usr/bin/env bash
 # Run Go test packages whose fixtures replace the destination policy inside a
 # verified no-egress namespace (M2-0 P2, P2-I02, P2-I03, P2-I06).
-# Usage: run-fixture-tests.sh [-race] PACKAGE...   (e.g. ./internal/netguard)
-# FIXTURE_TEST_ARGS replaces the default "-test.count=1 -test.timeout=600s" (for example
-# "-test.count=20 -test.timeout=40m"); INFRAGUARD_QUALIFY is passed through.
+#
+# Usage: run-fixture-tests.sh [--race] [--count N] [--run REGEX] [--timeout D]
+#                             [--qualify] [--require TEST]... PACKAGE...
+#   --qualify   set INFRAGUARD_QUALIFY=1 for the tests
+#   --require   TEST must be part of the run, execute and pass (never skip)
+#
 # Test binaries are built OUTSIDE (the namespace has no module cache or network);
-# they run on a tmpfs root with only the report directory (a qualified ext4
-# directory, TMPDIR or ~/.cache) and the system certificates bound in. The
-# namespace is verified before anything runs; if it cannot be, nothing runs.
-# Exit: 0 all passed and nothing unexpected skipped; 1 a test failed; 3 BLOCKED
-# (prerequisite missing); 4 REFUSED (the namespace has a way out); 5 INCOMPLETE
-# (a test skipped that is not on the allowed list, e.g. no qualified filesystem).
-set -uo pipefail
+# they run on a tmpfs root holding a copy of the source tree, a bound report
+# directory on ext4 (under TMPDIR or ~/.cache), /usr and the system certificates.
+# The namespace is verified before the root is built and again from inside the
+# finished root. Every setup step must succeed. The list of tests is taken from
+# the binary and every one must run COUNT times; the only skips tolerated are the
+# exact names below, and no environment variable can widen them.
+#
+# Exit: 0 passed; 1 failed (a test, a crash, or inconsistent evidence);
+# 3 BLOCKED (a prerequisite or setup step); 4 REFUSED (a way out observed);
+# 5 INCOMPLETE (unexpected skip, missing or unfinished execution).
+set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-race=""; [ "${1:-}" = "-race" ] && { race="-race"; shift; }
-[ $# -gt 0 ] || { echo "usage: run-fixture-tests.sh [-race] PACKAGE..." >&2; exit 2; }
-# Skips that are intentional (gated qualification tests, child-process helpers).
-allowed_skips="${FIXTURE_ALLOWED_SKIPS:-^(TestQualify|TestCrashHelper|TestCrossProcessHelper|TestConcurrentOSProcessesDoNotCorruptEachOthersRun)}"
-out="${FIXTURE_EVIDENCE_DIR:-$repo/evidence/p2/fixture-tests}"
-mkdir -p "$out"
+classifier="$repo/scripts/qualification/classify_gotest.py"
+blocked() { echo "BLOCKED: $*" >&2; exit 3; }
 
-if ! unshare -Urnm --pid --fork true 2>/dev/null; then
-  echo "BLOCKED: user, network and mount namespaces are unavailable; no fixture test was run" >&2; exit 3
-fi
-for need in ip findmnt go python3; do command -v "$need" >/dev/null || { echo "BLOCKED: $need is not installed" >&2; exit 3; }; done
+race="" count=1 runre="" timeout=600s qualify="" required=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --race) race="-race"; shift ;;
+  --count) count="${2:?--count needs a value}"; shift 2 ;;
+  --run) runre="${2:?--run needs a value}"; shift 2 ;;
+  --timeout) timeout="${2:?--timeout needs a value}"; shift 2 ;;
+  --qualify) qualify=1; shift ;;
+  --require) required+=("${2:?--require needs a value}"); shift 2 ;;
+  -*) echo "unknown option $1" >&2; exit 2 ;;
+  *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "usage: run-fixture-tests.sh [options] PACKAGE..." >&2; exit 2; }
+[[ "$count" =~ ^[1-9][0-9]*$ ]] || { echo "--count must be a positive number" >&2; exit 2; }
+
+# Skips tolerated outside a --require: gated qualification tests that have their
+# own step. Exact names per package.
+allowed_skips() {
+  case "$1" in
+  ./internal/netguard) echo "TestQualifyCancellationRepeated,TestQualifyPackets" ;;
+  *) echo "" ;;
+  esac
+}
+
+out="${FIXTURE_EVIDENCE_DIR:-$repo/evidence/fixture-tests}"
+mkdir -p "$out"
+unshare -Urnm --pid --fork true 2>/dev/null || blocked "user, network, mount and pid namespaces are unavailable; no fixture test was run"
+for need in ip findmnt go python3 tar mount; do command -v "$need" >/dev/null || blocked "$need is not installed"; done
 state="${TMPDIR:-$HOME/.cache}"
-mkdir -p -m 700 "$state"
-reports="$(mktemp -d "$state/ig-fixture.XXXXXX")"
-work="$(mktemp -d)"
-trap 'rm -rf "$work" "$reports"' EXIT
-fstype="$(findmnt -T "$reports" -n -o FSTYPE)"
-if [ "$fstype" != "ext4" ]; then
-  echo "BLOCKED: the report directory is on $fstype, not ext4 (set TMPDIR to a directory on ext4 that only you can write); no fixture test was run" >&2; exit 3
-fi
+mkdir -p -m 700 "$state" || blocked "cannot create $state"
+reports="$(mktemp -d "$state/ig-fixture.XXXXXX")" || blocked "cannot create the report directory"
+work="$(mktemp -d)" || blocked "cannot create a work directory"
+cleanup() { rm -rf -- "${work:?}" "${reports:?}"; }
+trap cleanup EXIT
+fstype="$(findmnt -T "$reports" -n -o FSTYPE)" || blocked "cannot determine the report directory's filesystem"
+[ "$fstype" = ext4 ] || blocked "the report directory is on $fstype, not ext4 (set TMPDIR to a directory on ext4 that only you can write); no fixture test was run"
 
 status=0
+worst() { # keep the most serious: 1 over 5
+  if [ "$1" -eq 1 ] || [ "$status" -eq 0 ]; then status=$1; fi
+}
 for pkg in "$@"; do
-  name="$(echo "$pkg" | tr '/.' '__')"
-  dir="${pkg#./}"  # relative to the repository root
-  import="$(cd "$repo" && go list "$pkg")" || { echo "BLOCKED: cannot resolve $pkg" >&2; exit 3; }
-  (cd "$repo" && CGO_ENABLED=${CGO_ENABLED:-1} go test -c $race -o "$work/$name.test" "$pkg") || { echo "BLOCKED: $pkg did not build" >&2; exit 3; }
-  [ -x "$work/$name.test" ] || { echo "BLOCKED: $pkg has no tests" >&2; exit 3; }
+  name="$(printf '%s' "$pkg" | tr '/.' '__')"
+  dir="${pkg#./}"
+  import="$(cd "$repo" && go list "$pkg")" || blocked "cannot resolve $pkg"
+  (cd "$repo" && go test -c $race -o "$work/$name.test" "$pkg") || blocked "$pkg did not build"
+  [ -x "$work/$name.test" ] || blocked "$pkg has no tests"
+  "$work/$name.test" -test.list "${runre:-.}" >"$work/$name.list" || blocked "cannot list the tests of $pkg"
+  grep -E '^(Test|Fuzz|Example)' "$work/$name.list" >"$work/$name.expected" || blocked "$pkg: no test matches '${runre:-.}'"
+
   # the package's own directory inside a copy of the source tree (some tests read ../..)
-  rm -rf "$work/src"; mkdir -p "$work/src"
-  (cd "$repo" && find . \( -path ./.git -o -path ./evidence -o -path ./bin -o -path '*/.claude-flow' -o -path '*/.swarm' \) -prune -o -type f \( -name '*.go' -o -name go.mod -o -path '*/testdata/*' \) -print0 | tar --null -T - -cf -) | tar -C "$work/src" -xf -
+  src="$work/$name.src"
+  mkdir -p "$src"
+  (cd "$repo" && find . \( -path ./.git -o -path ./evidence -o -path ./bin -o -path '*/.claude-flow' -o -path '*/.swarm' \) -prune -o -type f \( -name '*.go' -o -name go.mod -o -path '*/testdata/*' \) -print0 | tar --null -T - -cf -) | tar -C "$src" -xf - || blocked "cannot copy the source tree"
+
   echo "=== $pkg in a verified no-egress namespace (binary sha256 $(sha256sum "$work/$name.test" | cut -c1-16)...) ==="
+  marker="$work/$name.setup-ok"
+  rc=0
   unshare -Urnm --pid --fork bash -c '
-    here=$1 work=$2 name=$3 dir=$4 reports=$5 race=$6 targs=$7
-    ip link set lo up || { echo "BLOCKED: cannot bring loopback up" >&2; exit 3; }
-    if ! bash "$here/verify-no-egress.sh" >&2; then echo "REFUSED: the namespace has a path out; no test was run" >&2; exit 4; fi
-    root=$work/root; mkdir -p "$root"
+    set -euo pipefail
+    here=$1 work=$2 name=$3 dir=$4 reports=$5 marker=$6 count=$7 runre=$8 timeout=$9 qualify=${10}
+    setup_failed() { echo "BLOCKED: setup step failed (line $1); no test was run" >&2; exit 3; }
+    trap "setup_failed \$LINENO" ERR
+    verify() { # runs the given verifier command; 1 = a way out, anything else nonzero = cannot show isolation
+      local rc=0
+      "$@" >&2 || rc=$?
+      case $rc in
+        0) ;;
+        1) echo "REFUSED: the namespace has a path out; no test was run" >&2; trap - ERR; exit 4 ;;
+        *) echo "BLOCKED: isolation could not be shown; no test was run" >&2; trap - ERR; exit 3 ;;
+      esac
+    }
+    ip link set lo up
+    verify python3 -I "$here/verify_no_egress.py"
+    root=$work/$name.root
+    mkdir -p "$root"
     mount -t tmpfs -o mode=755 none "$root"
-    mkdir -p "$root/proc" "$root/tmp" "$root/etc/ssl" "$root/usr" "$root/dev"
-    mount -t proc proc "$root/proc" || { echo "BLOCKED: cannot mount /proc in a new pid namespace" >&2; exit 3; }
-    mount --bind "$reports" "$root/tmp"; chmod 700 "$root/tmp"
+    mkdir -p "$root/proc" "$root/tmp" "$root/etc/ssl" "$root/usr" "$root/dev" "$root/verify"
+    mount -t proc proc "$root/proc"
+    mount --bind "$reports" "$root/tmp"
+    chmod 700 "$root/tmp"
     mount --bind /etc/ssl "$root/etc/ssl"
-    mount --bind /usr "$root/usr"   # loader, libc (a -race binary is dynamically linked) and ca-certificates
-    for d in lib lib64 bin sbin; do [ -L "/$d" ] && ln -s "$(readlink "/$d")" "$root/$d"; done
-    cp /etc/resolv.conf /etc/hosts "$root/etc/" 2>/dev/null
-    : >"$root/dev/null"; mount --bind /dev/null "$root/dev/null"
-    cp -r "$work/src" "$root/repo"; cp "$work/$name.test" "$root/repo/$dir/t.test"
-    # a probe from inside the finished root: the verifier ran before; run it again over /proc as the test will see it
-    pkgdir=/repo/$dir
-    exec unshare --root="$root" --wd="$pkgdir" "$(command -v env)" -i PATH=/ TMPDIR=/tmp HOME=/tmp ${INFRAGUARD_QUALIFY:+INFRAGUARD_QUALIFY=$INFRAGUARD_QUALIFY} "$pkgdir/t.test" -test.v=test2json $targs
-  ' _ "$here" "$work" "$name" "$dir" "$reports" "$race" "${FIXTURE_TEST_ARGS:--test.count=1 -test.timeout=600s}" 2>"$out/$name.stderr" | (cd "$repo" && go tool test2json -t -p "$import") >"$out/$name.json"
-  rc=${PIPESTATUS[0]}
+    mount --bind /usr "$root/usr"   # loader, libc (a -race binary is dynamically linked), python, ca-certificates
+    for d in lib lib64 bin sbin; do
+      if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$root/$d"; fi
+    done
+    cp /etc/resolv.conf /etc/hosts "$root/etc/"
+    : >"$root/dev/null"
+    mount --bind /dev/null "$root/dev/null"
+    cp -r "$work/$name.src" "$root/repo"
+    cp "$work/$name.test" "$root/repo/$dir/t.test"
+    cp "$here/verify_no_egress.py" "$root/verify/"
+    unsh="$(command -v unshare)"
+    # again, from inside the finished root, with the /proc the tests will see
+    verify "$unsh" --root="$root" --wd=/ /usr/bin/python3 -I /verify/verify_no_egress.py
+    : >"$marker"
+    trap - ERR
+    args=(-test.v=test2json "-test.count=$count" "-test.timeout=$timeout")
+    [ -z "$runre" ] || args+=("-test.run=$runre")
+    vars=(PATH=/ TMPDIR=/tmp HOME=/tmp)
+    [ -z "$qualify" ] || vars+=(INFRAGUARD_QUALIFY=1)
+    exec "$unsh" --root="$root" --wd="/repo/$dir" /usr/bin/env -i "${vars[@]}" "/repo/$dir/t.test" "${args[@]}"
+  ' _ "$here" "$work" "$name" "$dir" "$reports" "$marker" "$count" "$runre" "$timeout" "$qualify" >"$out/$name.raw" 2>"$out/$name.stderr" || rc=$?
   cat "$out/$name.stderr" >&2
-  if [ "$rc" -eq 3 ] || [ "$rc" -eq 4 ]; then echo "exit $rc: the fixture tests did not run" >&2; exit "$rc"; fi
-  # what the stream proves: failures, and skips that are not on the allowed list
-  python3 -I - "$out/$name.json" "$allowed_skips" <<'PYEOF'
-import json, re, sys
-ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
-allowed = re.compile(sys.argv[2])
-top = lambda e: e.get("Test") and "/" not in e["Test"]
-res = {}
-for e in ev:
-    if e.get("Test") and e["Action"] in ("pass", "fail", "skip"):
-        res[e["Test"]] = e["Action"]
-n = {a: sum(1 for t, r in res.items() if r == a and "/" not in t) for a in ("pass", "fail", "skip")}
-bad_skips = sorted(t for t, r in res.items() if r == "skip" and not allowed.match(t.split("/")[0]))
-fails = sorted(t for t, r in res.items() if r == "fail")
-print(f"tests: {n['pass']} passed, {n['fail']} failed, {n['skip']} skipped (top level)")
-for t in fails: print("FAIL:", t)
-for t in bad_skips: print("UNEXPECTED SKIP:", t)
-sys.exit(1 if fails else 5 if bad_skips or not res else 0)
-PYEOF
-  prc=$?
-  [ "$prc" -eq 0 ] || { [ "$status" -eq 1 ] || status=$prc; }
-  [ "$rc" -eq 0 ] || [ "$prc" -ne 0 ] || status=1
+  if [ ! -e "$marker" ]; then
+    echo "the fixture tests of $pkg did not run" >&2
+    [ "$rc" -eq 4 ] && exit 4
+    exit 3
+  fi
+  printf '%s\n' "$rc" >"$out/$name.exit"   # the test binary's own status
+  (cd "$repo" && go tool test2json -t -p "$import") <"$out/$name.raw" >"$out/$name.json" || blocked "the test event converter failed; the run of $pkg proves nothing"
+
+  needed="$(IFS=,; echo "${required[*]-}")"
+  prc=0
+  python3 -I "$classifier" --summary "$out/$name.json" "$import" "$work/$name.expected" "$count" "$rc" "$(allowed_skips "$pkg")" "$needed" || prc=$?
+  case $prc in
+  0) ;;
+  1 | 5) worst "$prc" ;;
+  *) blocked "the accounting of $pkg failed (exit $prc)" ;;
+  esac
 done
 case $status in
-  0) echo "FIXTURE TESTS PASSED" ;;
-  1) echo "FIXTURE TESTS FAILED" ;;
-  5) echo "FIXTURE TESTS INCOMPLETE: a test was skipped that is not on the allowed list" ;;
+0) echo "FIXTURE TESTS PASSED" ;;
+1) echo "FIXTURE TESTS FAILED" ;;
+5) echo "FIXTURE TESTS INCOMPLETE" ;;
 esac
-exit $status
+exit "$status"

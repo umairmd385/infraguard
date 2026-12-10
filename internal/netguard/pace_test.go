@@ -136,6 +136,7 @@ func TestConnectionAndRequestRatesHoldAcrossHandlesAndNames(t *testing.T) { // A
 }
 
 func TestNamesSharingAnAddressShareItsRate(t *testing.T) {
+	requireIsolatedFixture(t)
 	const other = "other.example.com"
 	s := newTarget(t, 1, reply(ok))
 	g, _, h := reaching(t, s)

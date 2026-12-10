@@ -1,40 +1,57 @@
 // Command boundarycheck verifies, structurally, that nothing meant only for
-// fixtures and tests can be reached from the shipped command (M2-0 P2, IG-M2P-07).
+// fixtures and tests can be reached from the shipped command (M2-0 P2, IG-M2P-07,
+// IG-M2-P2-H04, H05).
 //
-// It inspects source (the dependency check is scripts/release/verify-boundary.sh, because
-// ADR-0002 keeps os/exec out of every non-test file); it does not rely on symbol names in a
-// binary (inlining can remove them). It performs no network I/O. Usage:
+// It inspects source for every supported release configuration; the dependency
+// check is scripts/release/verify-boundary.sh, because ADR-0002 keeps os/exec out
+// of every non-test file. It does not rely on symbol names in a binary (inlining
+// can remove them) and performs no network I/O. It is syntactic: reflection,
+// unsafe and wrapper packages are P7. Usage:
 //
 //	boundarycheck [-root DIR]
 //
-// The tools directory (this command and its like) is not part of the shipped
-// command and is not scanned. Exit status 1 and one line per violation on failure.
+// The tools directory is not part of the shipped command and is not scanned.
+// Exit status 1 and one line per violation; 2 if the source inventory could not
+// be completed.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
+type target struct{ goos, goarch string }
+
 type config struct {
-	MainPackage      string   // the shipped command
+	Targets          []target // every supported release configuration, each with and without cgo
 	FixtureTag       string   // the only build tag that may add fixture code
 	ApprovedFixtures []string // the only files the tag may add, relative to the root
-	GuardDir         string   // directory holding the guard
-	GuardType        string   // its struct type
-	OverrideFields   []string // fields a fixture may replace; set only by the constructor in production
-	Constructors     []string // functions allowed to set them
-	Hooks            []string // package variables only tests or the fixture build may assign
+
+	GuardDir        string            // directory holding the guard
+	GuardType       string            // its struct type
+	Constructor     string            // the one function that may build it
+	RunParameter    string            // the authorised run the constructor receives
+	Approved        map[string]string // field values the constructor must use, exactly
+	ResolverVar     string            // the constructor's resolver variable
+	ResolverSources []string          // the only expressions it may be assigned from
+	OverrideFields  []string          // sensitive fields: never assigned in production, gated in tests
+	Gate            string            // the test helper that requires isolation
+
+	HookDir          string
+	Hooks            []string // package variables with inert initialisers; only tests or the fixture build assign them
 	EnvAllowed       []string // production files that may read the environment
 	ForbiddenImports []string
 	ForbiddenEnv     []string // string prefixes that name fixture switches
@@ -43,13 +60,19 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
-		MainPackage:      "./cmd/infraguard",
+		Targets:          []target{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}, {"windows", "amd64"}},
 		FixtureTag:       "infraguard_testchecks",
 		ApprovedFixtures: []string{"internal/cli/checks_testhook.go"},
 		GuardDir:         "internal/netguard",
 		GuardType:        "Guard",
-		OverrideFields:   []string{"permit", "port", "roots"},
-		Constructors:     []string{"open"},
+		Constructor:      "open",
+		RunParameter:     "run",
+		Approved:         map[string]string{"permit": "run.ScopePermitsAll", "port": "443", "resolver": "resolver"},
+		ResolverVar:      "resolver",
+		ResolverSources:  []string{"run.Settings().Resolver", "systemResolver()"},
+		OverrideFields:   []string{"permit", "port", "roots", "resolver"},
+		Gate:             "requireIsolatedFixture",
+		HookDir:          "internal/cli",
 		Hooks:            []string{"during", "duringAudit", "checksFor"},
 		EnvAllowed:       []string{"internal/netguard/guard.go", "cmd/infraguard/main.go"},
 		ForbiddenImports: []string{"testing", "net/http/httptest", "testing/iotest", "testing/fstest", "testing/quick"},
@@ -61,9 +84,10 @@ func defaultConfig() config {
 func main() {
 	root := flag.String("root", ".", "module root")
 	flag.Parse()
-	v, err := Check(*root, defaultConfig())
+	c := defaultConfig()
+	v, err := Check(*root, c)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "boundarycheck:", err)
+		fmt.Fprintln(os.Stderr, "boundarycheck: the source inventory is incomplete:", err)
 		os.Exit(2)
 	}
 	for _, line := range v {
@@ -73,206 +97,372 @@ func main() {
 		fmt.Printf("boundarycheck: %d violation(s)\n", len(v))
 		os.Exit(1)
 	}
-	fmt.Println("boundarycheck: production boundary holds")
+	var names []string
+	for _, t := range c.Targets {
+		names = append(names, t.goos+"/"+t.goarch)
+	}
+	fmt.Println("boundarycheck: production boundary holds for", strings.Join(names, ", "), "(cgo on and off)")
 }
 
-// Check returns every violation found under root, sorted.
+type checker struct {
+	c        config
+	fset     *token.FileSet
+	out      []string
+	literals int            // Guard literals found in the constructor
+	hooks    map[string]int // hook declarations found
+}
+
+// Check returns every violation found under root, sorted. An error means the
+// source inventory could not be completed; that is never a pass.
 func Check(root string, c config) ([]string, error) {
-	var out []string
-	dirs, err := goDirs(root)
+	k := &checker{c: c, fset: token.NewFileSet(), hooks: map[string]int{}}
+	dirs, files, err := goSources(root)
 	if err != nil {
 		return nil, err
 	}
-	production := map[string]bool{} // files in a default build of any supported OS
-	approved := map[string]bool{}
-	for _, f := range c.ApprovedFixtures {
-		approved[f] = true
-	}
+	production, fixtureBuild := map[string]bool{}, map[string]bool{}
 	for _, d := range dirs {
-		def := map[string]bool{}
-		for _, goos := range []string{"linux", "darwin", "windows"} {
-			for _, f := range buildFiles(d, goos, nil) {
-				def[f] = true
-				production[f] = true
-			}
-		}
-		for _, f := range buildFiles(d, "linux", []string{c.FixtureTag}) {
-			if def[f] {
-				continue
-			}
-			rel := relSlash(root, f)
-			if !approved[rel] {
-				out = append(out, fmt.Sprintf("%s: not an approved fixture file, yet the %s build tag adds it", rel, c.FixtureTag))
-			}
-		}
-	}
-	for f := range approved {
-		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
-			continue
-		}
-		if production[filepath.Join(root, f)] {
-			out = append(out, fmt.Sprintf("%s: approved fixture file is not gated by the %s build tag; it is in the production build", f, c.FixtureTag))
-		}
-	}
-	fset := token.NewFileSet()
-	var files []string
-	for f := range production {
-		files = append(files, f)
-	}
-	sort.Strings(files)
-	for _, f := range files {
-		rel := relSlash(root, f)
-		af, err := parser.ParseFile(fset, f, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, inspect(fset, af, rel, c)...)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-func inspect(fset *token.FileSet, af *ast.File, rel string, c config) []string {
-	var out []string
-	at := func(n ast.Node) string { return fmt.Sprintf("%s:%d", rel, fset.Position(n.Pos()).Line) }
-	in := func(list []string, s string) bool {
-		for _, x := range list {
-			if x == s {
-				return true
-			}
-		}
-		return false
-	}
-	for _, im := range af.Imports {
-		p, _ := strconv.Unquote(im.Path.Value)
-		if in(c.ForbiddenImports, p) {
-			out = append(out, fmt.Sprintf("%s: production code imports %s", at(im), p))
-		}
-	}
-	guard := strings.HasPrefix(rel, c.GuardDir+"/")
-	var funcs []string // enclosing function names
-	ast.Inspect(af, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncDecl:
-			if c.FixtureName.MatchString(n.Name.Name) {
-				out = append(out, fmt.Sprintf("%s: fixture-named function %s in production code", at(n), n.Name.Name))
-			}
-			funcs = append(funcs, n.Name.Name)
-			if n.Body != nil {
-				ast.Inspect(n.Body, func(m ast.Node) bool { return walk(m, rel, guard, n.Name.Name, c, at, in, &out) })
-			}
-			funcs = funcs[:len(funcs)-1]
-			return false
-		case *ast.GenDecl:
-			for _, s := range n.Specs {
-				switch s := s.(type) {
-				case *ast.ValueSpec:
-					for _, name := range s.Names {
-						if c.FixtureName.MatchString(name.Name) {
-							out = append(out, fmt.Sprintf("%s: fixture-named variable %s in production code", at(s), name.Name))
-						}
+		for _, t := range c.Targets {
+			for _, cgo := range []bool{false, true} {
+				for tags, into := range map[string]map[string]bool{"": production, c.FixtureTag: fixtureBuild} {
+					found, err := buildFiles(d, t, cgo, tags)
+					if err != nil {
+						return nil, fmt.Errorf("%s for %s/%s: %w", relSlash(root, d), t.goos, t.goarch, err)
 					}
-					for _, v := range s.Values {
-						ast.Inspect(v, func(m ast.Node) bool { return walk(m, rel, guard, "", c, at, in, &out) })
-					}
-				case *ast.TypeSpec:
-					if c.FixtureName.MatchString(s.Name.Name) {
-						out = append(out, fmt.Sprintf("%s: fixture-named type %s in production code", at(s), s.Name.Name))
+					for _, f := range found {
+						into[f] = true
 					}
 				}
 			}
-			return false
 		}
+	}
+	for _, f := range files {
+		rel := relSlash(root, f)
+		approved := slices.Contains(c.ApprovedFixtures, rel)
+		switch {
+		case approved && production[f]:
+			k.out = append(k.out, fmt.Sprintf("%s: approved fixture file is not gated by the %s build tag; it is in the production build", rel, c.FixtureTag))
+		case !approved && !production[f] && fixtureBuild[f]:
+			k.out = append(k.out, fmt.Sprintf("%s: not an approved fixture file, yet the %s build tag adds it", rel, c.FixtureTag))
+		case !production[f] && !fixtureBuild[f]:
+			k.out = append(k.out, fmt.Sprintf("%s: in no supported build configuration, so it was not covered", rel))
+		}
+		// Every file outside the approved fixtures is inspected, built or not.
+		if approved && !production[f] {
+			continue
+		}
+		af, err := parser.ParseFile(k.fset, f, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		k.inspect(af, rel)
+	}
+	if has(root, c.GuardDir) && k.literals != 1 {
+		k.out = append(k.out, fmt.Sprintf("%s: the constructor %s must build exactly one %s literal, found %d", c.GuardDir, c.Constructor, c.GuardType, k.literals))
+	}
+	if has(root, c.HookDir) {
+		for _, h := range c.Hooks {
+			if k.hooks[h] != 1 {
+				k.out = append(k.out, fmt.Sprintf("%s: the test hook %s must be declared exactly once, found %d", c.HookDir, h, k.hooks[h]))
+			}
+		}
+	}
+	if err := k.testGates(root); err != nil {
+		return nil, err
+	}
+	sort.Strings(k.out)
+	return slices.Compact(k.out), nil
+}
+
+func has(root, dir string) bool {
+	_, err := os.Stat(filepath.Join(root, dir))
+	return err == nil
+}
+
+func (k *checker) report(n ast.Node, rel, format string, args ...any) {
+	k.out = append(k.out, fmt.Sprintf("%s:%d: ", rel, k.fset.Position(n.Pos()).Line)+fmt.Sprintf(format, args...))
+}
+
+func (k *checker) inspect(af *ast.File, rel string) {
+	for _, im := range af.Imports {
+		p, _ := strconv.Unquote(im.Path.Value)
+		if slices.Contains(k.c.ForbiddenImports, p) {
+			k.report(im, rel, "production code imports %s", p)
+		}
+	}
+	guard := strings.HasPrefix(rel, k.c.GuardDir+"/")
+	for _, d := range af.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if k.c.FixtureName.MatchString(d.Name.Name) {
+				k.report(d, rel, "fixture-named function %s in production code", d.Name.Name)
+			}
+			constructor := guard && d.Recv == nil && d.Name.Name == k.c.Constructor
+			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, constructor); return true })
+		case *ast.GenDecl:
+			for _, s := range d.Specs {
+				switch s := s.(type) {
+				case *ast.ValueSpec:
+					for i, name := range s.Names {
+						if k.c.FixtureName.MatchString(name.Name) {
+							k.report(s, rel, "fixture-named variable %s in production code", name.Name)
+						}
+						if strings.HasPrefix(rel, k.c.HookDir+"/") && slices.Contains(k.c.Hooks, name.Name) {
+							k.hooks[name.Name]++
+							if i >= len(s.Values) || !inert(s.Values[i]) {
+								k.report(s, rel, "the test hook %s must have an inert initialiser (an empty function, or one that returns nil)", name.Name)
+							}
+						}
+					}
+				case *ast.TypeSpec:
+					if k.c.FixtureName.MatchString(s.Name.Name) {
+						k.report(s, rel, "fixture-named type %s in production code", s.Name.Name)
+					}
+				}
+			}
+			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, false); return true })
+		}
+	}
+	if guard {
+		for _, d := range af.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == k.c.Constructor {
+				k.constructor(fn, rel)
+			}
+		}
+	}
+}
+
+// inert reports whether e is a function literal that does nothing.
+func inert(e ast.Expr) bool {
+	f, ok := e.(*ast.FuncLit)
+	if !ok {
+		return false
+	}
+	if len(f.Body.List) == 0 {
 		return true
-	})
-	return out
+	}
+	r, ok := f.Body.List[0].(*ast.ReturnStmt)
+	return ok && len(f.Body.List) == 1 && len(r.Results) == 1 && types.ExprString(r.Results[0]) == "nil"
 }
 
 var envCalls = map[string]bool{"Getenv": true, "LookupEnv": true, "Environ": true, "ExpandEnv": true, "Expand": true}
 
-func walk(n ast.Node, rel string, guard bool, fn string, c config, at func(ast.Node) string, in func([]string, string) bool, out *[]string) bool {
+func (k *checker) isGuard(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == k.c.GuardType
+}
+
+func (k *checker) walk(n ast.Node, rel string, guard, constructor bool) {
 	switch n := n.(type) {
 	case *ast.BasicLit:
 		if n.Kind == token.STRING {
 			s, _ := strconv.Unquote(n.Value)
-			for _, p := range c.ForbiddenEnv {
+			for _, p := range k.c.ForbiddenEnv {
 				if strings.Contains(s, p) {
-					*out = append(*out, fmt.Sprintf("%s: production code names the fixture switch %q", at(n), s))
+					k.report(n, rel, "production code names the fixture switch %q", s)
 				}
 			}
 		}
-	case *ast.CallExpr:
-		if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "os" && envCalls[sel.Sel.Name] && !in(c.EnvAllowed, rel) {
-				*out = append(*out, fmt.Sprintf("%s: environment read os.%s outside the approved files", at(n), sel.Sel.Name))
-			}
+	case *ast.SelectorExpr:
+		if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "os" && envCalls[n.Sel.Name] && !slices.Contains(k.c.EnvAllowed, rel) {
+			k.report(n, rel, "environment read os.%s outside the approved files", n.Sel.Name)
 		}
 	case *ast.AssignStmt:
 		for _, l := range n.Lhs {
 			switch l := l.(type) {
 			case *ast.Ident:
-				if n.Tok != token.DEFINE && in(c.Hooks, l.Name) {
-					*out = append(*out, fmt.Sprintf("%s: production code assigns the test hook %s", at(n), l.Name))
+				if n.Tok != token.DEFINE && slices.Contains(k.c.Hooks, l.Name) {
+					k.report(n, rel, "production code assigns the test hook %s", l.Name)
 				}
 			case *ast.SelectorExpr:
-				if guard && in(c.OverrideFields, l.Sel.Name) && !in(c.Constructors, fn) {
-					*out = append(*out, fmt.Sprintf("%s: production code sets the fixture override %s outside %v", at(n), l.Sel.Name, c.Constructors))
+				if guard && slices.Contains(k.c.OverrideFields, l.Sel.Name) {
+					k.report(n, rel, "production code assigns the sensitive field %s; only the constructor's literal may set it", l.Sel.Name)
 				}
 			}
 		}
 	case *ast.CompositeLit:
-		if id, ok := n.Type.(*ast.Ident); ok && guard && id.Name == c.GuardType && !in(c.Constructors, fn) {
-			for _, e := range n.Elts {
-				if kv, ok := e.(*ast.KeyValueExpr); ok {
-					if k, ok := kv.Key.(*ast.Ident); ok && in(c.OverrideFields, k.Name) {
-						*out = append(*out, fmt.Sprintf("%s: production code builds a %s with the fixture override %s outside %v", at(n), c.GuardType, k.Name, c.Constructors))
+		if guard && !constructor && k.isGuard(n.Type) {
+			k.report(n, rel, "a %s is built outside the constructor %s", k.c.GuardType, k.c.Constructor)
+		}
+	case *ast.CallExpr:
+		if f, ok := n.Fun.(*ast.Ident); ok && guard && f.Name == "new" && len(n.Args) == 1 && k.isGuard(n.Args[0]) {
+			k.report(n, rel, "a %s is built outside the constructor %s", k.c.GuardType, k.c.Constructor)
+		}
+	case *ast.ValueSpec:
+		if guard && n.Type != nil && k.isGuard(n.Type) {
+			k.report(n, rel, "a %s value is declared outside the constructor", k.c.GuardType)
+		}
+	}
+}
+
+// constructor checks what the one permitted constructor builds.
+func (k *checker) constructor(fn *ast.FuncDecl, rel string) {
+	run := false
+	for _, f := range fn.Type.Params.List {
+		for _, n := range f.Names {
+			run = run || n.Name == k.c.RunParameter
+		}
+	}
+	if !run {
+		k.report(fn, rel, "the constructor does not receive the authorised run as %q", k.c.RunParameter)
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i, l := range n.Lhs {
+				id, ok := l.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if id.Name == k.c.RunParameter {
+					k.report(n, rel, "the constructor replaces the authorised run")
+				}
+				if id.Name == k.c.ResolverVar {
+					rhs := n.Rhs[min(i, len(n.Rhs)-1)]
+					if got := types.ExprString(rhs); !slices.Contains(k.c.ResolverSources, got) {
+						k.report(n, rel, "the resolver is taken from %s, not from the validated configuration path", got)
 					}
 				}
 			}
+		case *ast.CompositeLit:
+			if !k.isGuard(n.Type) {
+				return true
+			}
+			k.literals++
+			set := map[string]string{}
+			for _, e := range n.Elts {
+				kv, ok := e.(*ast.KeyValueExpr)
+				if !ok {
+					k.report(n, rel, "the %s literal must be keyed", k.c.GuardType)
+					return true
+				}
+				set[types.ExprString(kv.Key)] = types.ExprString(kv.Value)
+			}
+			for _, field := range k.c.OverrideFields {
+				got, present := set[field]
+				want, approved := k.c.Approved[field]
+				switch {
+				case approved && got != want:
+					k.report(n, rel, "the constructor must set %s to %s, found %q", field, want, got)
+				case !approved && present:
+					k.report(n, rel, "the constructor must not set %s", field)
+				}
+			}
 		}
-	}
-	return true
+		return true
+	})
 }
 
-func goDirs(root string) ([]string, error) {
-	var dirs []string
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+// testGates requires the isolation gate before every sensitive override in the
+// guard's test files, in the same top-level function.
+func (k *checker) testGates(root string) error {
+	matches, err := filepath.Glob(filepath.Join(root, k.c.GuardDir, "*_test.go"))
+	if err != nil {
+		return err
+	}
+	for _, f := range matches {
+		af, err := parser.ParseFile(k.fset, f, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
+		rel := relSlash(root, f)
+		for _, d := range af.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			gate := token.Pos(0)
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && gate == 0 && types.ExprString(call.Fun) == k.c.Gate {
+					gate = call.Pos()
+				}
+				return true
+			})
+			ungated := func(n ast.Node, field string) {
+				if gate == 0 || n.Pos() < gate {
+					k.report(n, rel, "a test overrides %s without the isolation gate %s before it", field, k.c.Gate)
+				}
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.AssignStmt:
+					for _, l := range n.Lhs {
+						if s, ok := l.(*ast.SelectorExpr); ok && slices.Contains(k.c.OverrideFields, s.Sel.Name) {
+							ungated(n, s.Sel.Name)
+						}
+					}
+				case *ast.CompositeLit:
+					if !k.isGuard(n.Type) {
+						return true
+					}
+					for _, e := range n.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok && slices.Contains(k.c.OverrideFields, types.ExprString(kv.Key)) {
+							ungated(n, types.ExprString(kv.Key))
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return nil
+}
+
+// goSources returns the directories holding Go files and every non-test Go file
+// the toolchain would consider.
+func goSources(root string) (dirs, files []string, err error) {
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		n := d.Name()
 		if d.IsDir() {
-			n := d.Name()
-			if p != root && (strings.HasPrefix(n, ".") || relSlash(root, p) == "tools" || n == "testdata" || n == "vendor" || n == "evidence" || n == "node_modules") {
+			if p != root && (strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") || relSlash(root, p) == "tools" || n == "testdata" || n == "vendor" || n == "evidence" || n == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if strings.HasSuffix(p, ".go") {
-			if dir := filepath.Dir(p); len(dirs) == 0 || dirs[len(dirs)-1] != dir {
-				dirs = append(dirs, dir)
-			}
+		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") {
+			return nil
+		}
+		files = append(files, p)
+		if dir := filepath.Dir(p); !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
 		}
 		return nil
 	})
-	return dirs, err
+	return dirs, files, err
 }
 
-// buildFiles returns the non-test Go files of dir for a target and tags.
-func buildFiles(dir, goos string, tags []string) []string {
-	ctx := build.Default
-	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags, ctx.ToolTags, ctx.ReleaseTags = goos, "amd64", false, tags, nil, nil
-	if goos == "darwin" {
-		ctx.GOARCH = "arm64"
+// buildFiles returns the non-test files of dir that the pinned toolchain builds
+// for a target.
+func buildFiles(dir string, t target, cgo bool, tag string) ([]string, error) {
+	ctx := build.Default // keeps the toolchain's release tags
+	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = t.goos, t.goarch, cgo, nil
+	if tag != "" {
+		ctx.BuildTags = []string{tag}
+	}
+	// tool tags are per architecture: its default feature level and the experiments
+	tools := map[string]string{"amd64": "amd64.v1", "arm64": "arm64.v8.0"}
+	ctx.ToolTags = []string{tools[t.goarch]}
+	for _, x := range build.Default.ToolTags {
+		if strings.HasPrefix(x, "goexperiment.") {
+			ctx.ToolTags = append(ctx.ToolTags, x)
+		}
 	}
 	p, err := ctx.ImportDir(dir, 0)
-	if err != nil && p == nil {
-		return nil
+	var none *build.NoGoError
+	if err != nil && !errors.As(err, &none) {
+		return nil, err
 	}
 	var out []string
-	for _, f := range p.GoFiles {
+	for _, f := range append(append([]string{}, p.GoFiles...), p.CgoFiles...) {
 		out = append(out, filepath.Join(dir, f))
 	}
-	return out
+	if len(p.InvalidGoFiles) > 0 {
+		return nil, fmt.Errorf("unreadable source: %v", p.InvalidGoFiles)
+	}
+	return out, nil
 }
 
 func relSlash(root, p string) string {

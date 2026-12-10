@@ -1,76 +1,221 @@
 #!/usr/bin/env python3
-"""Decide what a `go test -json` stream proves about one required test (IG-Q-01).
+"""Decide what a `go test -json` stream AND the process exit status prove
+(IG-Q-01, IG-M2-P2-H01, H03).
 
-A test that prints "=== RUN" and then "--- SKIP" has proved nothing, and neither has
-a parent that passes while a subtest skips. Only structured events say which.
+Evidence counts only as a complete lifecycle: every execution has its own "run" and
+its own end, the package named by its exact import path has ended after them, and
+the exit status agrees. A skipped execution is never hidden by a later pass.
 
-Usage: classify_gotest.py STREAM.json TEST_NAME [PACKAGE_SUFFIX]
-Prints the status on the first line and a short explanation on the next lines.
-Always exits 0; the caller decides what each status means."""
+Usage: classify_gotest.py STREAM.json TEST_NAME PACKAGES EXIT_STATUS [COUNT]
+PACKAGES is a comma-separated list of exact import paths. Prints the status on the
+first line and an explanation on the second; the caller decides what each means."""
 import json
 import sys
+from collections import namedtuple
 
 PASSED, FAILED, SKIPPED = "PASSED", "FAILED", "SKIPPED"
-NOT_RUN, BUILD_FAILED, INFRA = "NOT_RUN", "BUILD_FAILED", "INFRA"
+NOT_RUN, BUILD_FAILED, TIMEOUT = "NOT_RUN", "BUILD_FAILED", "TIMEOUT"
+CRASHED, INCOMPLETE, INFRA = "CRASHED", "INCOMPLETE", "INFRA"
+ENDS = ("pass", "fail", "skip")
+
+Summary = namedtuple("Summary", "status detail passed failed skipped")
 
 
-def classify(text, name, package_suffix=""):
-    events, text_lines = [], []
+def _parse(text):
+    """Returns (events, truncated). Lines that are not JSON objects are toolchain
+    messages, unless they look like a cut-off event."""
+    events, truncated = [], False
     for line in text.splitlines():
-        if not line.strip():
+        line = line.strip()
+        if not line:
             continue
         try:
             e = json.loads(line)
         except ValueError:
-            text_lines.append(line)  # e.g. a toolchain message printed outside the event stream
+            truncated = truncated or line.startswith('{"')
             continue
-        if isinstance(e, dict):
+        if isinstance(e, dict) and "Action" in e:
             events.append(e)
+    return events, truncated
+
+
+def _abnormal(events, truncated, exit_status):
+    """Why the stream cannot be read as test results at all, or None."""
+    if exit_status == 124:
+        return TIMEOUT, "the process was stopped at its time limit"
     if not events:
         return INFRA, "no go test events were produced"
-
-    output = "".join(str(e.get("Output", "")) for e in events) + "\n".join(text_lines)
-    if any(e.get("Action") == "build-fail" for e in events) or "[build failed]" in output or "[setup failed]" in output:
+    outputs = [str(e.get("Output", "")) for e in events]
+    if any(e["Action"] == "build-fail" for e in events) or any("[build failed]" in o or "[setup failed]" in o for o in outputs):
         return BUILD_FAILED, "the package did not build"
+    for o in outputs:
+        if o.startswith("panic: test timed out"):
+            return TIMEOUT, "go test reported its timeout"
+    for o in outputs:
+        # unindented: the runtime's own report, not a test's log line
+        if o.startswith("panic: ") or o.startswith("fatal error: "):
+            return CRASHED, "the test binary crashed: " + o.strip()[:160]
+    if truncated:
+        return INCOMPLETE, "a test event is cut off"
+    return None
 
-    def in_package(e):
-        return not package_suffix or ("/" + package_suffix + "/") in ("/" + str(e.get("Package", "")) + "/")
 
-    mine = [e for e in events if e.get("Test") and in_package(e) and (e["Test"] == name or e["Test"].startswith(name + "/"))]
-    finals = {"pass", "fail", "skip"}
-    if mine:
-        started = {(e.get("Package"), e["Test"]) for e in mine if e["Action"] == "run"}
-        ended = {(e.get("Package"), e["Test"]) for e in mine if e["Action"] in finals}
-        fails = [e for e in mine if e["Action"] == "fail"]
-        skips = [e for e in mine if e["Action"] == "skip"]
-        if fails:
-            return FAILED, "failed: " + ", ".join(sorted({e["Test"] for e in fails}))
-        if started - ended:
-            return INFRA, "started but never finished: " + ", ".join(sorted(t for _, t in started - ended))
-        if skips:
-            why = [str(e.get("Output", "")).strip() for e in events
-                   if e.get("Test") in {s["Test"] for s in skips} and "SKIP" not in str(e.get("Output", "")) and
-                   str(e.get("Output", "")).strip() and not str(e.get("Output", "")).startswith("===")]
-            return SKIPPED, "skipped: " + ", ".join(sorted({e["Test"] for e in skips})) + (" | " + " / ".join(why[:3]) if why else "")
-        if any(e["Test"] == name and e["Action"] == "pass" for e in mine):
-            return PASSED, "passed"
-        return INFRA, "a subtest ended but the named test never did"
+def _executions(events, wanted):
+    """Per-execution accounting for the (package, test) pairs wanted() accepts.
+    Returns (ended: list of (package, test, action), problems, last_index_by_package)."""
+    open_, ended, problems, last = {}, [], [], {}
+    for i, e in enumerate(events):
+        t, p, a = e.get("Test"), e.get("Package"), e["Action"]
+        if not t or not wanted(p, t):
+            continue
+        key = (p, t)
+        if a == "run":
+            if key in open_:
+                problems.append(f"{t} started again before it ended")
+            open_[key] = i
+        elif a in ENDS:
+            if key not in open_:
+                problems.append(f"{t} ended ({a}) without having started")
+            else:
+                del open_[key]
+            ended.append((p, t, a))
+        else:
+            continue
+        last[p] = i
+    problems += [f"{t} started and never ended" for _, t in open_]
+    return ended, problems, last
 
-    if "no tests to run" in output:
-        return NOT_RUN, "no tests to run"
-    if any(e.get("Action") == "fail" and not e.get("Test") for e in events):
-        return INFRA, "the package failed without a test failing (panic, exit or crash outside the test)"
-    return NOT_RUN, "the named test is not in the output"
+
+def _package_ends(events, last):
+    """The terminal action of each package that ran something, which must come after it."""
+    ends, problems = {}, []
+    for p, i in last.items():
+        after = [e["Action"] for e in events[i + 1:] if e.get("Package") == p and not e.get("Test") and e["Action"] in ENDS]
+        if len(after) != 1:
+            problems.append(f"package {p} has no single end after its tests")
+        else:
+            ends[p] = after[0]
+    return ends, problems
+
+
+def _exit_agrees(failed, ends, exit_status):
+    if failed:
+        if exit_status != 1:
+            return f"a test failed but the exit status is {exit_status}, not 1"
+        if "fail" not in ends.values():
+            return "a test failed but its package did not"
+        return None
+    if exit_status != 0:
+        return f"no test failed but the exit status is {exit_status}"
+    if any(a == "fail" for a in ends.values()):
+        return "the package failed although no test did"
+    return None
+
+
+def classify(text, name, packages, exit_status, count=1):
+    """What the stream proves about one required test, run `count` times."""
+    if not packages:
+        return INFRA, "no expected package was named"
+    events, truncated = _parse(text)
+    bad = _abnormal(events, truncated, exit_status)
+    if bad:
+        return bad
+
+    def wanted(p, t):
+        return p in packages and (t == name or t.startswith(name + "/"))
+
+    ended, problems, last = _executions(events, wanted)
+    if not ended and not problems:
+        if any(e.get("Package") in packages and not e.get("Test") and e["Action"] == "fail" for e in events):
+            return INFRA, "the package failed without running the test"
+        return NOT_RUN, "the named test is not in the output of the expected package"
+    ends, more = _package_ends(events, last)
+    if problems or more:
+        return INCOMPLETE, "; ".join((problems + more)[:3])
+    for p in {p for p, t, _ in ended}:
+        runs = sum(1 for q, t, _ in ended if q == p and t == name)
+        if runs != count:
+            return INCOMPLETE, f"{name} ran {runs} time(s) in {p}, expected {count}"
+    fails = sorted({t for _, t, a in ended if a == "fail"})
+    skips = sorted({t for _, t, a in ended if a == "skip"})
+    disagreement = _exit_agrees(bool(fails), ends, exit_status)
+    if disagreement:
+        return INFRA, disagreement
+    if fails:
+        return FAILED, "failed: " + ", ".join(fails)
+    if skips:
+        why = [str(e.get("Output", "")).strip() for e in events
+               if e.get("Test") in skips and ".go:" in str(e.get("Output", ""))]
+        return SKIPPED, "skipped: " + ", ".join(skips) + (" | " + " / ".join(why[:3]) if why else "")
+    return PASSED, f"passed {count} time(s)"
+
+
+def summarize(text, package, expected, count, exit_status, allowed_skips, required):
+    """What a whole-package run proves: every listed test ran `count` times, no
+    execution failed, and nothing was skipped except the exact names allowed (a
+    required test is never allowed to skip)."""
+    def result(status, detail, ended=()):
+        tops = [a for _, t, a in ended if "/" not in t]
+        return Summary(status, detail, tops.count("pass"), tops.count("fail"), tops.count("skip"))
+
+    events, truncated = _parse(text)
+    bad = _abnormal(events, truncated, exit_status)
+    if bad:
+        return result(*bad)
+    ended, problems, last = _executions(events, lambda p, t: p == package)
+    ends, more = _package_ends(events, last)
+    if not expected:
+        return result(INCOMPLETE, "the list of expected tests is empty", ended)
+    missing = sorted(required - expected)
+    if missing:
+        return result(INCOMPLETE, "required tests are not in this run: " + ", ".join(missing), ended)
+    if problems or more:
+        return result(INCOMPLETE, "; ".join((problems + more)[:3]), ended)
+    for t in sorted(expected):
+        runs = sum(1 for _, u, _ in ended if u == t)
+        if runs != count:
+            return result(INCOMPLETE, f"{t} ran {runs} time(s), expected {count}", ended)
+    fails = sorted({t for _, t, a in ended if a == "fail"})
+    disagreement = _exit_agrees(bool(fails), ends, exit_status)
+    if disagreement:
+        return result(INFRA, disagreement, ended)
+    if fails:
+        return result(FAILED, "failed: " + ", ".join(fails), ended)
+    allowed = allowed_skips - required
+    skips = sorted({t for _, t, a in ended if a == "skip" and t not in allowed})
+    if skips:
+        return result(SKIPPED, "unexpected skips: " + ", ".join(skips), ended)
+    return result(PASSED, f"{len(expected)} tests, {count} execution(s) each", ended)
+
+
+def summary_command(path, package, expected_file, count, exit_status, allowed, required):
+    """--summary mode for the fixture harness. Exit 0 passed, 1 failed, 5 incomplete."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    with open(expected_file, encoding="utf-8") as f:
+        expected = {line.strip() for line in f if line.strip()}
+    names = lambda s: {n for n in s.split(",") if n}
+    r = summarize(text, package, expected, int(count), int(exit_status), names(allowed), names(required))
+    print(f"executions: {r.passed} passed, {r.failed} failed, {r.skipped} skipped "
+          f"(top level; {len(expected)} tests x {count})")
+    print(f"{r.status}: {r.detail}")
+    if r.status == PASSED:
+        return 0
+    return 5 if r.status in (SKIPPED, INCOMPLETE, NOT_RUN) else 1
 
 
 def main(argv):
-    if len(argv) not in (3, 4):
+    if len(argv) == 9 and argv[1] == "--summary":
+        return summary_command(*argv[2:])
+    if len(argv) not in (5, 6):
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[1], encoding="utf-8", errors="replace") as f:
-        status, detail = classify(f.read(), argv[2], argv[3] if len(argv) == 4 else "")
+        text = f.read()
+    status, detail = classify(text, argv[2], {p for p in argv[3].split(",") if p}, int(argv[4]),
+                              int(argv[5]) if len(argv) == 6 else 1)
     print(status)
-    print(detail)
+    print(detail.replace("\n", " "))
     return 0
 
 
