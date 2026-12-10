@@ -94,7 +94,8 @@ jobs:
           # synthetic workload now runs close to Go's default 10m
           # timeout under -race. 20m gives it headroom, no assertion
           # changed.
-          go test -race -count=1 -timeout 40m $(go list ./... | grep -v '/internal/netguard$')
+          pkgs="$(go list ./...)"   # a failing list must fail the step, not shrink the test set
+          go test -race -count=1 -timeout 40m $(printf '%s\n' "$pkgs" | grep -v '/internal/netguard$')
           # internal/netguard fixtures replace the destination policy: no-egress namespace only (M2-0 P2)
           FIXTURE_TEST_ARGS='-test.count=1 -test.timeout=40m' bash scripts/fixture/run-fixture-tests.sh -race ./internal/netguard
 
