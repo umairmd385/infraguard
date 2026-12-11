@@ -35,16 +35,28 @@ that. No interface in the closure may declare `AddEvidence`, `Close`, `Ended`, `
 `Publish`, `Release` or `Resolver`, so none can be reached by type assertion. A test fails
 if the guard gains a method that is on neither list.
 
+## Placement (P8)
+- Nothing outside `internal/checks/` imports a package under it, fixture files included.
+  So no build, the shipped command among them, links a check. Authorised wiring must
+  change this rule explicitly.
+- No type outside the namespace has both `Operations` and `Run` methods (the approved
+  fixture file excepted), so a check cannot be written in `internal/cli` or elsewhere.
+- `engine.Check` is not embedded anywhere outside `engine`.
+- The registry (`docs/CHECK-REGISTRY.md`) refuses at run time an implementation whose
+  type is not from the namespace.
+
 ## Also refused
 Dot imports; `x509.CertPool`, `NewCertPool`, `SystemCertPool`, `SetFallbackRoots`,
 `VerifyOptions` and any method named `Verify` (a zero `VerifyOptions` means system roots);
-`fmt.Print*` and `fmt.Scan*`; `time.LoadLocation`; assigning, or taking the address of,
-another package's variable; `//go:linkname`, `//go:cgo_*`, `//export`; C, C++, assembly,
+`fmt.Print*` and `fmt.Scan*`; `time.LoadLocation`; any write to another package's
+variable (assignment, compound or range assignment, `++`, `--`, `copy`, `delete`,
+`clear`) or taking its address, however deep into it; `//go:linkname`, `//go:cgo_*`, `//export`; C, C++, assembly,
 Fortran, SWIG and `.syso` files.
 
 ## Fails closed
 Exit 2, never a pass: a source file that does not parse, a missing or empty package, a
-symbolic link, a nested module, no `go.mod`.
+symbolic link to a directory anywhere in the module or in any package examined, a nested
+module, a boundary that is used but cannot be inventoried, no `go.mod`.
 
 Every non-test `.go` file is read whatever its build constraints or name suffix, which
 covers every tag, system, architecture and cgo setting without evaluating them.
@@ -53,10 +65,15 @@ covers every tag, system, architecture and cgo setting without evaluating them.
 A development and release rule, not a sandbox. It does not protect against a malicious
 dependency, a changed toolchain or build, or someone who edits the lists.
 - It reads syntax and names, not types. A local variable named like an import can cause a
-  false refusal; a method named `Verify` is refused whatever its type.
+  false refusal; anything named `Verify` selected from anything is refused, `ed25519` and
+  `ecdsa` verification included.
+- A write through a copy (`t := pkg.Slice; t[0] = 1`) or a pointer-receiver method call
+  is not seen.
 - `golang.org/x/net/idna`, `go.mod` replacements and `vendor` are not examined.
 - The insides of `netguard` and `engine` are trusted; only the names a check uses are limited.
-- A check written in `internal/cli`, or against an alias of the contract exported from
-  there, would not be found. The P8 registry must accept checks only from the namespace.
+- The placement rule reads method names; an implementation assembled from function values
+  held by a type in the namespace would pass it.
+- `go.mod` replacements, `vendor` and the sources of approved external dependencies are
+  review matters for M1-Q (IG-M2-P7-L01).
 - Test files are not examined.
 - A check cannot use `crypto/tls` version constants; M2-C needs the numbers or guard constants.

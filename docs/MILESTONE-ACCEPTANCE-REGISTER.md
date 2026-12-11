@@ -527,3 +527,15 @@ Per-stage testing is now targeted (`docs/TEST-STRATEGY.md`). P6 authorised, P7 n
 Independent review of `a90b13b`, `b5c07de`, `98ed6b8` (documentation `09f25b4`): 44/44 checksums, ZIP hash, bundle, source and diff verified; Go tests not run by the reviewer. **P5 ACCEPTED. P6 ACCEPTED. IG-M2-P5-M01 and L01 CLOSED; L02 deferred to M1-Q.** The directory-descriptor lock is accepted with its limitations: advisory; inode, not pathname; replacement by owner or root outside the guarantee; other directories independent; shared target budgets remain a production gate. Split mutation evidence accepted (16 on `b5c07de`, 1 on `98ed6b8`; not a single 17/17 run).
 
 P7 submitted (`docs/M2-P7-CLOSURE.md`, `docs/CHECK-BOUNDARY.md`), candidate `599f49f`, not pushed, no hosted CI. P8 not started. M1-Q mandatory. Production: NO-GO.
+
+## M2-P7 conditionally accepted; P8 authorised (2026-12-11)
+Independent review of `dcaaea8`, `599f49f` (documentation `d56ad18`): 35/35 checksums, ZIP hash, bundle, source and diff verified; Go tests not run by the reviewer. Allowlist architecture accepted in principle.
+
+| Item | Disposition |
+|---|---|
+| IG-M2-P7-H01: not every write form to another package's variable was refused | corrected in `603cf38`; open until the reviewer closes it |
+| IG-M2-P7-M01: a shadowing local name hid a `Verify` selector | corrected in `603cf38`; open |
+| IG-M2-P7-M02: directory ancestry, links and boundary existence | corrected in `603cf38`; open |
+| IG-M2-P7-L01: `go.mod` replacements, vendor, external dependency sources not examined | limitation retained; review at M1-Q |
+
+P8 submitted with the corrections (`docs/M2-P8-CLOSURE.md`, `docs/CHECK-REGISTRY.md`), candidate `194a6ba`, not pushed, no hosted CI. P9 not started. M1-Q mandatory. Production: NO-GO.
