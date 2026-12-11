@@ -76,7 +76,7 @@ func defaultConfig() config {
 		Gate:             "requireIsolatedFixture",
 		capability:       capabilities(),
 		HookDir:          "internal/cli",
-		Hooks:            []string{"during", "duringAudit", "checksFor"},
+		Hooks:            []string{"during", "duringAudit", "checksFor", "expectFor"},
 		EnvAllowed:       []string{"internal/netguard/guard.go", "cmd/infraguard/main.go"},
 		ForbiddenImports: []string{"testing", "net/http/httptest", "testing/iotest", "testing/fstest", "testing/quick"},
 		ForbiddenEnv:     []string{"INFRAGUARD_TEST", "INFRAGUARD_FIXTURE"},

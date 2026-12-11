@@ -14,7 +14,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.1"
+	SchemaVersion = "1.2"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -36,7 +36,7 @@ var ErrReport = errors.New("invalid report")
 var (
 	runID         = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	modules       = []string{"dns", "email", "tls", "http"}
-	notApplicable = []string{"no_mx", "no_https_listener_declared", "asset_kind"}
+	notApplicable = []string{"no_mx", "no_https_listener_declared", "asset_kind"} // 1.0 and 1.1
 	sha256Hex     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 	// Closed vocabularies (M1E-H02): the same sets CONFIG and AUTHZ accept,
@@ -49,6 +49,22 @@ var (
 	minConfs   = []string{"low", "medium", "high"}
 )
 
+// Observation is one member of a check's expected scope and what became of it.
+type Observation struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // observed, incomplete or untested
+	Reason string `json:"reason,omitempty"`
+}
+
+// Observation statuses and completeness (docs/RESULT-CONTRACT.md).
+const (
+	Observed   = "observed"
+	Incomplete = "incomplete"
+	Untested   = "untested"
+	Complete   = "complete"
+	Partial    = "partial"
+)
+
 // Check is one planned check and how it ended.
 type Check struct {
 	ID        string `json:"id"`
@@ -57,6 +73,12 @@ type Check struct {
 	State     State  `json:"state"`
 	Reason    string `json:"reason,omitempty"`
 	Mandatory bool   `json:"mandatory"`
+
+	// Whether the approved procedure completed; empty where no check ran to a
+	// verdict. Untested members mean not every endpoint was covered.
+	Completeness string        `json:"completeness,omitempty"`
+	Sampling     string        `json:"sampling,omitempty"`
+	Observations []Observation `json:"observations,omitempty"`
 }
 
 // Coverage is the conclusive share of applicable checks (ADR-0008).
@@ -115,11 +137,12 @@ func (r Report) Validate() error {
 		!sha256Hex.MatchString(r.TrustStoreSHA256) {
 		return ErrReport
 	}
-	return r.consistent()
+	return r.consistent(true)
 }
 
 // consistent is what every version of the schema requires.
-func (r Report) consistent() error {
+// observed says whether the report carries observation metadata (1.2).
+func (r Report) consistent(observed bool) error {
 	if !runID.MatchString(r.RunID) || r.ToolVersion == "" ||
 		!slices.Contains(activities, r.Activity) || !slices.Contains(networks, r.Network) ||
 		r.Start.IsZero() || r.End.Before(r.Start) ||
@@ -168,6 +191,10 @@ func (r Report) consistent() error {
 			return ErrReport
 		}
 		checks[key] = c.State
+		if observed && !c.ValidObservations() ||
+			!observed && (c.Completeness != "" || c.Sampling != "" || len(c.Observations) > 0) {
+			return ErrReport
+		}
 		switch c.State {
 		case Skipped:
 			if strings.TrimSpace(c.Reason) == "" {
@@ -177,13 +204,13 @@ func (r Report) consistent() error {
 		case Error:
 			broken = true
 		case NotApplicable:
-			if !slices.Contains(notApplicable, c.Reason) {
+			if observed && !NotApplicableFor(c.ID, c.Reason) || !observed && !slices.Contains(notApplicable, c.Reason) {
 				return ErrReport
 			}
 			continue
 		}
 		applicable++
-		if conclusive(c.State) {
+		if conclusive(c.State) && (!observed || c.Completeness == Complete) {
 			concluded++
 		} else if c.Mandatory {
 			mandatoryOpen = true
@@ -232,6 +259,15 @@ func (r Report) consistent() error {
 		evidence += f.evidenceSize()
 		if perCheck[key] > MaxFindingsPerCheck || evidence > MaxEvidenceTotal {
 			return ErrReport
+		}
+	}
+
+	// A confirmed state rests on a finding, unless findings had to be left out.
+	if observed && r.Omitted.Findings == 0 {
+		for _, c := range r.Checks {
+			if (c.State == Fail || c.State == Warning) && perCheck[c.ID+"\x00"+c.Target] == 0 {
+				return ErrReport
+			}
 		}
 	}
 
@@ -429,13 +465,20 @@ func Decode(data []byte) (Report, error) {
 		return Report{}, ErrReport
 	}
 	var err error
-	if minor == "0" {
+	switch minor {
+	case "0":
 		// 1.0 identified no trust snapshot and is not read as if it had.
 		if r.TrustStore != "" && r.TrustStore != "system" || r.TrustStoreSHA256 != "" {
 			return Report{}, ErrReport
 		}
-		err = r.consistent()
-	} else {
+		err = r.consistent(false)
+	case "1":
+		// 1.1 recorded no observations and is given none.
+		if !ValidTrustSource(r.TrustStore) || !sha256Hex.MatchString(r.TrustStoreSHA256) {
+			return Report{}, ErrReport
+		}
+		err = r.consistent(false)
+	default:
 		check := r
 		check.SchemaVersion = SchemaVersion
 		err = check.Validate()
@@ -448,4 +491,7 @@ func Decode(data []byte) (Report, error) {
 
 // NotApplicableReason reports whether code is on the closed list of reasons a
 // check may be NOT_APPLICABLE (ADR-0008).
-func NotApplicableReason(code string) bool { return slices.Contains(notApplicable, code) }
+func NotApplicableReason(code string) bool {
+	_, listed := applicability[code]
+	return listed
+}

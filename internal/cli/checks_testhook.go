@@ -26,16 +26,16 @@ func (testCheck) Operations(name string) []string { return []string{"dns:" + nam
 func (c testCheck) Run(ctx context.Context, _ netguard.Handle, target string) (engine.Result, error) {
 	switch c.mode {
 	case "pass":
-		return engine.Result{State: findings.Pass}, nil
+		return engine.Result{State: findings.Pass, Observations: observed}, nil
 	case "unknown":
-		return engine.Result{State: findings.Unknown}, nil
+		return engine.Result{State: findings.Unknown, Observations: observed}, nil
 	case "panic":
 		panic("test check")
 	case "fail":
 		f, err := findings.New(findings.Input{CheckID: c.id, CheckVersion: "test",
 			Asset: findings.Asset{Kind: "domain", Name: target}, Key: "test", State: findings.Fail,
 			Severity: "high", Confidence: "high", Title: "test", Remediation: findings.Remediation{General: "test"}})
-		return engine.Result{State: findings.Fail, Findings: []findings.Finding{f}}, err
+		return engine.Result{State: findings.Fail, Findings: []findings.Finding{f}, Observations: observed}, err
 	case "hang", "slow-publish":
 		fmt.Fprintln(os.Stderr, "test check waiting")
 		<-ctx.Done()
@@ -44,7 +44,10 @@ func (c testCheck) Run(ctx context.Context, _ netguard.Handle, target string) (e
 	return engine.Result{}, errors.New("test check")
 }
 
+var observed = []findings.Observation{{ID: "fixture", Status: findings.Observed}}
+
 func init() {
+	expectFor = func(planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{"fixture"}} }
 	mode := os.Getenv("INFRAGUARD_TEST_CHECK")
 	checksFor = func(plan []planner.Check) map[string]engine.Check {
 		out := map[string]engine.Check{}

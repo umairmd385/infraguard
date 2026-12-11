@@ -265,7 +265,8 @@ func valid(t *testing.T) Report {
 		Start:   at, End: at.Add(time.Second),
 		Execution: "complete", Outcome: "findings",
 		Coverage: Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
-		Checks:   []Check{{ID: "http.response", Version: "1", Target: "app.example.com", State: Warning, Mandatory: true}},
+		Checks: []Check{{ID: "http.response", Version: "1", Target: "app.example.com", State: Warning, Mandatory: true,
+			Completeness: Complete, Observations: []Observation{{ID: "app.example.com", Status: Observed}}}},
 		Findings: []Finding{finding(t, "http.response", "header:strict-transport-security")},
 	}
 }
@@ -573,14 +574,14 @@ func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
 		t.Fatal(err)
 	}
 	s := string(data)
-	newer := strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"1.7","added_later":true`, 1)
+	newer := strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1.7","added_later":true`, 1)
 	if _, err := Decode([]byte(newer)); err != nil {
 		t.Errorf("newer minor refused: %v", err)
 	}
 	for name, doc := range map[string]string{
-		"newer major": strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"2.0"`, 1),
-		"older major": strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"0.9"`, 1),
-		"no version":  strings.Replace(s, `"schema_version":"1.1",`, "", 1),
+		"newer major": strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"2.0"`, 1),
+		"older major": strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"0.9"`, 1),
+		"no version":  strings.Replace(s, `"schema_version":"1.2",`, "", 1),
 		"garbage":     "{",
 		"two values":  s + s,
 		"too large":   s + strings.Repeat(" ", MaxReport),
@@ -739,11 +740,15 @@ func TestDecodeAcceptsMaximumSizedLegitimateReport(t *testing.T) {
 	r.Findings = nil
 	r.Outcome = "no_findings"
 	r.Checks = make([]Check, 0, maxChecks)
+	var scope []Observation // the most each check may carry
+	for i := range MaxObservations {
+		scope = append(scope, Observation{ID: "192.0.2." + strconv.Itoa(i), Status: Observed})
+	}
 	for i := 0; i < maxChecks; i++ {
 		r.Checks = append(r.Checks, Check{
 			ID: "bulk.check", Version: "1",
 			Target: "host" + strconv.Itoa(i) + ".example.com",
-			State:  Pass, Mandatory: true,
+			State:  Pass, Mandatory: true, Completeness: Complete, Observations: scope,
 		})
 	}
 	r.Coverage = Coverage{Status: "sufficient", Conclusive: maxChecks, Applicable: maxChecks, Ratio: 1}

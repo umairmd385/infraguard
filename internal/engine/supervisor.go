@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,9 +38,14 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
-	now       func() time.Time            // nil: the clock; replaced only by tests
-	watchHook func()                      // nil; tests hold the guard watcher here before it aborts
-	handleErr func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
+	now        func() time.Time            // nil: the clock; replaced only by tests
+	watchHook  func()                      // nil; tests hold the guard watcher here before it aborts
+	handleErr  func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
+	unfinished func(netguard.Handle) bool  // nil: Handle.Unfinished; replaced only by tests
+
+	// Expect gives the scope of a planned check. Without it, or where it gives
+	// nil, nothing is complete.
+	Expect func(planner.Check) *Scope
 
 	mu        sync.Mutex
 	collector findings.Collector
@@ -186,12 +192,14 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	case s.handleFailed(h):
 		// ADR-0011: a refusal fails the check, even if the check ignored it.
 		return end(findings.Error, "refused")
-	case r.err != nil:
+	case r.err != nil && len(r.result.Findings) == 0:
 		return end(findings.Error, "failed")
-	case !s.accept(p, r.result):
+	}
+	graded, ok := s.grade(c, r.result, r.err != nil || s.handleUnfinished(h))
+	if !ok || !s.accept(p, r.result) {
 		return end(findings.Error, "invalid_result")
 	}
-	return end(r.result.State, r.result.Reason)
+	return graded
 }
 
 // guardEnded reads the guard's notification directly. The watcher interrupts
@@ -212,6 +220,73 @@ func (s *Supervisor) handleFailed(h netguard.Handle) bool {
 		read = s.handleErr
 	}
 	return read(h) != nil
+}
+
+func (s *Supervisor) handleUnfinished(h netguard.Handle) bool {
+	if s.unfinished != nil {
+		return s.unfinished(h)
+	}
+	return h.Unfinished()
+}
+
+// grade decides completeness from the expected scope, what the check reported of
+// it and whether anything under its handle was left unfinished. The check does
+// not grade itself (IG-M2P-R2-05). false is a result that contradicts itself or
+// the scope; none of its findings are then kept.
+func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check, bool) {
+	var scope *Scope
+	if s.Expect != nil {
+		scope = s.Expect(planner.Check{ID: c.ID, Target: c.Target, Mandatory: c.Mandatory})
+	}
+	c.State, c.Reason = r.State, r.Reason
+	if !findings.ValidReason(r.Reason) {
+		return c, false
+	}
+	if r.State == findings.NotApplicable {
+		return c, !cut && scope != nil && scope.NotApplicable == r.Reason &&
+			findings.NotApplicableFor(c.ID, r.Reason) && len(r.Observations) == 0
+	}
+	if !findings.Verdict(r.State) {
+		return c, false
+	}
+	c.Completeness = findings.Partial
+	if scope == nil {
+		// Nothing says what had to be observed: no pass, and nothing complete.
+		if r.State == findings.Pass {
+			c.State, c.Reason = findings.Unknown, "scope_unavailable"
+		}
+		return c, len(r.Observations) == 0
+	}
+	if len(scope.Expected) == 0 || len(scope.Expected)+len(scope.Untested) > findings.MaxObservations {
+		return c, false
+	}
+	reported := map[string]findings.Observation{}
+	for _, o := range r.Observations {
+		_, twice := reported[o.ID]
+		if twice || !slices.Contains(scope.Expected, o.ID) || o.Status != findings.Observed && o.Status != findings.Incomplete {
+			return c, false
+		}
+		reported[o.ID] = o
+	}
+	gaps := 0
+	for _, id := range scope.Expected {
+		o, ok := reported[id]
+		if !ok {
+			o = findings.Observation{ID: id, Status: findings.Incomplete, Reason: "unreported"}
+		}
+		if o.Status == findings.Incomplete {
+			gaps++
+		}
+		c.Observations = append(c.Observations, o)
+	}
+	for _, id := range scope.Untested {
+		c.Observations = append(c.Observations, findings.Observation{ID: id, Status: findings.Untested, Reason: "sampling"})
+	}
+	c.Sampling = scope.Sampling
+	if gaps == 0 && !cut {
+		c.Completeness = findings.Complete
+	}
+	return c, c.ValidObservations() // refuses a PASS that is not complete
 }
 
 // expired reads the deadline against the clock.

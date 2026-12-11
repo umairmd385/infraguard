@@ -22,4 +22,6 @@ type Result struct {
 	State    findings.State
 	Reason   string
 	Findings []findings.Finding
+	// Observations says what became of each member of the expected scope.
+	Observations []findings.Observation
 }

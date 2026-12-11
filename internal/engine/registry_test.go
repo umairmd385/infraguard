@@ -93,3 +93,32 @@ func TestOptionalChecksCannotHideAnUnimplementedMandatoryOne(t *testing.T) {
 		}
 	}
 }
+
+// IG-M2-P8-L01: every kind of nil value is no implementation.
+type (
+	nilMap   map[string]string
+	nilSlice []string
+	nilFunc  func()
+	nilChan  chan int
+)
+
+func (nilMap) Version() string                                                { return "1" }
+func (nilMap) Operations(string) []string                                     { return nil }
+func (nilMap) Run(context.Context, netguard.Handle, string) (Result, error)   { return Result{}, nil }
+func (nilSlice) Version() string                                              { return "1" }
+func (nilSlice) Operations(string) []string                                   { return nil }
+func (nilSlice) Run(context.Context, netguard.Handle, string) (Result, error) { return Result{}, nil }
+func (nilFunc) Version() string                                               { return "1" }
+func (nilFunc) Operations(string) []string                                    { return nil }
+func (nilFunc) Run(context.Context, netguard.Handle, string) (Result, error)  { return Result{}, nil }
+func (nilChan) Version() string                                               { return "1" }
+func (nilChan) Operations(string) []string                                    { return nil }
+func (nilChan) Run(context.Context, netguard.Handle, string) (Result, error)  { return Result{}, nil }
+
+func TestNamedNilValuesAreRefused(t *testing.T) {
+	for name, c := range map[string]Check{"map": nilMap(nil), "slice": nilSlice(nil), "func": nilFunc(nil), "chan": nilChan(nil)} {
+		if _, err := newRegistry(here, []Registration{{"dns.caa", c}}); !errors.Is(err, ErrRegistration) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

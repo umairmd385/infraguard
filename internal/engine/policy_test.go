@@ -13,9 +13,12 @@ func check(id string, s findings.State, mandatory bool) findings.Check {
 	c := findings.Check{ID: id, Target: "app.example.com", State: s, Mandatory: mandatory}
 	switch s {
 	case findings.NotApplicable:
-		c.Reason = "no_mx"
+		c.Reason = "asset_kind"
 	case findings.Skipped:
 		c.Reason = "not_implemented"
+	}
+	if findings.Verdict(s) { // from a completed procedure
+		c.Completeness, c.Observations = findings.Complete, []findings.Observation{{ID: "one", Status: findings.Observed}}
 	}
 	return c
 }
@@ -87,14 +90,32 @@ func TestEverySummaryIsAValidReport(t *testing.T) {
 		for _, ratio := range []float64{0, 0.5, 1} {
 			for _, aborted := range []bool{false, true} {
 				for _, omitted := range []findings.Omitted{{}, {Findings: 1}, {Evidence: 1}} {
-					s := Summarise(Results{Checks: checks, MinRatio: ratio, Aborted: aborted, Omitted: omitted})
+					var behind []findings.Finding // what each FAIL and WARNING rests on
+					for _, c := range checks {
+						if c.State == findings.Fail || c.State == findings.Warning {
+							f := found(t, c.ID, c.Target, "k")
+							if c.State == findings.Warning {
+								var err error
+								if f, err = findings.New(findings.Input{CheckID: c.ID, CheckVersion: "1", Asset: f.Asset, Key: "k",
+									State: findings.Warning, Severity: "low", Confidence: "high", Title: "t",
+									Remediation: findings.Remediation{General: "g"}}); err != nil {
+									t.Fatal(err)
+								}
+							}
+							behind = append(behind, f)
+						}
+					}
+					if len(behind) == 2 && behind[0].CheckID == behind[1].CheckID {
+						behind = behind[:1] // the same check listed twice is not a valid report
+					}
+					s := Summarise(Results{Checks: checks, Findings: behind, MinRatio: ratio, Aborted: aborted, Omitted: omitted})
 					r := findings.Report{
 						SchemaVersion: findings.SchemaVersion, ToolVersion: "t", RunID: strings.Repeat("a", 32),
 						Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"},
 						TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("1", 64),
 						Digests: map[string]string{"config": strings.Repeat("a", 64)},
 						Policy:  findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: ratio},
-						Start:   time.Unix(1, 0), End: time.Unix(2, 0), Checks: checks, Omitted: omitted,
+						Start:   time.Unix(1, 0), End: time.Unix(2, 0), Checks: checks, Omitted: omitted, Findings: behind,
 						Execution: s.Execution, Outcome: s.Outcome, Coverage: s.Coverage,
 					}
 					if err := r.Validate(); err != nil {

@@ -83,6 +83,27 @@ type Guard struct {
 	answers map[string]Answer // first answer per name and type; guarded by mu
 }
 
+// Unfinished reports whether any operation under the handle did not finish:
+// refused, failed, abandoned or unrecorded. What such an operation would have
+// observed is unknown, whatever the check says. Nothing clears it.
+func (h Handle) Unfinished() bool {
+	if h.h == nil {
+		return true
+	}
+	h.h.guard.mu.Lock()
+	defer h.h.guard.mu.Unlock()
+	return h.h.unfinished
+}
+
+// note marks the handle if *err is a failure; deferred by every operation.
+func (h Handle) note(err *error) {
+	if *err != nil && h.h != nil {
+		h.h.guard.mu.Lock()
+		defer h.h.guard.mu.Unlock()
+		h.h.unfinished = true
+	}
+}
+
 // Handle permits one check on one asset to perform declared operations. The
 // zero value permits nothing.
 type Handle struct{ h *handle }
@@ -94,6 +115,7 @@ type handle struct {
 	ctx          context.Context // ends with the guard, the deadline, release or failure
 	cancel       context.CancelFunc
 	failed       error // guarded by Guard.mu
+	unfinished   bool  // guarded by Guard.mu
 	guard        *Guard
 }
 
@@ -359,8 +381,9 @@ func (g *Guard) use(h Handle, op string) error {
 // perform runs one network action in the required order: handle, run and
 // storage healthy; intent recorded durably; act under a context that every one
 // of them can cancel; and release the result only if all still holds.
-func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action func(context.Context) (T, error)) (T, error) {
+func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action func(context.Context) (T, error)) (_ T, failed error) {
 	var zero T
+	defer h.note(&failed)
 	// Health first, so a closed guard or ended run is reported as such.
 	if err := g.healthy(); err != nil {
 		return zero, err

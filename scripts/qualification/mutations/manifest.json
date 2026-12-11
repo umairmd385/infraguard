@@ -2949,6 +2949,215 @@
       "detecting_test": "TestChecksAreImplementedAndLinkedOnlyWhereAllowed",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "no longer holds: the check contract is not embedded"
+    },
+    {
+      "id": "P9-UNFINISHED",
+      "milestone": "M2-0-P9",
+      "invariant": "an unfinished operation makes the check partial",
+      "file": "internal/engine/supervisor.go",
+      "original": "if gaps == 0 && !cut {",
+      "mutated": "if gaps == 0 {",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unfinished operation makes the check partial"
+    },
+    {
+      "id": "P9-MISSING",
+      "milestone": "M2-0-P9",
+      "invariant": "a missing observation is incomplete",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\tif o.Status == findings.Incomplete {\n\t\t\tgaps++",
+      "mutated": "\t\tif o.Status == findings.Incomplete && o.Reason != \"unreported\" {\n\t\t\tgaps++",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a missing observation is incomplete"
+    },
+    {
+      "id": "P9-UNEXPECTED",
+      "milestone": "M2-0-P9",
+      "invariant": "an unexpected or repeated observation is refused",
+      "file": "internal/engine/supervisor.go",
+      "original": "if twice || !slices.Contains(scope.Expected, o.ID) ||",
+      "mutated": "if",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unexpected or repeated observation is refused"
+    },
+    {
+      "id": "P9-NOSCOPE",
+      "milestone": "M2-0-P9",
+      "invariant": "without a scope there is no pass",
+      "file": "internal/engine/supervisor.go",
+      "original": "c.State, c.Reason = findings.Unknown, \"scope_unavailable\"",
+      "mutated": "c.Reason = \"scope_unavailable\"",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: without a scope there is no pass"
+    },
+    {
+      "id": "P9-FINDINGS-SURVIVE",
+      "milestone": "M2-0-P9",
+      "invariant": "findings survive a failed observation",
+      "file": "internal/engine/supervisor.go",
+      "original": "case r.err != nil && len(r.result.Findings) == 0:",
+      "mutated": "case r.err != nil:",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: findings survive a failed observation"
+    },
+    {
+      "id": "P9-REASON",
+      "milestone": "M2-0-P9",
+      "invariant": "a check's reason is a code",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !findings.ValidReason(r.Reason) {",
+      "mutated": "if !findings.ValidReason(r.Reason) && false {",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a check's reason is a code"
+    },
+    {
+      "id": "P9-NA-SUPPORT",
+      "milestone": "M2-0-P9",
+      "invariant": "non-applicability needs independent support",
+      "file": "internal/engine/supervisor.go",
+      "original": "scope != nil && scope.NotApplicable == r.Reason &&",
+      "mutated": "",
+      "detecting_test": "TestNonApplicabilityNeedsAnIndependentReasonForThatCheck",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: non-applicability needs independent support"
+    },
+    {
+      "id": "P9-NA-CHECK",
+      "milestone": "M2-0-P9",
+      "invariant": "a reason applies only to its own checks",
+      "file": "internal/findings/observation.go",
+      "original": "return listed && (checks == nil || slices.Contains(checks, checkID))",
+      "mutated": "return listed && (checks == nil || checkID != \"\")",
+      "detecting_test": "TestNonApplicabilityNeedsAnIndependentReasonForThatCheck",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a reason applies only to its own checks"
+    },
+    {
+      "id": "P9-CONCLUSIVE",
+      "milestone": "M2-0-P9",
+      "invariant": "a partial result is not conclusive",
+      "file": "internal/findings/observation.go",
+      "original": "return conclusive(c.State) && c.Completeness == Complete }",
+      "mutated": "return conclusive(c.State) }",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a partial result is not conclusive"
+    },
+    {
+      "id": "P9-MANDATORY",
+      "milestone": "M2-0-P9",
+      "invariant": "a partial mandatory check leaves coverage insufficient",
+      "file": "internal/engine/policy.go",
+      "original": "\t\t\t\tmandatoryOpen = mandatoryOpen || check.Mandatory\n\t\t\t}\n\t\tcase findings.NotApplicable:",
+      "mutated": "\t\t\t}\n\t\tcase findings.NotApplicable:",
+      "detecting_test": "TestPartialMandatoryCheckForcesInsufficientCoverage",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a partial mandatory check leaves coverage insufficient"
+    },
+    {
+      "id": "P9-PARTIAL-PASS",
+      "milestone": "M2-0-P9",
+      "invariant": "a partial result is never a pass",
+      "file": "internal/findings/observation.go",
+      "original": "return c.State != Pass",
+      "mutated": "return true",
+      "detecting_test": "TestSupervisorGradesCompleteness",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a partial result is never a pass"
+    },
+    {
+      "id": "P9-REPORT-COVERAGE",
+      "milestone": "M2-0-P9",
+      "invariant": "a stored report cannot count a partial result",
+      "file": "internal/findings/report.go",
+      "original": "if conclusive(c.State) && (!observed || c.Completeness == Complete) {",
+      "mutated": "if conclusive(c.State) {",
+      "detecting_test": "TestReportRefusesContradictoryObservationMetadata",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a stored report cannot count a partial result"
+    },
+    {
+      "id": "P9-REPORT-VALID",
+      "milestone": "M2-0-P9",
+      "invariant": "a report's observation metadata is validated",
+      "file": "internal/findings/report.go",
+      "original": "if observed && !c.ValidObservations() ||",
+      "mutated": "if",
+      "detecting_test": "TestReportRefusesContradictoryObservationMetadata",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report's observation metadata is validated"
+    },
+    {
+      "id": "P9-REPORT-FINDING",
+      "milestone": "M2-0-P9",
+      "invariant": "a confirmed state rests on a finding",
+      "file": "internal/findings/report.go",
+      "original": "&& perCheck[c.ID+\"\\x00\"+c.Target] == 0 {",
+      "mutated": "&& false {",
+      "detecting_test": "TestReportRefusesContradictoryObservationMetadata",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a confirmed state rests on a finding"
+    },
+    {
+      "id": "P9-LEGACY",
+      "milestone": "M2-0-P9",
+      "invariant": "a legacy report claims no completeness",
+      "file": "internal/findings/report.go",
+      "original": "!observed && (c.Completeness != \"\" || c.Sampling != \"\" || len(c.Observations) > 0) {",
+      "mutated": "!observed && false {",
+      "detecting_test": "TestLegacyReportsHaveNoObservationClaims",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a legacy report claims no completeness"
+    },
+    {
+      "id": "P9-SAMPLING",
+      "milestone": "M2-0-P9",
+      "invariant": "sampling follows an approved policy",
+      "file": "internal/findings/observation.go",
+      "original": "c.Sampling != \"\" && !slices.Contains(samplingFor[c.Sampling], c.ID) {",
+      "mutated": "false {",
+      "detecting_test": "TestReportRefusesContradictoryObservationMetadata",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: sampling follows an approved policy"
+    },
+    {
+      "id": "P9-HANDLE",
+      "milestone": "M2-0-P9",
+      "invariant": "a failed operation marks its handle",
+      "file": "internal/netguard/guard.go",
+      "original": "\t\th.h.unfinished = true\n",
+      "mutated": "",
+      "detecting_test": "TestAnOperationThatDoesNotFinishMarksItsHandle",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failed operation marks its handle"
+    },
+    {
+      "id": "P9-ADDRESSES",
+      "milestone": "M2-0-P9",
+      "invariant": "a refused destination marks the handle",
+      "file": "internal/netguard/resolve.go",
+      "original": "\tdefer h.note(&failed)\n",
+      "mutated": "",
+      "detecting_test": "TestARefusedDestinationMarksItsHandle",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a refused destination marks the handle"
+    },
+    {
+      "id": "P9-NIL",
+      "milestone": "M2-0-P9",
+      "invariant": "a named nil value is no implementation",
+      "file": "internal/engine/registry.go",
+      "original": "\t\tcase reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,",
+      "mutated": "\t\tcase reflect.Interface,",
+      "detecting_test": "TestNamedNilValuesAreRefused",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a named nil value is no implementation"
     }
   ]
 }

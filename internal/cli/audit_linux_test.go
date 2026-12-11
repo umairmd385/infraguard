@@ -24,13 +24,18 @@ type stub func(context.Context) (engine.Result, error)
 func (stub) Version() string                 { return "1" }
 func (stub) Operations(name string) []string { return []string{"dns:" + name + ":A"} }
 func (f stub) Run(ctx context.Context, _ netguard.Handle, _ string) (engine.Result, error) {
-	return f(ctx)
+	r, err := f(ctx)
+	if r.Observations == nil && findings.Verdict(r.State) {
+		r.Observations = []findings.Observation{{ID: "one", Status: findings.Observed}}
+	}
+	return r, err
 }
 
 func useChecks(t *testing.T, f stub) {
 	t.Helper()
-	old, oldDuring, oldAudit := checksFor, during, duringAudit
-	t.Cleanup(func() { checksFor, during, duringAudit = old, oldDuring, oldAudit })
+	old, oldDuring, oldAudit, oldExpect := checksFor, during, duringAudit, expectFor
+	t.Cleanup(func() { checksFor, during, duringAudit, expectFor = old, oldDuring, oldAudit, oldExpect })
+	expectFor = func(planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{"one"}} }
 	checksFor = func(plan []planner.Check) map[string]engine.Check {
 		out := map[string]engine.Check{}
 		for _, c := range plan {

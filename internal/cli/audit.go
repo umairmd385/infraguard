@@ -26,6 +26,10 @@ import (
 // the infraguard_testchecks build replaces it.
 var checksFor = func([]planner.Check) map[string]engine.Check { return nil }
 
+// expectFor supplies the scope of a planned check. This build knows none, so
+// nothing can be complete.
+var expectFor = func(planner.Check) *engine.Scope { return nil }
+
 // audit runs the plan under supervision and publishes what happened.
 func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	start := time.Now()
@@ -76,7 +80,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	defer guard.Close()
 	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
 
-	supervisor := &engine.Supervisor{Guard: guard, Checks: checks,
+	supervisor := &engine.Supervisor{Guard: guard, Checks: checks, Expect: expectFor,
 		Concurrency: settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
 	got, err := supervisor.Run(ctx, plan)
 	if err != nil {

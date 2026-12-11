@@ -45,9 +45,25 @@ type fake func(ctx context.Context, target string) (Result, error)
 
 func (fake) Version() string              { return "1" }
 func (fake) Operations(t string) []string { return []string{"dns:" + t + ":A"} }
-func (f fake) Run(ctx context.Context, _ netguard.Handle, target string) (Result, error) {
+func (f fake) run(ctx context.Context, _ netguard.Handle, target string) (Result, error) {
 	return f(ctx, target)
 }
+
+// Run reports the one expected observation unless the check said something of
+// the scope itself.
+func (f fake) Run(ctx context.Context, h netguard.Handle, target string) (Result, error) {
+	r, err := f.run(ctx, h, target)
+	return observedOne(r), err
+}
+
+func observedOne(r Result) Result {
+	if r.Observations == nil && findings.Verdict(r.State) {
+		r.Observations = []findings.Observation{{ID: "one", Status: findings.Observed}}
+	}
+	return r
+}
+
+func oneMember(planner.Check) *Scope { return &Scope{Expected: []string{"one"}} }
 
 func passing(context.Context, string) (Result, error) { return Result{State: findings.Pass}, nil }
 
@@ -74,7 +90,8 @@ func supervisor(checks map[string]Check) (*Supervisor, *fakeGuard) {
 	g := &fakeGuard{}
 	// The fake's handles are zero values, which the real method calls failed.
 	healthy := func(netguard.Handle) error { return nil }
-	return &Supervisor{Guard: g, Checks: checks, Concurrency: 2, CheckTimeout: time.Second, handleErr: healthy}, g
+	return &Supervisor{Guard: g, Checks: checks, Concurrency: 2, CheckTimeout: time.Second, handleErr: healthy,
+		Expect: oneMember, unfinished: func(netguard.Handle) bool { return false }}, g
 }
 
 func states(r Results) []string {
@@ -92,7 +109,7 @@ func TestEveryPlannedCheckIsAccountedFor(t *testing.T) {
 		"pass":  fake(passing),
 		"error": fake(func(context.Context, string) (Result, error) { return Result{State: findings.Pass}, errors.New("x") }),
 		"na": fake(func(context.Context, string) (Result, error) {
-			return Result{State: findings.NotApplicable, Reason: "no_mx"}, nil
+			return Result{State: findings.NotApplicable, Reason: "asset_kind"}, nil
 		}),
 		"badna": fake(func(context.Context, string) (Result, error) {
 			return Result{State: findings.NotApplicable, Reason: "timed out"}, nil
@@ -109,8 +126,14 @@ func TestEveryPlannedCheckIsAccountedFor(t *testing.T) {
 			return Result{State: findings.Pass, Findings: []findings.Finding{bad}}, nil
 		}),
 	})
+	s.Expect = func(c planner.Check) *Scope {
+		if c.ID == "na" { // established outside the check
+			return &Scope{NotApplicable: "asset_kind"}
+		}
+		return oneMember(c)
+	}
 	got, err := s.Run(context.Background(), planned("pass", "error", "na", "badna", "skip", "zero", "nofind", "foreign", "onpass", "absent"))
-	want := []string{"pass=PASS ", "error=ERROR failed", "na=NOT_APPLICABLE no_mx", "badna=ERROR invalid_result",
+	want := []string{"pass=PASS ", "error=ERROR failed", "na=NOT_APPLICABLE asset_kind", "badna=ERROR invalid_result",
 		"skip=ERROR invalid_result", "zero=ERROR invalid_result", "nofind=ERROR invalid_result",
 		"foreign=ERROR invalid_result", "onpass=ERROR invalid_result", "absent=SKIPPED not_implemented"}
 	if err != nil || !slices.Equal(states(got), want) || got.Internal || got.Aborted || len(got.Findings) != 0 {

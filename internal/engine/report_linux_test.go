@@ -28,14 +28,19 @@ type says func(target string) engine.Result
 func (says) Version() string                 { return "1" }
 func (says) Operations(name string) []string { return []string{"dns:" + name + ":A"} }
 func (f says) Run(_ context.Context, _ netguard.Handle, name string) (engine.Result, error) {
-	return f(name), nil
+	r := f(name)
+	r.Observations = []findings.Observation{{ID: name, Status: findings.Observed}}
+	return r, nil
 }
+
+// itsName expects each check to observe its own target.
+func itsName(c planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{c.Target}} }
 
 func pass(string) engine.Result { return engine.Result{State: findings.Pass} }
 
 func (r *real) assemble(t *testing.T, check engine.Check) (findings.Report, engine.Summary) {
 	t.Helper()
-	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second}
+	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second, Expect: itsName}
 	if check != nil {
 		s.Checks = map[string]engine.Check{"dns.resolution": check}
 	}
@@ -119,7 +124,7 @@ func TestPublishedReportVerifies(t *testing.T) {
 // report claims nothing for the rest.
 func TestOneImplementedCheckIsNotSuccess(t *testing.T) {
 	r := open(t, time.Now().Add(time.Hour))
-	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
+	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second, Expect: itsName,
 		Checks: map[string]engine.Check{"dns.resolution": says(pass)}}
 	got, err := s.Run(r.run.Context(), planner.Build(r.run).Checks)
 	if err != nil {

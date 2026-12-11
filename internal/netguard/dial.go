@@ -166,7 +166,8 @@ func exchange(ctx context.Context, conn io.ReadWriter, request action, host stri
 
 // reachable checks, before anything is dialled, that the handle grants every
 // operation involved and that addr is one pinned for its asset.
-func (g *Guard) reachable(ctx context.Context, h Handle, addr netip.Addr, ops ...string) error {
+func (g *Guard) reachable(ctx context.Context, h Handle, addr netip.Addr, ops ...string) (failed error) {
+	defer h.note(&failed)
 	if err := g.healthy(); err != nil {
 		return err
 	}

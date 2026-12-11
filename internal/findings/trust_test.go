@@ -9,7 +9,7 @@ import (
 
 // M2-0 P5: from schema 1.1 a report identifies the trust snapshot it used.
 func TestReportRequiresTrustIdentity(t *testing.T) {
-	if SchemaVersion != "1.1" {
+	if SchemaVersion != "1.2" {
 		t.Fatalf("schema %s", SchemaVersion)
 	}
 	for name, mutate := range map[string]func(*Report){
@@ -32,7 +32,7 @@ func TestReportRequiresTrustIdentity(t *testing.T) {
 		if _, err := Decode(data); !errors.Is(err, ErrReport) {
 			t.Errorf("%s decoded", name)
 		}
-		newer := strings.Replace(string(data), `"schema_version":"1.1"`, `"schema_version":"1.7"`, 1)
+		newer := strings.Replace(string(data), `"schema_version":"1.2"`, `"schema_version":"1.7"`, 1)
 		if _, err := Decode([]byte(newer)); !errors.Is(err, ErrReport) {
 			t.Errorf("%s decoded as a newer minor", name)
 		}
@@ -45,6 +45,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	for _, store := range []string{"", "system"} {
 		r := valid(t)
 		r.SchemaVersion, r.TrustStore, r.TrustStoreSHA256 = "1.0", store, ""
+		r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
 		data, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)

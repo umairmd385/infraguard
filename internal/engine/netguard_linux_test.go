@@ -313,7 +313,11 @@ func finished(r *real, state findings.State, aborted bool) findings.Report {
 		if state == findings.Error {
 			reason = "failed"
 		}
-		got.Checks = append(got.Checks, findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory, State: state, Reason: reason, Version: "1"})
+		c := findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory, State: state, Reason: reason, Version: "1"}
+		if findings.Verdict(state) {
+			c.Completeness, c.Observations = findings.Complete, []findings.Observation{{ID: p.Target, Status: findings.Observed}}
+		}
+		got.Checks = append(got.Checks, c)
 	}
 	got.Aborted = aborted
 	rep, _ := engine.Assemble(r.run, got, "test", "linux/amd64", time.Now(), time.Now())

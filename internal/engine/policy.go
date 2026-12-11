@@ -32,9 +32,13 @@ func Summarise(r Results) Summary {
 	for _, check := range r.Checks {
 		switch check.State {
 		case findings.Pass, findings.Fail, findings.Warning:
-			c.Conclusive++
+			if check.Conclusive() {
+				c.Conclusive++
+			} else {
+				mandatoryOpen = mandatoryOpen || check.Mandatory
+			}
 		case findings.NotApplicable:
-			if findings.NotApplicableReason(check.Reason) {
+			if findings.NotApplicableFor(check.ID, check.Reason) {
 				continue // not applicable, so not counted
 			}
 			broken, mandatoryOpen = true, mandatoryOpen || check.Mandatory

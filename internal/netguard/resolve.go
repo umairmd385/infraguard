@@ -117,7 +117,8 @@ func (g *Guard) Query(ctx context.Context, h Handle, name, typ string) (Answer, 
 
 // Addresses resolves the handle's asset to the destinations pinned for the
 // run. Both families must resolve and every address must be permitted.
-func (g *Guard) Addresses(ctx context.Context, h Handle) ([]netip.Addr, error) {
+func (g *Guard) Addresses(ctx context.Context, h Handle) (_ []netip.Addr, failed error) {
+	defer h.note(&failed)
 	if h.h == nil {
 		return nil, g.refuse("", "", "")
 	}

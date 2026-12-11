@@ -25,6 +25,7 @@ func main() { fmt.Println(os.Args) }
 var checksFor = func() []string { return nil }
 var during = func(string) {}
 var duringAudit = func(string) {}
+var expectFor = func() []string { return nil }
 `,
 	"internal/cli/checks_testhook.go": `//go:build infraguard_testchecks
 

@@ -50,8 +50,14 @@ func newRegistry(namespace string, regs []Registration) (Registry, error) {
 			return refuse("registered twice")
 		}
 		v := reflect.ValueOf(g.Check)
-		if !v.IsValid() || v.Kind() == reflect.Pointer && v.IsNil() {
+		if !v.IsValid() {
 			return refuse("no implementation")
+		}
+		switch v.Kind() {
+		case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+			if v.IsNil() {
+				return refuse("no implementation")
+			}
 		}
 		t := v.Type()
 		if t.Kind() == reflect.Pointer {
