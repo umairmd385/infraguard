@@ -522,3 +522,8 @@ Independent review of `59ee836` (documentation `664c266`): 1,033/1,033 checksums
 | IG-M2-P5-L02: RHEL, SUSE and Alpine runtime compatibility unqualified; a link in a higher-priority path refuses the run | carried to M1-Q; filesystem rules unchanged |
 
 Per-stage testing is now targeted (`docs/TEST-STRATEGY.md`). P6 authorised, P7 not. P6 submitted with the P5 correction (`docs/M2-P6-CLOSURE.md`), not pushed, no hosted CI. M1-Q mandatory. Production: NO-GO.
+
+## M2-P5 and P6 ACCEPTED; P7 authorised (2026-12-11)
+Independent review of `a90b13b`, `b5c07de`, `98ed6b8` (documentation `09f25b4`): 44/44 checksums, ZIP hash, bundle, source and diff verified; Go tests not run by the reviewer. **P5 ACCEPTED. P6 ACCEPTED. IG-M2-P5-M01 and L01 CLOSED; L02 deferred to M1-Q.** The directory-descriptor lock is accepted with its limitations: advisory; inode, not pathname; replacement by owner or root outside the guarantee; other directories independent; shared target budgets remain a production gate. Split mutation evidence accepted (16 on `b5c07de`, 1 on `98ed6b8`; not a single 17/17 run).
+
+P7 submitted (`docs/M2-P7-CLOSURE.md`, `docs/CHECK-BOUNDARY.md`), candidate `599f49f`, not pushed, no hosted CI. P8 not started. M1-Q mandatory. Production: NO-GO.
