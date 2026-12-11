@@ -60,6 +60,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	}
 	r := valid(t) // only the digest is wrong here
 	r.SchemaVersion, r.TrustStore = "1.0", "system"
+	r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
 	digestOnly, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	}
 	r = valid(t)
 	r.SchemaVersion = "1.0"
+	r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
 	data, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)

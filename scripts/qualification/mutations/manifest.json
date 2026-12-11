@@ -909,9 +909,9 @@
       "milestone": "M1-D",
       "invariant": "a check may claim not applicable only with a listed reason",
       "file": "internal/engine/supervisor.go",
-      "original": "return len(r.Findings) == 0 && findings.NotApplicableReason(r.Reason)",
-      "mutated": "return len(r.Findings) == 0",
-      "detecting_test": "TestEveryPlannedCheckIsAccountedFor",
+      "original": "findings.NotApplicableFor(c.ID, r.Reason) && len(r.Observations) == 0",
+      "mutated": "len(r.Observations) == 0",
+      "detecting_test": "TestNonApplicabilityNeedsAnIndependentReasonForThatCheck",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "any reason is accepted"
     },
@@ -2978,7 +2978,7 @@
       "invariant": "an unexpected or repeated observation is refused",
       "file": "internal/engine/supervisor.go",
       "original": "if twice || !slices.Contains(scope.Expected, o.ID) ||",
-      "mutated": "if",
+      "mutated": "if twice && !slices.Contains(scope.Expected, o.ID) ||",
       "detecting_test": "TestSupervisorGradesCompleteness",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: an unexpected or repeated observation is refused"

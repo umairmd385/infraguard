@@ -312,7 +312,7 @@ func (s *Supervisor) accept(p planner.Check, r Result) bool {
 	case findings.Pass, findings.Unknown:
 		return len(r.Findings) == 0
 	case findings.NotApplicable:
-		return len(r.Findings) == 0 && findings.NotApplicableReason(r.Reason)
+		return len(r.Findings) == 0 // the reason is judged by grade
 	case findings.Fail, findings.Warning:
 	default:
 		return false
