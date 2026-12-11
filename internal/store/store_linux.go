@@ -32,6 +32,7 @@ const extMagic = 0xEF53
 // Storage primitives, replaced by tests to inject failures.
 var (
 	statfs    = unix.Fstatfs
+	flock     = unix.Flock
 	writeFile = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 	syncFile  = func(f *os.File) error { return f.Sync() }
 
@@ -157,6 +158,16 @@ func Create(parent context.Context, root, runID string, now func() time.Time) (_
 	var fs unix.Statfs_t
 	if statfs(int(rootDir.Fd()), &fs) != nil || int64(fs.Type) != extMagic {
 		return nil, ErrFilesystem
+	}
+	// One run per report directory (M2-0 P6). The lock is on the verified
+	// directory itself, through the descriptor the run writes with: there is no
+	// lock file to replace or leave behind. It lasts until release closes that
+	// descriptor, and the kernel drops it if the process dies.
+	if err := flock(int(rootDir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, ErrLocked
+		}
+		return nil, ErrLock
 	}
 	if fs.Bavail*uint64(fs.Bsize) < MinFree {
 		return nil, ErrSpace

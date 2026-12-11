@@ -173,15 +173,23 @@ func TestAbortedReportIsCompleteButNotSuccess(t *testing.T) {
 }
 
 func TestExistingRunAndConcurrentRuns(t *testing.T) { // AT-15
+	// Live runs have a directory each (M2-0 P6); an identifier already used in
+	// one is still refused.
 	root := rootDir(t)
-	first := create(t, root, id('a'))
+	create(t, root, id('a')).release()
 	if _, err := Create(context.Background(), root, id('a'), now); !errors.Is(err, ErrExists) {
 		t.Fatalf("collision: %v", err)
+	}
+	firstRoot := rootDir(t)
+	first := create(t, firstRoot, id('a'))
+	roots := map[byte]string{}
+	for _, c := range []byte("bcdef") {
+		roots[c] = rootDir(t)
 	}
 	var wg sync.WaitGroup
 	for _, c := range "bcdef" {
 		wg.Add(1)
-		go func(runID string) {
+		go func(root, runID string) {
 			defer wg.Done()
 			r, err := Create(context.Background(), root, runID, now)
 			if err != nil {
@@ -197,15 +205,15 @@ func TestExistingRunAndConcurrentRuns(t *testing.T) { // AT-15
 			if _, err := r.Publish(report(runID)); err != nil {
 				t.Error(err)
 			}
-		}(id(byte(c)))
+		}(roots[byte(c)], id(byte(c)))
 	}
 	wg.Wait()
 	for _, c := range "bcdef" {
-		if !inspect(t, root, id(byte(c))).Succeeded() {
+		if !inspect(t, roots[byte(c)], id(byte(c))).Succeeded() {
 			t.Errorf("run %c not complete", c)
 		}
 	}
-	incomplete(t, root, id('a'), "untouched run")
+	incomplete(t, firstRoot, id('a'), "untouched run")
 	_, err := first.Publish(report(id('b')))
 	if !errors.Is(err, findings.ErrReport) {
 		t.Fatalf("another run's report: %v", err)
@@ -505,6 +513,7 @@ func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
 	_, err = r.Publish(rep)
 	must(t, err)
 
+	must(t, r.Close())
 	r = create(t, root, id('b'))
 	r.limits.disk = r.written + 100
 	if err := r.AddEvidence(evidence(t, "x")); !errors.Is(err, ErrBudget) || r.Err() == nil {
@@ -512,6 +521,7 @@ func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
 	}
 
 	// Too large for the report limit: a summary that says it is incomplete.
+	must(t, r.Close())
 	r = create(t, root, id('c'))
 	r.limits.report = 1200
 	big := report(id('c'))
@@ -553,9 +563,11 @@ func TestAuditFullStopsTheRunButAllowsAnIncompleteReport(t *testing.T) {
 
 func TestCloseCleansOnlyItsOwnTemporaries(t *testing.T) { // N29
 	root := rootDir(t)
+	// An earlier run that died: its temporaries remain and, with its
+	// descriptors gone, its lock does not (M2-0 P6).
+	create(t, root, id('b')).release()
 	r := create(t, root, id('a'))
 	must(t, r.AddEvidence(evidence(t, "x")))
-	other := create(t, root, id('b'))
 	must(t, r.Close())
 	must(t, r.Close())
 	if got := names(t, filepath.Join(root, id('a'))); got != "audit.jsonl evidence-000001.json" {
@@ -570,7 +582,6 @@ func TestCloseCleansOnlyItsOwnTemporaries(t *testing.T) { // N29
 	if _, err := r.Publish(report(id('a'))); !errors.Is(err, ErrClosed) {
 		t.Errorf("publish after close: %v", err)
 	}
-	_ = other
 }
 
 // A real process is killed at each step of publication. This exercises process

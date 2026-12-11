@@ -2542,6 +2542,50 @@
       "detecting_test": "TestAMalformedOpeningBlockRefusesTheBundle",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a delimiter inside an open certificate block refuses the bundle"
+    },
+    {
+      "id": "P6-NO-LOCK",
+      "milestone": "M2-0-P6",
+      "invariant": "a second run on the directory is refused",
+      "file": "internal/store/store_linux.go",
+      "original": "if err := flock(int(rootDir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {",
+      "mutated": "if err := flock(int(rootDir.Fd()), unix.LOCK_UN); err != nil {",
+      "detecting_test": "TestOneRunPerReportDirectory",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: a second run on the directory is refused"
+    },
+    {
+      "id": "P6-SHARED",
+      "milestone": "M2-0-P6",
+      "invariant": "the lock is exclusive",
+      "file": "internal/store/store_linux.go",
+      "original": "if err := flock(int(rootDir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {",
+      "mutated": "if err := flock(int(rootDir.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {",
+      "detecting_test": "TestAnotherProcessHoldsTheDirectory",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: the lock is exclusive"
+    },
+    {
+      "id": "P6-FAIL-OPEN",
+      "milestone": "M2-0-P6",
+      "invariant": "a lock failure refuses the run",
+      "file": "internal/store/store_linux.go",
+      "original": "\t\treturn nil, ErrLock\n",
+      "mutated": "",
+      "detecting_test": "TestLockFailureRefusesTheRun",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: a lock failure refuses the run"
+    },
+    {
+      "id": "P6-HELD",
+      "milestone": "M2-0-P6",
+      "invariant": "the lock lasts for the whole run",
+      "file": "internal/store/store_linux.go",
+      "original": "\tcrash(\"created\")\n",
+      "mutated": "\t_ = flock(int(r.root.Fd()), unix.LOCK_UN)\n\tcrash(\"created\")\n",
+      "detecting_test": "TestCancelledRunKeepsTheLockUntilClosed",
+      "detecting_package": "./internal/store/...",
+      "expected_failure_mode": "no longer holds: the lock lasts for the whole run"
     }
   ]
 }

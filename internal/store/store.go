@@ -41,6 +41,8 @@ var (
 	ErrNotComplete   = errors.New("a failed or cancelled run cannot publish a complete report")
 	ErrPublished     = errors.New("report already published")
 	ErrClosed        = errors.New("run storage is closed")
+	ErrLocked        = errors.New("another run is using this report directory")
+	ErrLock          = errors.New("the report directory cannot be locked")
 )
 
 var runIDs = regexp.MustCompile(`^[0-9a-f]{32}$`)
