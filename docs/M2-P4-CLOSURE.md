@@ -62,3 +62,7 @@ Not rerun for this candidate, so P3-R1's results are **not** claimed for it: sto
 
 ## Not verified, carried to M1-Q
 Hosted CI; amd64 runtime; Linux arm64 on real hardware; final mutation manifest on the integrated candidate; extended fuzzing; vulnerability assessment (`govulncheck` not run); CI timeout measurement; integrated release qualification.
+
+## Follow-ups from the P4 acceptance (documentation only, recorded during P5)
+- **IG-M2-P4-L01.** "One connection per probe" and "one of the 30 connections per target" were imprecise. A logical probe establishes at most one TLS connection, but may make several TCP connection attempts under the configured retry policy. Every attempt, retries included, consumes the per-target connection budget. Limits and retry policy are unchanged.
+- **IG-M2-P4-L02.** A caller's own deadline reaches the operation context as a cancellation, so the TLS action is recorded `cancelled`, as for explicit cancellation, while the call returns the deadline error. The guard's operation deadline records `timeout`. The observation is `inconclusive` in every case. Telling caller deadline, operation deadline, cancellation, and run expiry or revocation apart must be resolved or explicitly accepted at P8/P9, before any native check is wired.

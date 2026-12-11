@@ -53,11 +53,19 @@ versions. Published test vectors accompany M1-E.
 
 ## Report envelope
 `schema_version` (major.minor), tool version, run ID, activity, network, config, grant and
-document digests, effective policy, resolver, trust store, platform, start, end,
+document digests, effective policy, resolver, trust store (`trust_store`,
+`trust_store_sha256`), platform, start, end,
 execution, outcome, coverage with counts and ratio, omitted counts, every planned check
 with state and reason, findings.
 Readers reject an unknown major version and never reinterpret an older report as a newer
 one. Unknown fields within a major version are ignored only by readers, never by config.
+
+**Schema 1.1** (M2-0 P5) requires `trust_store`, one of `debian-ca-certificates`,
+`rhel-ca-trust` or `suse-ca-bundle`, and `trust_store_sha256`, 64 lowercase hex digits:
+the SHA-256 of the bundle bytes the run verified against (SAFETY-CONTRACT). A newer minor
+version must carry both. A 1.0 report stays readable; it has `trust_store` `system` or
+none, may not carry a digest, and identifies no anchors, so a certificate-trust result in
+it is not reproducible. Only 1.1 is written.
 
 ## Evidence and redaction
 Capture named fields only: selected headers, cookie names and attributes (never values),

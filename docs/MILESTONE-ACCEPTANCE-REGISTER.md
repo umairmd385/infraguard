@@ -504,3 +504,10 @@ Independent review of `6458fd4` (documentation `347ee22`): 883/883 checksums, so
 | IG-M2-P3R1-L03: VM restoration had no command output | the output is included in the P4 review package |
 
 P4 candidate `2759fc2` (`docs/M2-P4-CLOSURE.md`): **submitted for independent review**, not pushed, no hosted CI. P5 not started.
+
+## M2-P4 ACCEPTED; P5 authorised (2026-12-11)
+Independent review of `2759fc2` (documentation `229f11f`): 939/939 checksums, bundle, source, diff, release binary identity and 428 mutation logs verified; Go runtime qualification not rerun by the reviewer. Accepted as submitted Linux arm64 evidence. **P4 ACCEPTED; IG-M2P-R2-01 satisfied; IG-M2-P3R1-L01 and L03 CLOSED.** IG-M2-P3R1-L02 documentation accepted, enforcement at P8/P9. New non-blocking: IG-M2-P4-L01 (retry accounting wording), IG-M2-P4-L02 (deadline versus cancellation accounting; P8/P9), both documented in `docs/M2-P4-CLOSURE.md`. The default-cipher-suite limitation is accepted; an inconclusive legacy probe is never a claim that a version is disabled. **P5 only authorised.** M1-Q mandatory. Production: NO-GO.
+
+Between the reviews, `m2/p1-destination-policy` and other branches were pushed to origin at the owner's request, each head marked `[skip ci]`; for this branch the P3-R1 and P4 push is `da6d982`.
+
+P5 candidate `59ee836` (`docs/M2-P5-CLOSURE.md`): **submitted for independent review**, not pushed, no hosted CI. Qualified on Linux amd64 only. P6 not started.

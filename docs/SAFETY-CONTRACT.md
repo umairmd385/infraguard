@@ -63,8 +63,35 @@ lists against IANA registries and provider documentation at M1-C and each releas
 
 ## Environment (boundary B7)
 Proxy variables are ignored. Startup is refused if `GODEBUG`, `SSL_CERT_FILE` or
-`SSL_CERT_DIR` is set, because they can change TLS behaviour or trust roots. The trust
-store used is recorded. Child processes (M3+) get a constructed environment.
+`SSL_CERT_DIR` is set, because they can change TLS behaviour or trust roots. Child
+processes (M3+) get a constructed environment.
+
+## Trust snapshot (M2-0 P5)
+Certificates are verified only against a snapshot taken once per run, before any storage
+or network action. The Go runtime's system pool is never used.
+
+| Order | Source ID | File |
+|---|---|---|
+| 1 | `debian-ca-certificates` | `/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Alpine) |
+| 2 | `rhel-ca-trust` | `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` |
+| 3 | `suse-ca-bundle` | `/var/lib/ca-certificates/ca-bundle.pem` |
+
+- The first file that exists is selected. If it cannot be used the run is refused; no
+  later source is tried. There is no configuration option and no environment override.
+- File rules are those of ADR-0012: no symbolic link in the path, regular file with one
+  link, owned by root or the current user, not group or world writable, in directories of
+  the same kind. At most 4 MiB and 1000 certificates.
+- Only `CERTIFICATE` blocks without headers, blank lines and `#` lines are allowed. Any
+  other content, an unparsable certificate or no certificate refuses the whole bundle.
+- The bytes are read once; the SHA-256 and the pool are made from them. Later changes to
+  the file affect only later runs.
+- Source ID and digest are written to the ledger and the report.
+- A snapshot says what was trusted, not that a root is publicly trusted: locally added
+  roots are in these bundles too. No finding may infer public trust from it.
+
+Refused, with no fallback: hosts or images without one of these files (`scratch`,
+distroless without the Debian path), and user namespaces in which root-owned files show
+another owner.
 
 ## Output
 All report, log, error and panic text passes through one sink that redacts, strips
