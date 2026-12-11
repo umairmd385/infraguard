@@ -57,7 +57,16 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 			t.Error("a 1.0 report can still be written")
 		}
 	}
-	r := valid(t)
+	r := valid(t) // only the digest is wrong here
+	r.SchemaVersion, r.TrustStore = "1.0", "system"
+	digestOnly, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Decode(digestOnly); !errors.Is(err, ErrReport) {
+		t.Error("a 1.0 report carrying a digest was accepted")
+	}
+	r = valid(t)
 	r.SchemaVersion = "1.0"
 	data, err := json.Marshal(r)
 	if err != nil {
