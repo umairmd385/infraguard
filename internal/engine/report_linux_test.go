@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -103,7 +102,7 @@ func TestPublishedReportVerifies(t *testing.T) {
 				summary.Execution != c.execution || summary.Outcome != c.outcome || p.Coverage != summary.Coverage {
 				t.Errorf("%s %s findings=%d checks=%d summary=%+v", p.Execution, p.Outcome, len(p.Findings), len(p.Checks), summary)
 			}
-			if p.Resolver != r.guard.Resolver().String() || !slices.Contains(findings.TrustSources, p.TrustStore) || len(p.TrustStoreSHA256) != 64 {
+			if p.Resolver != r.guard.Resolver().String() || !findings.ValidTrustSource(p.TrustStore) || len(p.TrustStoreSHA256) != 64 {
 				t.Errorf("resolver %q trust store %q %q", p.Resolver, p.TrustStore, p.TrustStoreSHA256)
 			}
 			if p.RunID != r.run.RunID() || p.Activity != "baseline" || p.Network != "private" ||

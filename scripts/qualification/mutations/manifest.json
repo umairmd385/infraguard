@@ -2493,7 +2493,7 @@
       "milestone": "M2-0-P5",
       "invariant": "a report names an approved trust source",
       "file": "internal/findings/report.go",
-      "original": "!slices.Contains(TrustSources, r.TrustStore) ||",
+      "original": "!ValidTrustSource(r.TrustStore) ||",
       "mutated": "",
       "detecting_test": "TestReportRequiresTrustIdentity",
       "detecting_package": "./internal/findings/...",
@@ -2531,6 +2531,17 @@
       "detecting_test": "TestUnsafeConstructorsAndHooksAreDetected",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "no longer holds: production sets the roots only from the snapshot"
+    },
+    {
+      "id": "P5-NESTED-BLOCK",
+      "milestone": "M2-0-P5",
+      "invariant": "a delimiter inside an open certificate block refuses the bundle",
+      "file": "internal/netguard/trust.go",
+      "original": "if strings.Contains(text, \"-----\") {",
+      "mutated": "if strings.Contains(text, \"-----\") && false {",
+      "detecting_test": "TestAMalformedOpeningBlockRefusesTheBundle",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a delimiter inside an open certificate block refuses the bundle"
     }
   ]
 }

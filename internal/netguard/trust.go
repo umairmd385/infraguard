@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 
 	"example.invalid/infraguard/internal/safefile"
 )
@@ -32,7 +33,7 @@ type trustSource struct{ id, path string }
 
 // trustSources are the supported bundles, in order of precedence. Each path is
 // the regular file itself, not one of the links to it. Only this package's
-// tests replace the list; every id is one of findings.TrustSources.
+// tests replace the list; every id satisfies findings.ValidTrustSource.
 var trustSources = []trustSource{
 	{"debian-ca-certificates", "/etc/ssl/certs/ca-certificates.crt"}, // Debian, Ubuntu, Alpine
 	{"rhel-ca-trust", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"},
@@ -90,10 +91,15 @@ func parseBundle(data []byte) (*x509.CertPool, error) {
 		}
 		block = append(block, text+"\n"...)
 		if text != end {
+			// Base64 has no '-': this is another delimiter inside the block,
+			// which the decoder would skip to (IG-M2-P5-M01).
+			if strings.Contains(text, "-----") {
+				return nil, errBundle
+			}
 			continue
 		}
 		p, rest := pem.Decode(block)
-		if p == nil || len(p.Headers) > 0 || len(rest) > 0 || count == maxTrustCerts {
+		if p == nil || p.Type != "CERTIFICATE" || len(p.Headers) > 0 || len(rest) > 0 || count == maxTrustCerts {
 			return nil, errBundle
 		}
 		cert, err := x509.ParseCertificate(p.Bytes)

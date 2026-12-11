@@ -20,8 +20,15 @@ const (
 	maxChecks = 30000
 )
 
-// TrustSources names the trust bundles a report may identify.
-var TrustSources = []string{"debian-ca-certificates", "rhel-ca-trust", "suse-ca-bundle"}
+// ValidTrustSource reports whether id names a trust bundle a report may
+// identify. The set is fixed: nothing can add to it.
+func ValidTrustSource(id string) bool {
+	switch id {
+	case "debian-ca-certificates", "rhel-ca-trust", "suse-ca-bundle":
+		return true
+	}
+	return false
+}
 
 // ErrReport reports an unreadable or inconsistent report.
 var ErrReport = errors.New("invalid report")
@@ -104,7 +111,7 @@ func conclusive(s State) bool { return s == Pass || s == Fail || s == Warning }
 // Validate refuses a report whose summary claims more than its content shows.
 // Deciding the summary is the supervisor's work (M1-D).
 func (r Report) Validate() error {
-	if r.SchemaVersion != SchemaVersion || !slices.Contains(TrustSources, r.TrustStore) ||
+	if r.SchemaVersion != SchemaVersion || !ValidTrustSource(r.TrustStore) ||
 		!sha256Hex.MatchString(r.TrustStoreSHA256) {
 		return ErrReport
 	}

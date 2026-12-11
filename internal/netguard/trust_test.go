@@ -95,7 +95,7 @@ func TestProductionTrustSourcesAreFixed(t *testing.T) {
 		t.Fatalf("%v", trustSources)
 	}
 	for _, s := range want {
-		if !slices.Contains(findings.TrustSources, s.id) {
+		if !findings.ValidTrustSource(s.id) {
 			t.Errorf("the report refuses %s", s.id)
 		}
 	}
@@ -382,5 +382,26 @@ func TestReplacementDuringSnapshotCannotSplitIdentity(t *testing.T) {
 	}
 	if taken == 0 {
 		t.Fatal("no snapshot was taken")
+	}
+}
+
+// IG-M2-P5-M01: the PEM decoder skips ahead to a later block; the bundle
+// parser must not let it.
+func TestAMalformedOpeningBlockRefusesTheBundle(t *testing.T) {
+	good := string(fixtureCA())
+	const begin = "-----BEGIN CERTIFICATE-----\n"
+	for name, content := range map[string]string{
+		"junk then a block":      begin + "invalid-certificate-data\n" + good,
+		"base64 then a block":    begin + "AAAA\n" + good,
+		"begin twice":            begin + good,
+		"another begin inside":   begin + "-----BEGIN PRIVATE KEY-----\n" + strings.TrimPrefix(good, begin),
+		"foreign end inside":     strings.Replace(good, begin, begin+"-----END PRIVATE KEY-----\n", 1),
+		"delimiter in a line":    strings.Replace(good, begin, begin+"AAAA-----\n", 1),
+		"after a good block too": good + begin + "AAAA\n" + good,
+	} {
+		got, err := loadTrust([]trustSource{{"debian-ca-certificates", bundleAt(t, []byte(content))}})
+		if !errors.Is(err, ErrTrust) || got.pool != nil {
+			t.Errorf("%s: accepted (%v)", name, err)
+		}
 	}
 }
