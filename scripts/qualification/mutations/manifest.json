@@ -1468,13 +1468,13 @@
     {
       "id": "R1-CONSTRUCTOR-ROOTS",
       "milestone": "M2-0-P2-R1",
-      "invariant": "the constructor sets no trust roots",
+      "invariant": "the constructor sets no sensitive field that has no approved value",
       "file": "tools/boundarycheck/main.go",
       "original": "case !approved && present:",
       "mutated": "case !approved && present && false:",
-      "detecting_test": "TestUnsafeConstructorsAndHooksAreDetected",
+      "detecting_test": "TestConstructorMayNotSetAnUnapprovedSensitiveField",
       "detecting_package": "./tools/boundarycheck/...",
-      "expected_failure_mode": "the control no longer holds: the constructor sets no trust roots"
+      "expected_failure_mode": "the control no longer holds: the constructor sets no sensitive field that has no approved value"
     },
     {
       "id": "R1-CONSTRUCTOR-RESOLVER-SOURCE",

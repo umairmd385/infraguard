@@ -181,3 +181,18 @@ func TestTheIsolationGateMustExecute(t *testing.T) {
 		}
 	}
 }
+
+// A sensitive field with no approved value may not be set by the constructor at
+// all. Every default field now has one, so the rule is shown with a field whose
+// approval is withdrawn.
+func TestConstructorMayNotSetAnUnapprovedSensitiveField(t *testing.T) {
+	c := defaultConfig()
+	delete(c.Approved, "roots")
+	v, err := Check(writeModule(t, nil), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(v, "\n"), "must not set roots") {
+		t.Fatalf("got %v", v)
+	}
+}
