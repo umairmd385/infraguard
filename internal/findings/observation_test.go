@@ -39,7 +39,7 @@ func TestReportRefusesContradictoryObservationMetadata(t *testing.T) {
 		"untested without a policy": func(r *Report) {
 			r.Checks[0].Observations = append(r.Checks[0].Observations, Observation{ID: "b", Status: Untested, Reason: "sampling"})
 		},
-		"unapproved policy":    func(r *Report) { r.Checks[0].Sampling = "any" },
+		"unapproved policy":    func(r *Report) { r.Checks[0].Sampling, r.Checks[0].EndpointCoverage = "any", Sampled },
 		"observed with reason": func(r *Report) { r.Checks[0].Observations[0].Reason = "timeout" },
 		"remote text":          func(r *Report) { r.Checks[0].Observations[0].ID = "Server: x y" },
 		"fail without finding": func(r *Report) { r.Findings, r.Outcome = nil, "undetermined" },
