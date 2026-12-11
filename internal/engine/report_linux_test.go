@@ -40,7 +40,7 @@ func (r *real) assemble(t *testing.T, check engine.Check) (findings.Report, engi
 		s.Checks = map[string]engine.Check{"dns.resolution": check}
 	}
 	start := time.Now()
-	got, err := s.Run(r.run.Context(), planner.Build(r.run).Checks)
+	got, err := s.Run(r.run.Context(), resolutions(r.run))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +112,28 @@ func TestPublishedReportVerifies(t *testing.T) {
 				t.Errorf("envelope %+v", p)
 			}
 		})
+	}
+}
+
+// With the whole catalogue planned and one check implemented and passing, the
+// report claims nothing for the rest.
+func TestOneImplementedCheckIsNotSuccess(t *testing.T) {
+	r := open(t, time.Now().Add(time.Hour))
+	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
+		Checks: map[string]engine.Check{"dns.resolution": says(pass)}}
+	got, err := s.Run(r.run.Context(), planner.Build(r.run).Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, summary := engine.Assemble(r.run, got, "test-1", "linux/test", time.Now(), time.Now())
+	count := map[string]int{}
+	for _, c := range report.Checks {
+		count[string(c.State)+" "+c.Reason]++
+	}
+	if len(report.Checks) != 12 || count["PASS "] != 3 || count["SKIPPED not_implemented"] != 9 ||
+		summary.Execution != "incomplete" || summary.Outcome != "undetermined" || summary.Coverage.Status != "insufficient" ||
+		engine.ExitCode(summary, nil, report.Policy, false) == 0 {
+		t.Fatalf("%v %+v", count, summary)
 	}
 }
 

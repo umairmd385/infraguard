@@ -73,7 +73,7 @@ func TestShippedAuditRunsNoCheckAndSaysSo(t *testing.T) {
 	if code != 4 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	for _, want := range []string{"execution: incomplete", "outcome: undetermined", "coverage: insufficient", "not_implemented", "LIMITED", "report digest"} {
+	for _, want := range []string{"execution: incomplete", "outcome: undetermined", "coverage: insufficient", "checks SKIPPED not_implemented: 4", "LIMITED", "report digest"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q: %s", want, out)
 		}

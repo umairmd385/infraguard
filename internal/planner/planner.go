@@ -9,7 +9,8 @@ import (
 	"example.invalid/infraguard/internal/netaddr"
 )
 
-// Check is one planned check. None is implemented before M2.
+// Check is one planned check. Planning one says nothing about whether it is
+// implemented.
 type Check struct {
 	ID, Module, Target string
 	Mandatory          bool
@@ -21,10 +22,16 @@ type Plan struct {
 	Blockers []string
 }
 
-// Planned identifiers, in output order; mandatory per ADR-0008.
+// Planned identifiers (D-M2-1), in output order; mandatory per ADR-0008.
 var catalogue = []Check{
 	{ID: "dns.resolution", Module: "dns", Mandatory: true},
-	{ID: "email.records", Module: "email"},
+	{ID: "dns.zone", Module: "dns"},
+	{ID: "dns.caa", Module: "dns"},
+	{ID: "dns.dnssec", Module: "dns"},
+	{ID: "email.mx", Module: "email"},
+	{ID: "email.spf", Module: "email"},
+	{ID: "email.dmarc", Module: "email"},
+	{ID: "email.dkim", Module: "email"},
 	{ID: "tls.certificate", Module: "tls", Mandatory: true},
 	{ID: "tls.protocols", Module: "tls", Mandatory: true},
 	{ID: "http.response", Module: "http", Mandatory: true},
@@ -72,3 +79,6 @@ func Build(run *authz.Run) Plan {
 	}
 	return p
 }
+
+// Catalogue is every check that can be planned.
+func Catalogue() []Check { return slices.Clone(catalogue) }

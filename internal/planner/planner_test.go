@@ -67,8 +67,9 @@ func TestPlanCoversScopeAndNothingElse(t *testing.T) {
 		ids[check.ID] = check.Mandatory
 	}
 	want := map[string]bool{
-		"dns.resolution": true, "email.records": false, "tls.certificate": true,
-		"tls.protocols": true, "http.response": true,
+		"dns.resolution": true, "dns.zone": false, "dns.caa": false, "dns.dnssec": false,
+		"email.mx": false, "email.spf": false, "email.dmarc": false, "email.dkim": false,
+		"tls.certificate": true, "tls.protocols": true, "http.response": true,
 	}
 	if len(ids) != len(want) || len(p.Checks) != 2*len(want) {
 		t.Fatalf("checks %v", ids)
@@ -135,5 +136,35 @@ func TestPlanBlocksEveryRangeTheGuardWouldRefuse(t *testing.T) {
 		if strings.Contains(all, msg+r) {
 			t.Errorf("a clean range is blocked: %s", r)
 		}
+	}
+}
+
+// D-M2-1: exactly these, in this order, each once, and the same every time.
+func TestCatalogueIsTheApprovedElevenInOrder(t *testing.T) {
+	want := []string{"dns.resolution", "dns.zone", "dns.caa", "dns.dnssec", "email.mx", "email.spf", "email.dmarc",
+		"email.dkim", "tls.certificate", "tls.protocols", "http.response"}
+	var got []string
+	for _, c := range Catalogue() {
+		got = append(got, c.ID)
+		if module, _, _ := strings.Cut(c.ID, "."); module != c.Module || !slices.Contains(allModules, c.Module) || c.Target != "" {
+			t.Errorf("inconsistent entry %+v", c)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%v", got)
+	}
+	Catalogue()[0].ID = "changed"
+	if Catalogue()[0].ID != want[0] {
+		t.Error("the catalogue can be changed from outside")
+	}
+	run := load(t, body)
+	first := Build(run).Checks
+	var planned []string
+	for _, c := range first {
+		planned = append(planned, c.Target+" "+c.ID)
+	}
+	if !slices.Equal(first, Build(run).Checks) || len(planned) != 22 || !strings.HasSuffix(planned[0], " dns.resolution") ||
+		!strings.HasSuffix(planned[10], " http.response") {
+		t.Fatalf("%v", planned)
 	}
 }

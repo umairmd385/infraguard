@@ -36,6 +36,17 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		return ExitUnmet
 	}
 
+	// No check is registered: wiring one in needs the owner's authorisation (D-1).
+	registry, err := engine.NewRegistry()
+	if err != nil {
+		diag.Line("internal error: %s", err)
+		return ExitInternal
+	}
+	checks := registry.Checks()
+	if fixtures := checksFor(plan); fixtures != nil {
+		checks = fixtures // only the fixture build has any
+	}
+
 	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
 	ctx, cancel := assessment.Context(), assessment.Cancel
 	defer cancel()
@@ -65,7 +76,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	defer guard.Close()
 	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
 
-	supervisor := &engine.Supervisor{Guard: guard, Checks: checksFor(plan),
+	supervisor := &engine.Supervisor{Guard: guard, Checks: checks,
 		Concurrency: settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
 	got, err := supervisor.Run(ctx, plan)
 	if err != nil {

@@ -182,6 +182,9 @@ func (k *checker) checkPackages(root string) error {
 	if err := b.contract(); err != nil {
 		return err
 	}
+	if err := b.placement(); err != nil {
+		return err
+	}
 	// Every directory of the namespace that holds source is a check package,
 	// testdata included: it can be imported by name.
 	start := filepath.Join(root, c.CheckDir)

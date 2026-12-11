@@ -184,7 +184,9 @@ func TestIssueAllowsOnlyTheModulesOperations(t *testing.T) {
 	g, _, _, _ := newGuard(t)
 	for check, ops := range map[string][]string{
 		"dns.resolution": {"dns:app.example.com:A", "dns:app.example.com:DNSKEY", "dns:example.com:CAA", "dns:com:CAA"},
-		"email.records":  {"dns:app.example.com:MX", "dns:_dmarc.app.example.com:TXT", "dns:s1._domainkey.app.example.com:TXT"},
+		"email.mx":       {"dns:app.example.com:MX"},
+		"email.dmarc":    {"dns:_dmarc.app.example.com:TXT"},
+		"email.dkim":     {"dns:s1._domainkey.app.example.com:TXT"},
 		"http.response":  {"dns:app.example.com:AAAA", "tcp:443", "tls", "http:GET"},
 		"tls.protocols":  {"dns:app.example.com:A", "tcp:443", "tls"},
 	} {
@@ -196,14 +198,15 @@ func TestIssueAllowsOnlyTheModulesOperations(t *testing.T) {
 		{"dns.resolution", app, "dns:example.com:A"}, // parents are for CAA only
 		{"dns.resolution", app, "dns:ample.com:CAA"}, // not on a label boundary
 		{"dns.resolution", app, "tcp:443"},
-		{"email.records", app, "dns:s2._domainkey.app.example.com:TXT"},
-		{"email.records", app, "dns:_dmarc.app.example.com:MX"},
+		{"email.dkim", app, "dns:s2._domainkey.app.example.com:TXT"},
+		{"email.dmarc", app, "dns:_dmarc.app.example.com:MX"},
 		{"tls.protocols", app, "http:GET"},
 		{"tls.protocols", app, "tcp:22"},
 		{"http.response", app, "http:POST"},
 		{"http.response", "evil.example.net", "tcp:443"},
 		{"http.response", "sub.app.example.com", "tcp:443"},
 		{"port.scan", app, "tcp:443"},
+		{"email.records", app, "dns:app.example.com:MX"},
 	} {
 		if _, err := g.Issue(c.check, c.asset, c.op); !errors.Is(err, ErrRefused) {
 			t.Errorf("%v: %v", c, err)

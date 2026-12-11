@@ -109,6 +109,12 @@ dns: {resolver: "` + silent.LocalAddr().String() + `"}
 	return r
 }
 
+// resolutions is the plan cut to one check per target, which is what these tests
+// are about; the whole catalogue is exercised by TestOneImplementedCheckIsNotSuccess.
+func resolutions(run *authz.Run) []planner.Check {
+	return slices.DeleteFunc(planner.Build(run).Checks, func(c planner.Check) bool { return c.ID != "dns.resolution" })
+}
+
 // query asks the silent resolver, so it is in flight until something stops it.
 type query struct {
 	guard  *netguard.Guard
@@ -128,7 +134,7 @@ func (q query) Run(ctx context.Context, h netguard.Handle, name string) (engine.
 func (r *real) audit(ctx context.Context, before func()) (engine.Results, error) {
 	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
 		Checks: map[string]engine.Check{"dns.resolution": query{r.guard, before}}}
-	return s.Run(ctx, planner.Build(r.run).Checks)
+	return s.Run(ctx, resolutions(r.run))
 }
 
 func states(r engine.Results) []string {
@@ -224,7 +230,7 @@ func TestRefusedUseOfAHandleFailsTheCheck(t *testing.T) {
 	r := open(t, time.Now().Add(time.Hour))
 	s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
 		Checks: map[string]engine.Check{"dns.resolution": disobedient{query{guard: r.guard}}}}
-	got, err := s.Run(r.run.Context(), planner.Build(r.run).Checks)
+	got, err := s.Run(r.run.Context(), resolutions(r.run))
 	want := []string{"ERROR refused", "ERROR refused", "ERROR refused"}
 	if err != nil || got.Aborted || !slices.Equal(states(got), want) || r.queries.Load() != 0 {
 		t.Fatalf("%v aborted=%v %v queries=%d", err, got.Aborted, states(got), r.queries.Load())
@@ -275,7 +281,7 @@ func TestStorageFailureDuringTheLastActiveChecksStopsThemAtOnce(t *testing.T) {
 				}
 			})
 		}
-		plan := planner.Build(r.run).Checks
+		plan := resolutions(r.run)
 		s := &engine.Supervisor{Guard: r.guard, Concurrency: concurrency, CheckTimeout: 20 * time.Second,
 			Checks: map[string]engine.Check{"dns.resolution": lateStorageFailure{r.guard, fail, 5 * time.Second}}}
 		if concurrency == 1 {
@@ -302,7 +308,7 @@ func TestStorageFailureDuringTheLastActiveChecksStopsThemAtOnce(t *testing.T) {
 // results of a finished audit of the real plan, as the CLI would hand them over.
 func finished(r *real, state findings.State, aborted bool) findings.Report {
 	var got engine.Results
-	for _, p := range planner.Build(r.run).Checks {
+	for _, p := range resolutions(r.run) {
 		reason := ""
 		if state == findings.Error {
 			reason = "failed"

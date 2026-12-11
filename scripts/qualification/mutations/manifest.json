@@ -2828,6 +2828,127 @@
       "detecting_test": "TestPackageAncestryAndBoundariesAreInventoried",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "no longer holds: a linked directory is not silently skipped"
+    },
+    {
+      "id": "P8-CATALOGUE",
+      "milestone": "M2-0-P8",
+      "invariant": "the catalogue is the approved eleven",
+      "file": "internal/planner/planner.go",
+      "original": "\t{ID: \"email.dkim\", Module: \"email\"},\n",
+      "mutated": "",
+      "detecting_test": "TestCatalogueIsTheApprovedElevenInOrder",
+      "detecting_package": "./internal/planner/...",
+      "expected_failure_mode": "no longer holds: the catalogue is the approved eleven"
+    },
+    {
+      "id": "P8-MANDATORY",
+      "milestone": "M2-0-P8",
+      "invariant": "an optional check is not made mandatory or the reverse",
+      "file": "internal/planner/planner.go",
+      "original": "{ID: \"tls.protocols\", Module: \"tls\", Mandatory: true}",
+      "mutated": "{ID: \"tls.protocols\", Module: \"tls\"}",
+      "detecting_test": "TestPlanCoversScopeAndNothingElse",
+      "detecting_package": "./internal/planner/...",
+      "expected_failure_mode": "no longer holds: an optional check is not made mandatory or the reverse"
+    },
+    {
+      "id": "P8-UNKNOWN",
+      "milestone": "M2-0-P8",
+      "invariant": "only catalogued checks register",
+      "file": "internal/engine/registry.go",
+      "original": "return refuse(\"not a catalogued check\")",
+      "mutated": "_ = catalogue",
+      "detecting_test": "TestTheRegistryAcceptsOnlyCataloguedChecksOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: only catalogued checks register"
+    },
+    {
+      "id": "P8-DUPLICATE",
+      "milestone": "M2-0-P8",
+      "invariant": "a check registers once",
+      "file": "internal/engine/registry.go",
+      "original": "return refuse(\"registered twice\")",
+      "mutated": "_ = refuse",
+      "detecting_test": "TestTheRegistryAcceptsOnlyCataloguedChecksOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a check registers once"
+    },
+    {
+      "id": "P8-NAMESPACE",
+      "milestone": "M2-0-P8",
+      "invariant": "implementations come only from the check namespace",
+      "file": "internal/engine/registry.go",
+      "original": "return refuse(\"not implemented in the check namespace\")",
+      "mutated": "_ = refuse",
+      "detecting_test": "TestTheRegistryRefusesImplementationsFromElsewhere",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: implementations come only from the check namespace"
+    },
+    {
+      "id": "P8-SIBLING",
+      "milestone": "M2-0-P8",
+      "invariant": "the namespace ends on a path boundary",
+      "file": "internal/engine/registry.go",
+      "original": "!strings.HasPrefix(p, namespace+\"/\")",
+      "mutated": "!strings.HasPrefix(p, namespace)",
+      "detecting_test": "TestTheRegistryRefusesImplementationsFromElsewhere",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the namespace ends on a path boundary"
+    },
+    {
+      "id": "P8-VERSION",
+      "milestone": "M2-0-P8",
+      "invariant": "a registered check has a version",
+      "file": "internal/engine/registry.go",
+      "original": "return refuse(\"no version\")",
+      "mutated": "_ = refuse",
+      "detecting_test": "TestTheRegistryAcceptsOnlyCataloguedChecksOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a registered check has a version"
+    },
+    {
+      "id": "P8-COPY",
+      "milestone": "M2-0-P8",
+      "invariant": "the registry cannot be changed from outside",
+      "file": "internal/engine/registry.go",
+      "original": "return maps.Clone(r.checks) }",
+      "mutated": "_ = maps.Clone[map[string]Check]\n\treturn r.checks\n}",
+      "detecting_test": "TestTheRegistryAcceptsOnlyCataloguedChecksOnce",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the registry cannot be changed from outside"
+    },
+    {
+      "id": "P8-LINK",
+      "milestone": "M2-0-P8",
+      "invariant": "no build links a check package",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "if !inside && (p == namespace",
+      "mutated": "if !inside && false && (p == namespace",
+      "detecting_test": "TestChecksAreImplementedAndLinkedOnlyWhereAllowed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: no build links a check package"
+    },
+    {
+      "id": "P8-OUTSIDE",
+      "milestone": "M2-0-P8",
+      "invariant": "a check implemented outside the namespace is refused",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "if has == 3 {",
+      "mutated": "if has == 3 && false {",
+      "detecting_test": "TestChecksAreImplementedAndLinkedOnlyWhereAllowed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a check implemented outside the namespace is refused"
+    },
+    {
+      "id": "P8-EMBED",
+      "milestone": "M2-0-P8",
+      "invariant": "the check contract is not embedded",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "b.k.out = append(b.k.out, rel+\": embeds the check contract\")",
+      "mutated": "_ = id",
+      "detecting_test": "TestChecksAreImplementedAndLinkedOnlyWhereAllowed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: the check contract is not embedded"
     }
   ]
 }
