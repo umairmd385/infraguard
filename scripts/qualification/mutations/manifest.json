@@ -2669,7 +2669,7 @@
       "milestone": "M2-0-P7",
       "invariant": "a check changes no other package's variable",
       "file": "tools/boundarycheck/checks.go",
-      "original": "b.report(dir, \"assigns or takes the address of %q.%s\", p, n)",
+      "original": "b.report(dir, \"writes, or takes a writable reference to, %q.%s\", p, n)",
       "mutated": "_, _ = p, n",
       "detecting_test": "TestOnlyTheApprovedNamesOfABoundaryPackageMayBeUsed",
       "detecting_package": "./tools/boundarycheck/...",
@@ -2762,6 +2762,72 @@
       "detecting_test": "TestIncompleteDiscoveryFailsClosed",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "no longer holds: a package with nothing to examine fails closed"
+    },
+    {
+      "id": "P7R-RANGE",
+      "milestone": "M2-0-P7",
+      "invariant": "a range assignment is a write",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "if n.Tok == token.ASSIGN {",
+      "mutated": "if n.Tok == token.ASSIGN && false {",
+      "detecting_test": "TestEveryFormOfWritingAnotherPackagesVariableIsRefused",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a range assignment is a write"
+    },
+    {
+      "id": "P7R-INCDEC",
+      "milestone": "M2-0-P7",
+      "invariant": "increment and decrement are writes",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\tcase *ast.IncDecStmt:\n\t\t\twritten(n.X)\n",
+      "mutated": "",
+      "detecting_test": "TestEveryFormOfWritingAnotherPackagesVariableIsRefused",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: increment and decrement are writes"
+    },
+    {
+      "id": "P7R-BUILTIN",
+      "milestone": "M2-0-P7",
+      "invariant": "copy, delete and clear are writes",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\t\t\twritten(n.Args[0])\n",
+      "mutated": "",
+      "detecting_test": "TestEveryFormOfWritingAnotherPackagesVariableIsRefused",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: copy, delete and clear are writes"
+    },
+    {
+      "id": "P7R-SHADOW",
+      "milestone": "M2-0-P7",
+      "invariant": "a denied method is refused whatever its operand is named",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\t\tif slices.Contains(c.DeniedMethods, n.Sel.Name) {\n\t\t\t\tb.report",
+      "mutated": "\t\t\tif _, _, imported := selected(n); !imported && slices.Contains(c.DeniedMethods, n.Sel.Name) {\n\t\t\t\tb.report",
+      "detecting_test": "TestShadowingDoesNotHideAMethod",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a denied method is refused whatever its operand is named"
+    },
+    {
+      "id": "P7R-BOUNDARY-PRESENT",
+      "milestone": "M2-0-P7",
+      "invariant": "a boundary in use is inventoried",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\tfor dir := range b.used {",
+      "mutated": "\tfor dir := range map[string]bool{} {",
+      "detecting_test": "TestPackageAncestryAndBoundariesAreInventoried",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a boundary in use is inventoried"
+    },
+    {
+      "id": "P7R-LINKED-DIR",
+      "milestone": "M2-0-P7",
+      "invariant": "a linked directory is not silently skipped",
+      "file": "tools/boundarycheck/main.go",
+      "original": "return fmt.Errorf(\"%s: a symbolic link cannot be inventoried\", relSlash(root, p))",
+      "mutated": "return nil",
+      "detecting_test": "TestPackageAncestryAndBoundariesAreInventoried",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a linked directory is not silently skipped"
     }
   ]
 }

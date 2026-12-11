@@ -465,6 +465,12 @@ func goSources(root string) (dirs, files []string, err error) {
 			}
 			return nil
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			// the walk does not follow one, so what it leads to would be missed
+			if st, err := os.Stat(p); err != nil || st.IsDir() {
+				return fmt.Errorf("%s: a symbolic link cannot be inventoried", relSlash(root, p))
+			}
+		}
 		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") {
 			return nil
 		}

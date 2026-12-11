@@ -89,6 +89,7 @@ type boundary struct {
 	module string
 	chain  map[string][]string // package directory to how a check reached it
 	queue  []string
+	used   map[string]bool // boundaries a closure imports
 }
 
 func modulePath(root string) (string, error) {
@@ -109,6 +110,9 @@ func modulePath(root string) (string, error) {
 func (b *boundary) sources(dir string) (files []*ast.File, names, others []string, err error) {
 	if path.Clean(dir) != dir || strings.HasPrefix(dir, "..") {
 		return nil, nil, nil, fmt.Errorf("%s: not a package of this module", dir)
+	}
+	if err := b.ancestry(dir); err != nil {
+		return nil, nil, nil, err
 	}
 	entries, err := os.ReadDir(filepath.Join(b.root, dir))
 	if err != nil {
@@ -136,6 +140,23 @@ func (b *boundary) sources(dir string) (files []*ast.File, names, others []strin
 	return files, names, others, nil
 }
 
+// ancestry requires every directory down to dir to be a directory itself, not a
+// link to one (IG-M2-P7-M02).
+func (b *boundary) ancestry(dir string) error {
+	at := b.root
+	for _, part := range strings.Split(dir, "/") {
+		at = filepath.Join(at, part)
+		st, err := os.Lstat(at)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%s: %s is not a plain directory", dir, part)
+		}
+	}
+	return nil
+}
+
 func (b *boundary) report(dir, format string, args ...any) {
 	b.k.out = append(b.k.out, strings.Join(b.chain[dir], " -> ")+": "+fmt.Sprintf(format, args...))
 }
@@ -150,7 +171,7 @@ func (b *boundary) reach(from, dir string) {
 // checkPackages enforces the capability boundary of native check packages.
 func (k *checker) checkPackages(root string) error {
 	c := k.c.capability
-	b := &boundary{k: k, root: root, chain: map[string][]string{}}
+	b := &boundary{k: k, root: root, chain: map[string][]string{}, used: map[string]bool{}}
 	var err error
 	if b.module, err = modulePath(root); err != nil {
 		return err
@@ -196,6 +217,15 @@ func (k *checker) checkPackages(root string) error {
 			return err
 		}
 	}
+	for dir := range b.used {
+		files, _, _, err := b.sources(dir)
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			return fmt.Errorf("%s: a boundary in use holds no source", dir)
+		}
+	}
 	return nil
 }
 
@@ -234,6 +264,8 @@ func (b *boundary) file(dir string, f *ast.File) {
 		case inModule:
 			if _, ok := c.Boundaries[rel]; !ok {
 				b.reach(dir, rel)
+			} else {
+				b.used[rel] = true
 			}
 		case !slices.Contains(c.Pure, p):
 			b.k.out = append(b.k.out, fmt.Sprintf("%s -> %q: not an import a check may have", strings.Join(b.chain[dir], " -> "), p))
@@ -258,19 +290,40 @@ func (b *boundary) file(dir string, f *ast.File) {
 		}
 		return local[id.Name], s.Sel.Name, true
 	}
-	assigned := func(e ast.Expr) {
-		if p, n, ok := selected(e); ok {
-			b.report(dir, "assigns or takes the address of %q.%s", p, n)
+	// written reports a write to, or a way to write to, a variable of another
+	// package, however deep into it the expression reaches (IG-M2-P7-H01).
+	written := func(e ast.Expr) {
+		for e != nil {
+			if p, n, ok := selected(e); ok {
+				b.report(dir, "writes, or takes a writable reference to, %q.%s", p, n)
+				return
+			}
+			switch x := e.(type) {
+			case *ast.ParenExpr:
+				e = x.X
+			case *ast.StarExpr:
+				e = x.X
+			case *ast.SelectorExpr:
+				e = x.X
+			case *ast.IndexExpr:
+				e = x.X
+			case *ast.SliceExpr:
+				e = x.X
+			default:
+				return
+			}
 		}
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.SelectorExpr:
+			// Whatever the operand looks like: a local name can shadow an
+			// import (IG-M2-P7-M01).
+			if slices.Contains(c.DeniedMethods, n.Sel.Name) {
+				b.report(dir, "uses a method named %s", n.Sel.Name)
+			}
 			p, name, ok := selected(n)
 			if !ok {
-				if slices.Contains(c.DeniedMethods, n.Sel.Name) {
-					b.report(dir, "uses a method named %s", n.Sel.Name)
-				}
 				return true
 			}
 			if slices.Contains(c.Denied[p], name) {
@@ -281,13 +334,24 @@ func (b *boundary) file(dir string, f *ast.File) {
 					b.report(dir, "uses %q.%s, which is not approved for checks", p, name)
 				}
 			}
-		case *ast.AssignStmt:
+		case *ast.AssignStmt: // plain and compound
 			for _, l := range n.Lhs {
-				assigned(l)
+				written(l)
 			}
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				written(n.Key)
+				written(n.Value)
+			}
+		case *ast.IncDecStmt:
+			written(n.X)
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				assigned(n.X)
+				written(n.X)
+			}
+		case *ast.CallExpr:
+			if id, ok := n.Fun.(*ast.Ident); ok && len(n.Args) > 0 && (id.Name == "copy" || id.Name == "delete" || id.Name == "clear") {
+				written(n.Args[0])
 			}
 		case *ast.InterfaceType:
 			for _, m := range n.Methods.List {
@@ -305,8 +369,8 @@ func (b *boundary) file(dir string, f *ast.File) {
 // pinned holds the imports of the boundaries whose every name a check may use.
 func (b *boundary) pinned() error {
 	for dir, allowed := range b.k.c.capability.Pinned {
-		if !has(b.root, dir) {
-			continue
+		if _, err := os.Lstat(filepath.Join(b.root, dir)); errors.Is(err, os.ErrNotExist) {
+			continue // a use of it is checked where it is imported
 		}
 		files, _, others, err := b.sources(dir)
 		if err != nil {
