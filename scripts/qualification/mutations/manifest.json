@@ -810,8 +810,8 @@
       "milestone": "M1-D",
       "invariant": "only a listed reason makes a check not applicable (N39)",
       "file": "internal/engine/policy.go",
-      "original": "if findings.NotApplicableReason(check.Reason) {",
-      "mutated": "if check.Reason != \"\" || findings.NotApplicableReason(check.Reason) {",
+      "original": "if findings.NotApplicableFor(check.ID, check.Reason) {",
+      "mutated": "if check.Reason != \"\" || findings.NotApplicableFor(check.ID, check.Reason) {",
       "detecting_test": "TestUnlistedReasonsAndStatesExcuseNothing",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "an error text excuses a check"
@@ -2493,8 +2493,8 @@
       "milestone": "M2-0-P5",
       "invariant": "a report names an approved trust source",
       "file": "internal/findings/report.go",
-      "original": "!ValidTrustSource(r.TrustStore) ||",
-      "mutated": "",
+      "original": "r.SchemaVersion != SchemaVersion || !ValidTrustSource(r.TrustStore) ||",
+      "mutated": "r.SchemaVersion != SchemaVersion ||",
       "detecting_test": "TestReportRequiresTrustIdentity",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "no longer holds: a report names an approved trust source"
