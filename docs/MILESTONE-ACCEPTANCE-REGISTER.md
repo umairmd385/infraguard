@@ -550,3 +550,18 @@ Independent review (documentation `d86d788`): ZIP hash, 37/37 checksums, bundle,
 | IG-M2-P8-L03: a check in the namespace delegating to outside callbacks | **open**: explicit registration and implementation review before production wiring |
 
 P9 submitted (`docs/M2-P9-CLOSURE.md`, `docs/RESULT-CONTRACT.md`), candidate `f886ebb`, not pushed, no hosted CI. P10 not started. M1-Q mandatory. Production: NO-GO.
+
+## M2-P9 provisionally accepted; P9-R1 required (2026-12-11)
+Accepted at the architectural level; final acceptance pending. The review did not verify the evidence package.
+
+| Item | Disposition |
+|---|---|
+| IG-M2-P9-H01: a check's "observed" claim completed coverage | corrected `126f8bd`; open until the reviewer closes it; per-member evidence is a P11 prerequisite |
+| IG-M2-P9-H02: a partial optional check could end exit 0, no findings | corrected; ADR-0008 clarification submitted; open |
+| IG-M2-P9-M01: findings discarded at a check deadline | documented: **blocking prerequisite before any native check is registered** |
+| IG-M2-P9-M02: scope and sampling integrity | corrected; endpoint population is a P11 prerequisite; open |
+| IG-M2-P9-M03: persisted report consistency | corrected; open |
+| IG-M2-P8-L01 | addressed, regression tested |
+| IG-M2-P8-L02, L03 | open until production registration and implementation review |
+
+P9-R1 submitted (`docs/M2-P9-R1-CLOSURE.md`), candidate `e7495e7`, not pushed, no hosted CI. P10 not started. Production: NO-GO.

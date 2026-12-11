@@ -68,13 +68,17 @@ none, may not carry a digest, and identifies no anchors, so a certificate-trust 
 it is not reproducible.
 
 **Schema 1.2** (M2-0 P9) adds to each check `completeness` (`complete` or `partial`),
-`sampling` and `observations[] {id, status, reason}` (`docs/RESULT-CONTRACT.md`).
+`sampling`, `endpoint_coverage` (`sampled` or `unverified`) and
+`observations[] {id, status, reason}`, status `observed`, `reported`, `incomplete` or
+`untested` (`docs/RESULT-CONTRACT.md`).
 Validation requires them for PASS, FAIL, WARNING and UNKNOWN and forbids them otherwise;
-refuses duplicates, unlisted values, a partial PASS and a FAIL or WARNING without a
+refuses duplicates, unlisted values, a `complete` result with a `reported` member, an
+execution `complete` beside a partial check, a partial PASS and a FAIL or WARNING without a
 finding (unless findings were omitted); counts only complete results as conclusive; and
 accepts a NOT_APPLICABLE reason only for the checks it applies to. 1.0 and 1.1 reports
 stay readable under their own rules, may not carry these fields and are given none.
-Only 1.2 is written. A 1.1 reader recounts coverage by state, so it **refuses** a 1.2
+P9-R1 tightened 1.2 before any check existed; a 1.2 report holding verdicts from the
+unaccepted P9 candidate would be refused. Only 1.2 is written. A 1.1 reader recounts coverage by state, so it **refuses** a 1.2
 report holding a partial FAIL or WARNING (it would count it), and one using a
 new non-applicability reason.
 

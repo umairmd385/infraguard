@@ -29,3 +29,13 @@ Maximum unknown count only: not comparable across inventory sizes.
 
 **Residual risk.** A ratio can be met while the important unknown is not mandatory.
 Exit 0 means "policy satisfied", never "secure".
+
+## Clarification (M2-0 P9-R1, 2026-12-11; submitted for review)
+The execution row "incomplete: any ERROR or SKIPPED" also includes any check whose
+approved procedure did not complete (`completeness: partial`, `docs/RESULT-CONTRACT.md`),
+mandatory or optional. A procedure that completed and could not decide (UNKNOWN,
+complete) does not. Coverage is unchanged: the same ratio and mandatory rule, with
+conclusive now requiring completeness. Compatibility: a run that previously could end
+`complete` with exit 0 beside a partial optional check now ends `incomplete` with exit 4
+(5 if findings meet the policy). Reports of schema 1.0 and 1.1 are read as before. No
+shipped build is affected: it runs no check, and so was already `incomplete`.
