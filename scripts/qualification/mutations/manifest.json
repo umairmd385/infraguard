@@ -2570,8 +2570,8 @@
       "milestone": "M2-0-P6",
       "invariant": "a lock failure refuses the run",
       "file": "internal/store/store_linux.go",
-      "original": "\t\treturn nil, ErrLock\n",
-      "mutated": "",
+      "original": "return nil, ErrLock\n\t}\n\tif fs.Bavail",
+      "mutated": "}\n\tif fs.Bavail",
       "detecting_test": "TestLockFailureRefusesTheRun",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "no longer holds: a lock failure refuses the run"
