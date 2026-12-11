@@ -539,3 +539,14 @@ Independent review of `dcaaea8`, `599f49f` (documentation `d56ad18`): 35/35 chec
 | IG-M2-P7-L01: `go.mod` replacements, vendor, external dependency sources not examined | limitation retained; review at M1-Q |
 
 P8 submitted with the corrections (`docs/M2-P8-CLOSURE.md`, `docs/CHECK-REGISTRY.md`), candidate `194a6ba`, not pushed, no hosted CI. P9 not started. M1-Q mandatory. Production: NO-GO.
+
+## M2-P7 corrections and P8 ACCEPTED; P9 authorised (2026-12-11)
+Independent review (documentation `d86d788`): ZIP hash, 37/37 checksums, bundle, source and diff verified; the 45/45 and 68/68 mutation results accepted as submitted, not reproduced. **IG-M2-P7-H01, M01, M02: CLOSED.** P8 accepted with follow-ups. Dependency provenance and build-source integrity carried to M1-Q.
+
+| Follow-up | Disposition |
+|---|---|
+| IG-M2-P8-L01: typed-nil registrations, named map, slice, func and chan included | corrected with a test in P9 |
+| IG-M2-P8-L02: exported `Supervisor.Checks` bypasses the registry | **open**: before any production check is registered, the production supervisor must take only validated registrations |
+| IG-M2-P8-L03: a check in the namespace delegating to outside callbacks | **open**: explicit registration and implementation review before production wiring |
+
+P9 submitted (`docs/M2-P9-CLOSURE.md`, `docs/RESULT-CONTRACT.md`), candidate `f886ebb`, not pushed, no hosted CI. P10 not started. M1-Q mandatory. Production: NO-GO.
