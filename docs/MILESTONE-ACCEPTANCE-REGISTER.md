@@ -565,3 +565,19 @@ Accepted at the architectural level; final acceptance pending. The review did no
 | IG-M2-P8-L02, L03 | open until production registration and implementation review |
 
 P9-R1 submitted (`docs/M2-P9-R1-CLOSURE.md`), candidate `e7495e7`, not pushed, no hosted CI. P10 not started. Production: NO-GO.
+
+## M2-P9-R1 ACCEPTED at design and submitted-evidence level; P10 authorised (2026-12-11)
+The 72/72 and targeted results are acknowledged as submitted, not reproduced. **ADR-0008 clarification ACCEPTED:** partial execution cannot be an unconditional success; optional partial checks make execution incomplete; sufficient coverage does not imply complete execution; exit 4 accepted; complete UNKNOWN stays distinct; 0.8 unchanged. This approves no production check registration.
+
+| Item | Status |
+|---|---|
+| IG-M2-P9-H01 | accepted, with a mandatory P11 observation-evidence dependency |
+| IG-M2-P9-H02 | CLOSED |
+| IG-M2-P9-M01 | **open**: blocking prerequisite before native check registration |
+| IG-M2-P9-M02 | accepted, with a mandatory P11 authoritative-population dependency |
+| IG-M2-P9-M03 | accepted |
+| IG-M2-P8-L01 | CLOSED |
+| IG-M2-P8-L02, L03 | open |
+| IG-M2-P4-L02 | open |
+
+P10 submitted (`docs/M2-P10-CLOSURE.md`, `docs/DNS-ACCOUNTING.md`), candidate `61a5cc8`, not pushed, no hosted CI. P11 not started. M1-Q mandatory. Production: NO-GO.

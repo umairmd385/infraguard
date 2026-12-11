@@ -48,3 +48,6 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 
 A new externally influenced allocation must add a row here and a test.
 Per-process rate limits do not coordinate between concurrent runs (LIMITATIONS).
+
+The DNS query limit counts physical attempts; sharing and caching are accounted in
+`docs/DNS-ACCOUNTING.md`.
