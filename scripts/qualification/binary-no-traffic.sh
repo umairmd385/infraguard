@@ -48,6 +48,8 @@ unshare -Urnm bash -euc '
   mount --bind "$reports" "$root/work/reports"
   cp "$work/infraguard" "$root/"
   cp "$work/c.yaml" "$root/work/"
+  (umask 022; mkdir -p "$root/etc/ssl/certs")   # without a trust bundle the audit is refused
+  install -m 644 /etc/ssl/certs/ca-certificates.crt "$root/etc/ssl/certs/"
   chmod 600 "$root/work/c.yaml"
   ip link set lo up
   ip addr add 192.0.2.1/32 dev lo

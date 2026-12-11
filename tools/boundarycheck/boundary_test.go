@@ -41,6 +41,8 @@ func (authRun) ScopePermitsAll() bool { return false }
 func (authRun) Settings() settings    { return settings{} }
 func systemResolver() (string, error) { return "", nil }
 
+var trust struct{ pool []byte }
+
 type Guard struct {
 	permit   func() bool
 	port     uint16
@@ -56,7 +58,7 @@ func open(run authRun) (*Guard, error) {
 			return nil, err
 		}
 	}
-	return &Guard{permit: run.ScopePermitsAll, port: 443, resolver: resolver}, nil
+	return &Guard{permit: run.ScopePermitsAll, port: 443, roots: trust.pool, resolver: resolver}, nil
 }
 `,
 }

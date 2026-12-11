@@ -31,11 +31,17 @@ type fakeStore struct {
 	full       error                        // the next append fails while the store still looks healthy
 	failOn     func(typ string, data map[string]string) error
 	logged     []map[string]string // every record accepted, with its type
+	published  []findings.Report
 }
 
 // Publication is tested over the real store, in the engine package.
-func (f *fakeStore) AddEvidence(findings.Evidence) error     { return f.fail }
-func (f *fakeStore) Publish(findings.Report) (string, error) { return "", f.fail }
+func (f *fakeStore) AddEvidence(findings.Evidence) error { return f.fail }
+func (f *fakeStore) Publish(r findings.Report) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.published = append(f.published, r)
+	return "", f.fail
+}
 
 func (f *fakeStore) Audit(typ string, data map[string]string) error {
 	if f.slow != nil {

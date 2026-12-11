@@ -81,6 +81,7 @@ func report(runID string) findings.Report {
 	return findings.Report{
 		SchemaVersion: findings.SchemaVersion, ToolVersion: "test", RunID: runID,
 		Activity: "baseline", Network: "public",
+		TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("1", 64),
 		Modules: []string{"dns"}, NotAssessed: []string{"email", "tls", "http"},
 		Policy:  findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
 		Digests: map[string]string{"config": strings.Repeat("0", 64)},

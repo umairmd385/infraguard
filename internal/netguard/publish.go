@@ -18,6 +18,6 @@ func (g *Guard) AddEvidence(e findings.Evidence) error { return g.store.AddEvide
 // last looked cannot be published as complete.
 func (g *Guard) Publish(rep findings.Report) (string, error) {
 	_ = g.run.Check() // a failure ends the run, which the storage then sees
-	rep.Resolver, rep.TrustStore = g.resolver.String(), "system"
+	rep.Resolver, rep.TrustStore, rep.TrustStoreSHA256 = g.resolver.String(), g.trustSource, g.trustSHA256
 	return g.store.Publish(rep)
 }

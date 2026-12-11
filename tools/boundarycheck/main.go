@@ -67,7 +67,7 @@ func defaultConfig() config {
 		GuardType:        "Guard",
 		Constructor:      "open",
 		RunParameter:     "run",
-		Approved:         map[string]string{"permit": "run.ScopePermitsAll", "port": "443", "resolver": "resolver"},
+		Approved:         map[string]string{"permit": "run.ScopePermitsAll", "port": "443", "roots": "trust.pool", "resolver": "resolver"},
 		ResolverVar:      "resolver",
 		ResolverSources:  []string{"run.Settings().Resolver", "systemResolver()"},
 		OverrideFields:   []string{"permit", "port", "roots", "resolver"},

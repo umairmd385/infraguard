@@ -101,11 +101,19 @@ for pkg in "$@"; do
     root=$work/$name.root
     mkdir -p "$root"
     mount -t tmpfs -o mode=755 none "$root"
-    mkdir -p "$root/proc" "$root/tmp" "$root/etc/ssl" "$root/usr" "$root/dev" "$root/verify"
+    mkdir -p "$root/proc" "$root/tmp" "$root/etc" "$root/usr" "$root/dev" "$root/verify"
+    chmod 755 "$root/etc"
     mount -t proc proc "$root/proc"
     mount --bind "$reports" "$root/tmp"
     chmod 700 "$root/tmp"
-    mount --bind /etc/ssl "$root/etc/ssl"
+    # A copy, not a bind: the guard refuses a trust bundle whose owner it cannot
+    # account for, and a bound root-owned file shows the overflow owner here.
+    for bundle in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /var/lib/ca-certificates/ca-bundle.pem; do
+      if [ -f "$bundle" ]; then
+        (umask 022; mkdir -p "$root$(dirname "$bundle")")
+        install -m 644 "$bundle" "$root$bundle"
+      fi
+    done
     mount --bind /usr "$root/usr"   # loader, libc (a -race binary is dynamically linked), python, ca-certificates
     for d in lib lib64 bin sbin; do
       if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$root/$d"; fi

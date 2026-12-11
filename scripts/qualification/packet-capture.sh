@@ -47,6 +47,8 @@ unshare -Urnm --pid --fork bash -euc '
   for d in lib lib64 bin sbin; do if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$root/$d"; fi; done
   mount --bind "$reports" "$root/reports"
   cp "$work/netguard.test" "$root/"
+  (umask 022; mkdir -p "$root/etc/ssl/certs")   # the guard needs a trust bundle of its own
+  install -m 644 /etc/ssl/certs/ca-certificates.crt "$root/etc/ssl/certs/"
   cp "$here/verify_no_egress.py" "$root/verify/"
   ip link set lo up
   # local addresses on loopback only: the capture stays inside this namespace

@@ -67,10 +67,12 @@ type Guard struct {
 	// Fixed in production; only this package's tests change them.
 	permit                      func([]netip.Addr) bool
 	port                        uint16
-	roots                       *x509.CertPool // nil: the system trust store
+	roots                       *x509.CertPool // the trust snapshot of this run
 	maxConnections, maxRequests int
 
 	connections, requests map[string]int // per target; guarded by mu
+
+	trustSource, trustSHA256 string // identifies roots; fixed at open
 
 	rates   rates
 	pace    pacer
@@ -154,12 +156,12 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 			return nil, ErrEnvironment
 		}
 	}
-	if _, err := x509.SystemCertPool(); err != nil {
-		return nil, errors.New("system trust store cannot be loaded")
+	trust, err := loadTrust(trustSources)
+	if err != nil {
+		return nil, err
 	}
 	resolver := run.Settings().Resolver
 	if !resolver.IsValid() {
-		var err error
 		if resolver, err = systemResolver(); err != nil {
 			return nil, err
 		}
@@ -170,13 +172,14 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	}
 	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
 		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{},
-		permit: run.ScopePermitsAll, port: 443, maxConnections: maxConnections, maxRequests: maxRequests,
+		permit: run.ScopePermitsAll, port: 443, roots: trust.pool,
+		trustSource: trust.source, trustSHA256: trust.sha256, maxConnections: maxConnections, maxRequests: maxRequests,
 		connections: map[string]int{}, requests: map[string]int{}}
 	a := run.Settings().Assessment
 	g.rates = rates{dns: a.DNSPerSecond, tcp: a.TCPPerSecond, tcpEach: a.PerTargetTCPPerSecond,
 		http: a.HTTPPerSecond, httpEach: a.PerTargetHTTPPerSecond}
 	g.ctx, g.cancel = context.WithCancel(s.Context())
-	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String(), "trust_store": "system"}
+	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String(), "trust_store": g.trustSource, "trust_sha256": g.trustSHA256}
 	if id := run.GrantID(); id != "" {
 		data["grant"] = id
 	}

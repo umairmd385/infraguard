@@ -14,11 +14,14 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.0"
+	SchemaVersion = "1.1"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
 )
+
+// TrustSources names the trust bundles a report may identify.
+var TrustSources = []string{"debian-ca-certificates", "rhel-ca-trust", "suse-ca-bundle"}
 
 // ErrReport reports an unreadable or inconsistent report.
 var ErrReport = errors.New("invalid report")
@@ -72,27 +75,28 @@ type AuditHead struct {
 
 // Report is the published envelope.
 type Report struct {
-	SchemaVersion string            `json:"schema_version"`
-	ToolVersion   string            `json:"tool_version"`
-	RunID         string            `json:"run_id"`
-	Activity      string            `json:"activity"`
-	Network       string            `json:"network"`
-	Modules       []string          `json:"modules"`
-	NotAssessed   []string          `json:"modules_not_assessed"`
-	Digests       map[string]string `json:"digests"`
-	Policy        Policy            `json:"policy"`
-	Resolver      string            `json:"resolver,omitempty"`
-	TrustStore    string            `json:"trust_store,omitempty"`
-	Platform      string            `json:"platform,omitempty"`
-	Start         time.Time         `json:"start"`
-	End           time.Time         `json:"end"`
-	Execution     string            `json:"execution"` // complete, incomplete, aborted
-	Outcome       string            `json:"outcome"`   // findings, no_findings, undetermined
-	Coverage      Coverage          `json:"coverage"`
-	Omitted       Omitted           `json:"omitted"`
-	Checks        []Check           `json:"checks"`
-	Findings      []Finding         `json:"findings"`
-	AuditHead     AuditHead         `json:"audit_head"`
+	SchemaVersion    string            `json:"schema_version"`
+	ToolVersion      string            `json:"tool_version"`
+	RunID            string            `json:"run_id"`
+	Activity         string            `json:"activity"`
+	Network          string            `json:"network"`
+	Modules          []string          `json:"modules"`
+	NotAssessed      []string          `json:"modules_not_assessed"`
+	Digests          map[string]string `json:"digests"`
+	Policy           Policy            `json:"policy"`
+	Resolver         string            `json:"resolver,omitempty"`
+	TrustStore       string            `json:"trust_store,omitempty"`
+	TrustStoreSHA256 string            `json:"trust_store_sha256,omitempty"`
+	Platform         string            `json:"platform,omitempty"`
+	Start            time.Time         `json:"start"`
+	End              time.Time         `json:"end"`
+	Execution        string            `json:"execution"` // complete, incomplete, aborted
+	Outcome          string            `json:"outcome"`   // findings, no_findings, undetermined
+	Coverage         Coverage          `json:"coverage"`
+	Omitted          Omitted           `json:"omitted"`
+	Checks           []Check           `json:"checks"`
+	Findings         []Finding         `json:"findings"`
+	AuditHead        AuditHead         `json:"audit_head"`
 }
 
 func conclusive(s State) bool { return s == Pass || s == Fail || s == Warning }
@@ -100,7 +104,16 @@ func conclusive(s State) bool { return s == Pass || s == Fail || s == Warning }
 // Validate refuses a report whose summary claims more than its content shows.
 // Deciding the summary is the supervisor's work (M1-D).
 func (r Report) Validate() error {
-	if !runID.MatchString(r.RunID) || r.SchemaVersion != SchemaVersion || r.ToolVersion == "" ||
+	if r.SchemaVersion != SchemaVersion || !slices.Contains(TrustSources, r.TrustStore) ||
+		!sha256Hex.MatchString(r.TrustStoreSHA256) {
+		return ErrReport
+	}
+	return r.consistent()
+}
+
+// consistent is what every version of the schema requires.
+func (r Report) consistent() error {
+	if !runID.MatchString(r.RunID) || r.ToolVersion == "" ||
 		!slices.Contains(activities, r.Activity) || !slices.Contains(networks, r.Network) ||
 		r.Start.IsZero() || r.End.Before(r.Start) ||
 		len(r.Checks) > maxChecks || len(r.Findings) > MaxFindings ||
@@ -404,13 +417,23 @@ func Decode(data []byte) (Report, error) {
 	if dup || incomplete || json.Unmarshal(data, &r) != nil {
 		return Report{}, ErrReport
 	}
-	major, _, ok := strings.Cut(r.SchemaVersion, ".")
+	major, minor, ok := strings.Cut(r.SchemaVersion, ".")
 	if !ok || major != "1" {
 		return Report{}, ErrReport
 	}
-	check := r
-	check.SchemaVersion = SchemaVersion
-	if err := check.Validate(); err != nil {
+	var err error
+	if minor == "0" {
+		// 1.0 identified no trust snapshot and is not read as if it had.
+		if r.TrustStore != "" && r.TrustStore != "system" || r.TrustStoreSHA256 != "" {
+			return Report{}, ErrReport
+		}
+		err = r.consistent()
+	} else {
+		check := r
+		check.SchemaVersion = SchemaVersion
+		err = check.Validate()
+	}
+	if err != nil {
 		return Report{}, err
 	}
 	return r, nil

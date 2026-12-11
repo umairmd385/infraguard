@@ -91,6 +91,7 @@ func TestEverySummaryIsAValidReport(t *testing.T) {
 					r := findings.Report{
 						SchemaVersion: findings.SchemaVersion, ToolVersion: "t", RunID: strings.Repeat("a", 32),
 						Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"},
+						TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("1", 64),
 						Digests: map[string]string{"config": strings.Repeat("a", 64)},
 						Policy:  findings.Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: ratio},
 						Start:   time.Unix(1, 0), End: time.Unix(2, 0), Checks: checks, Omitted: omitted,

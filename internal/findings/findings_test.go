@@ -258,6 +258,7 @@ func valid(t *testing.T) Report {
 	return Report{
 		SchemaVersion: SchemaVersion, ToolVersion: "dev", RunID: strings.Repeat("ab", 16),
 		Activity: "baseline", Network: "public",
+		TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("1", 64),
 		Modules: []string{"http"}, NotAssessed: []string{"dns", "email", "tls"},
 		Digests: map[string]string{"config": strings.Repeat("0", 64)},
 		Policy:  Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
@@ -572,14 +573,14 @@ func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
 		t.Fatal(err)
 	}
 	s := string(data)
-	newer := strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"1.7","added_later":true`, 1)
+	newer := strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"1.7","added_later":true`, 1)
 	if _, err := Decode([]byte(newer)); err != nil {
 		t.Errorf("newer minor refused: %v", err)
 	}
 	for name, doc := range map[string]string{
-		"newer major": strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"2.0"`, 1),
-		"older major": strings.Replace(s, `"schema_version":"1.0"`, `"schema_version":"0.9"`, 1),
-		"no version":  strings.Replace(s, `"schema_version":"1.0",`, "", 1),
+		"newer major": strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"2.0"`, 1),
+		"older major": strings.Replace(s, `"schema_version":"1.1"`, `"schema_version":"0.9"`, 1),
+		"no version":  strings.Replace(s, `"schema_version":"1.1",`, "", 1),
 		"garbage":     "{",
 		"two values":  s + s,
 		"too large":   s + strings.Repeat(" ", MaxReport),

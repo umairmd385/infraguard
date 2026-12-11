@@ -986,8 +986,8 @@
       "milestone": "M1-D",
       "invariant": "the report names the resolver the guard used",
       "file": "internal/netguard/publish.go",
-      "original": "rep.Resolver, rep.TrustStore = g.resolver.String(), \"system\"",
-      "mutated": "rep.TrustStore = \"system\"",
+      "original": "rep.Resolver, rep.TrustStore, rep.TrustStoreSHA256 = g.resolver.String(), g.trustSource, g.trustSHA256",
+      "mutated": "rep.TrustStore, rep.TrustStoreSHA256 = g.trustSource, g.trustSHA256",
       "detecting_test": "TestPublishedReportVerifies",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "the caller's resolver is published"
@@ -2355,6 +2355,182 @@
       "detecting_test": "TestSilenceAndCancellationAreInconclusive",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a cancelled probe is recorded as cancelled, not classified"
+    },
+    {
+      "id": "P5-WRONG-POOL",
+      "milestone": "M2-0-P5",
+      "invariant": "verification uses the snapshot pool, not the system pool",
+      "file": "internal/netguard/guard.go",
+      "original": "port: 443, roots: trust.pool,",
+      "mutated": "port: 443,",
+      "detecting_test": "TestAllThreePathsUseOneSnapshotForTheWholeRun",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: verification uses the snapshot pool, not the system pool"
+    },
+    {
+      "id": "P5-NO-FALLBACK",
+      "milestone": "M2-0-P5",
+      "invariant": "an unusable selected bundle does not fall through to another",
+      "file": "internal/netguard/trust.go",
+      "original": "if errors.Is(err, safefile.ErrNotFound) {",
+      "mutated": "if err != nil {",
+      "detecting_test": "TestTrustSourcePrecedence",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: an unusable selected bundle does not fall through to another"
+    },
+    {
+      "id": "P5-IMPLICIT-SYSTEM",
+      "milestone": "M2-0-P5",
+      "invariant": "the system pool is never part of the snapshot",
+      "file": "internal/netguard/trust.go",
+      "original": "pool, count := x509.NewCertPool(), 0",
+      "mutated": "pool, count := x509.NewCertPool(), 0\n\tif system, err := x509.SystemCertPool(); err == nil {\n\t\tpool = system\n\t}",
+      "detecting_test": "TestSystemRootsOutsideTheSnapshotAreNotTrusted",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the system pool is never part of the snapshot"
+    },
+    {
+      "id": "P5-DIGEST",
+      "milestone": "M2-0-P5",
+      "invariant": "the digest is of the bytes the pool was built from",
+      "file": "internal/netguard/trust.go",
+      "original": "sum := sha256.Sum256(data)",
+      "mutated": "sum := sha256.Sum256(data[:len(data)/2])",
+      "detecting_test": "TestTrustSnapshotIsTheBytesItWasReadFrom",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the digest is of the bytes the pool was built from"
+    },
+    {
+      "id": "P5-REREAD",
+      "milestone": "M2-0-P5",
+      "invariant": "the snapshot does not change with the file",
+      "file": "internal/netguard/probe.go",
+      "original": "opts := x509.VerifyOptions{DNSName: asset, Roots: g.roots,",
+      "mutated": "if now, err := loadTrust(trustSources); err == nil {\n\t\tg.roots = now.pool\n\t}\n\topts := x509.VerifyOptions{DNSName: asset, Roots: g.roots,",
+      "detecting_test": "TestAllThreePathsUseOneSnapshotForTheWholeRun",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the snapshot does not change with the file"
+    },
+    {
+      "id": "P5-INIT-IGNORED",
+      "milestone": "M2-0-P5",
+      "invariant": "a trust initialization failure refuses the run",
+      "file": "internal/netguard/guard.go",
+      "original": "trust, err := loadTrust(trustSources)\n\tif err != nil {",
+      "mutated": "trust, err := loadTrust(trustSources)\n\tif err != nil && trust.pool != nil {",
+      "detecting_test": "TestOpenWithoutATrustSnapshotDoesNothing",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a trust initialization failure refuses the run"
+    },
+    {
+      "id": "P5-EMPTY",
+      "milestone": "M2-0-P5",
+      "invariant": "a bundle with no certificate is refused",
+      "file": "internal/netguard/trust.go",
+      "original": "if block != nil || count == 0 {",
+      "mutated": "if block != nil {",
+      "detecting_test": "TestUnusableTrustBundleFailsClosed",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a bundle with no certificate is refused"
+    },
+    {
+      "id": "P5-STRICT",
+      "milestone": "M2-0-P5",
+      "invariant": "text that is not a certificate refuses the bundle",
+      "file": "internal/netguard/trust.go",
+      "original": "default:\n\t\t\t\treturn nil, errBundle",
+      "mutated": "default:",
+      "detecting_test": "TestUnusableTrustBundleFailsClosed",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: text that is not a certificate refuses the bundle"
+    },
+    {
+      "id": "P5-BADCERT",
+      "milestone": "M2-0-P5",
+      "invariant": "a certificate that does not parse refuses the bundle",
+      "file": "internal/netguard/trust.go",
+      "original": "if err != nil {\n\t\t\treturn nil, errBundle\n\t\t}",
+      "mutated": "if err != nil {\n\t\t\tblock = nil\n\t\t\tcontinue\n\t\t}",
+      "detecting_test": "TestUnusableTrustBundleFailsClosed",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a certificate that does not parse refuses the bundle"
+    },
+    {
+      "id": "P5-LIMIT",
+      "milestone": "M2-0-P5",
+      "invariant": "the number of certificates is bounded",
+      "file": "internal/netguard/trust.go",
+      "original": "|| count == maxTrustCerts {",
+      "mutated": "{",
+      "detecting_test": "TestUnusableTrustBundleFailsClosed",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the number of certificates is bounded"
+    },
+    {
+      "id": "P5-PUBLISH",
+      "milestone": "M2-0-P5",
+      "invariant": "the published identity is the guard's, not the caller's",
+      "file": "internal/netguard/publish.go",
+      "original": "g.resolver.String(), g.trustSource, g.trustSHA256",
+      "mutated": "g.resolver.String(), rep.TrustStore, rep.TrustStoreSHA256",
+      "detecting_test": "TestSnapshotIdentityIsRecordedAndPublished",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the published identity is the guard's, not the caller's"
+    },
+    {
+      "id": "P5-AUDIT",
+      "milestone": "M2-0-P5",
+      "invariant": "the ledger records the snapshot digest",
+      "file": "internal/netguard/guard.go",
+      "original": ", \"trust_sha256\": g.trustSHA256}",
+      "mutated": "}",
+      "detecting_test": "TestSnapshotIdentityIsRecordedAndPublished",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the ledger records the snapshot digest"
+    },
+    {
+      "id": "P5-REPORT-SOURCE",
+      "milestone": "M2-0-P5",
+      "invariant": "a report names an approved trust source",
+      "file": "internal/findings/report.go",
+      "original": "!slices.Contains(TrustSources, r.TrustStore) ||",
+      "mutated": "",
+      "detecting_test": "TestReportRequiresTrustIdentity",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report names an approved trust source"
+    },
+    {
+      "id": "P5-REPORT-DIGEST",
+      "milestone": "M2-0-P5",
+      "invariant": "a report carries the snapshot digest",
+      "file": "internal/findings/report.go",
+      "original": "||\n\t\t!sha256Hex.MatchString(r.TrustStoreSHA256) {",
+      "mutated": "{",
+      "detecting_test": "TestReportRequiresTrustIdentity",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report carries the snapshot digest"
+    },
+    {
+      "id": "P5-LEGACY",
+      "milestone": "M2-0-P5",
+      "invariant": "a 1.0 report cannot claim a snapshot",
+      "file": "internal/findings/report.go",
+      "original": "|| r.TrustStoreSHA256 != \"\" {",
+      "mutated": "{",
+      "detecting_test": "TestSchema10ReportsStayReadableWithoutAnIdentity",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a 1.0 report cannot claim a snapshot"
+    },
+    {
+      "id": "P5-BOUNDARY-ROOTS",
+      "milestone": "M2-0-P5",
+      "invariant": "production sets the roots only from the snapshot",
+      "file": "tools/boundarycheck/main.go",
+      "original": "\"roots\": \"trust.pool\", ",
+      "mutated": "",
+      "detecting_test": "TestUnsafeConstructorsAndHooksAreDetected",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: production sets the roots only from the snapshot"
     }
   ]
 }
