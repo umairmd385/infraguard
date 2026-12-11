@@ -56,6 +56,8 @@ type Guard struct {
 	resolver   netip.AddrPort
 	maxQueries int64
 	queries    atomic.Int64
+	counts     dnsCounts
+	flights    map[string]*flight // queries in progress; guarded by mu
 
 	actions atomic.Int64          // identifies each network action in the ledger
 	broken  atomic.Pointer[error] // the first ledger failure; nothing follows it
@@ -193,7 +195,7 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 		return nil, err
 	}
 	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
-		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{},
+		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}, flights: map[string]*flight{},
 		permit: run.ScopePermitsAll, port: 443, roots: trust.pool,
 		trustSource: trust.source, trustSHA256: trust.sha256, maxConnections: maxConnections, maxRequests: maxRequests,
 		connections: map[string]int{}, requests: map[string]int{}}

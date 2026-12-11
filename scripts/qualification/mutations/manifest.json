@@ -358,9 +358,9 @@
       "id": "M1C-DNS-PIN",
       "milestone": "M1-C",
       "invariant": "A kept answer is not asked again",
-      "file": "internal/netguard/resolve.go",
-      "original": "if ok {\n\t\t\treturn kept.clone(), nil",
-      "mutated": "if ok && key == \"\" {\n\t\t\treturn kept.clone(), nil",
+      "file": "internal/netguard/flight.go",
+      "original": "if kept, ok := g.answers[key]; ok {",
+      "mutated": "if kept, ok := g.answers[key]; ok && key == \"\" {",
       "detecting_test": "TestPinnedAnswersDoNotChange",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "the name is resolved again"
@@ -3257,6 +3257,138 @@
       "detecting_test": "TestContradictoryScopesAreRefused",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: a non-applicable scope names no members"
+    },
+    {
+      "id": "P10-SINGLE",
+      "milestone": "M2-0-P10",
+      "invariant": "identical misses share one attempt",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tif f == nil {\n",
+      "mutated": "\t\tif f == nil || true {\n",
+      "detecting_test": "TestConcurrentMissesShareOneAttempt",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: identical misses share one attempt"
+    },
+    {
+      "id": "P10-NOT-INHERITED",
+      "milestone": "M2-0-P10",
+      "invariant": "a leader's own ending is not passed on",
+      "file": "internal/netguard/flight.go",
+      "original": "\tcase errors.Is(err, ErrDNS) && g.mayAct(ctx, h) == nil:",
+      "mutated": "\tcase errors.Is(err, err):",
+      "detecting_test": "TestALeadersCancellationOrReleaseIsNotInherited",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a leader's own ending is not passed on"
+    },
+    {
+      "id": "P10-SHARE-FAILURE",
+      "milestone": "M2-0-P10",
+      "invariant": "a resolver failure is shared",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tf.err, f.shared = err, true\n",
+      "mutated": "",
+      "detecting_test": "TestAResolverFailureIsSharedAndNotKept",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a resolver failure is shared"
+    },
+    {
+      "id": "P10-NO-NEGATIVE",
+      "milestone": "M2-0-P10",
+      "invariant": "a failure is not kept",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tf.err, f.shared = err, true\n",
+      "mutated": "\t\tf.err, f.shared = err, true\n\t\tg.mu.Lock()\n\t\tg.answers[key] = Answer{}\n\t\tg.mu.Unlock()\n",
+      "detecting_test": "TestAResolverFailureIsSharedAndNotKept",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a failure is not kept"
+    },
+    {
+      "id": "P10-FOLLOWER-CTX",
+      "milestone": "M2-0-P10",
+      "invariant": "a follower leaves on its own cancellation",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tcase <-ctx.Done():\n\t\t\treturn Answer{}, ctx.Err()\n\t\t}",
+      "mutated": "\t\t}",
+      "detecting_test": "TestAFollowerLeavesOnItsOwnCancellation",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a follower leaves on its own cancellation"
+    },
+    {
+      "id": "P10-CACHE-RECORD",
+      "milestone": "M2-0-P10",
+      "invariant": "a cached answer needs its record",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\t\tif err := g.served(h, name, typ, \"cache\"); err != nil {",
+      "mutated": "\t\t\tif err := g.served(h, name, typ, \"cache\"); err != nil && false {",
+      "detecting_test": "TestAnUnrecordedSharedOrCachedAnswerStopsTheGuard",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a cached answer needs its record"
+    },
+    {
+      "id": "P10-SHARED-RECORD",
+      "milestone": "M2-0-P10",
+      "invariant": "a shared answer needs its record",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tif err := g.served(h, name, typ, \"shared\"); err != nil {",
+      "mutated": "\t\tif err := g.served(h, name, typ, \"shared\"); err != nil && false {",
+      "detecting_test": "TestAnUnrecordedSharedOrCachedAnswerStopsTheGuard",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a shared answer needs its record"
+    },
+    {
+      "id": "P10-PHYSICAL",
+      "milestone": "M2-0-P10",
+      "invariant": "refused attempts are not counted as sent",
+      "file": "internal/netguard/flight.go",
+      "original": "min(g.queries.Load(), g.maxQueries)",
+      "mutated": "g.queries.Load()",
+      "detecting_test": "TestTheQueryBudgetCountsAttemptsAndRefusals",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: refused attempts are not counted as sent"
+    },
+    {
+      "id": "P10-REFUSED",
+      "milestone": "M2-0-P10",
+      "invariant": "limit refusals are counted",
+      "file": "internal/netguard/resolve.go",
+      "original": "\t\tg.counts.refused.Add(1)\n",
+      "mutated": "",
+      "detecting_test": "TestTheQueryBudgetCountsAttemptsAndRefusals",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: limit refusals are counted"
+    },
+    {
+      "id": "P10-LOGICAL",
+      "milestone": "M2-0-P10",
+      "invariant": "logical queries are counted",
+      "file": "internal/netguard/resolve.go",
+      "original": "\t\tg.counts.logical.Add(1)\n",
+      "mutated": "",
+      "detecting_test": "TestConcurrentMissesShareOneAttempt",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: logical queries are counted"
+    },
+    {
+      "id": "P10-TOTALS",
+      "milestone": "M2-0-P10",
+      "invariant": "the totals are put on record",
+      "file": "internal/netguard/publish.go",
+      "original": "\tg.recordTotals()\n",
+      "mutated": "",
+      "detecting_test": "TestPublicationRecordsTheDNSTotals",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the totals are put on record"
+    },
+    {
+      "id": "P10-CLEANUP",
+      "milestone": "M2-0-P10",
+      "invariant": "a finished flight is removed",
+      "file": "internal/netguard/flight.go",
+      "original": "\t\tdelete(g.flights, key)\n",
+      "mutated": "",
+      "detecting_test": "TestConcurrentMissesShareOneAttempt",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a finished flight is removed"
     }
   ]
 }

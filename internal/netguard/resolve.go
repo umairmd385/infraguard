@@ -94,24 +94,8 @@ func (g *Guard) Resolver() netip.AddrPort { return g.resolver }
 // answer for a name and type is kept for the whole run.
 func (g *Guard) Query(ctx context.Context, h Handle, name, typ string) (Answer, error) {
 	return perform(ctx, g, h, "dns:"+name+":"+typ, func(ctx context.Context) (Answer, error) {
-		key := name + " " + typ
-		g.mu.Lock()
-		kept, ok := g.answers[key]
-		g.mu.Unlock()
-		if ok {
-			return kept.clone(), nil
-		}
-		got, err := g.resolve(ctx, h.h, name, dns.StringToType[typ])
-		if err != nil {
-			return Answer{}, err
-		}
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if first, ok := g.answers[key]; ok {
-			return first.clone(), nil // a concurrent query got there first
-		}
-		g.answers[key] = got
-		return got.clone(), nil
+		g.counts.logical.Add(1)
+		return g.lookup(ctx, h.h, name, typ)
 	})
 }
 
@@ -292,6 +276,7 @@ func (g *Guard) send(ctx context.Context, h *handle, network string, packed []by
 	}
 	defer sent()
 	if g.queries.Add(1) > g.maxQueries {
+		g.counts.refused.Add(1)
 		return nil, discard, ErrQueryBudget
 	}
 	record := map[string]string{
