@@ -511,3 +511,14 @@ Independent review of `2759fc2` (documentation `229f11f`): 939/939 checksums, bu
 Between the reviews, `m2/p1-destination-policy` and other branches were pushed to origin at the owner's request, each head marked `[skip ci]`; for this branch the P3-R1 and P4 push is `da6d982`.
 
 P5 candidate `59ee836` (`docs/M2-P5-CLOSURE.md`): **submitted for independent review**, not pushed, no hosted CI. Qualified on Linux amd64 only. P6 not started.
+
+## M2-P5 conditionally accepted; P6 authorised; per-stage testing reduced (2026-12-11)
+Independent review of `59ee836` (documentation `664c266`): 1,033/1,033 checksums, bundle, source, diff, 230 mutation entries and 460 logs verified; Go runtime qualification not rerun by the reviewer. Accepted as Linux amd64 evidence. Snapshot architecture, schema 1.1, shared pool and no fallback accepted.
+
+| Item | Disposition |
+|---|---|
+| IG-M2-P5-M01 (medium): a malformed opening PEM block before a valid one was accepted | corrected in `a90b13b`; **open until the reviewer closes it** |
+| IG-M2-P5-L01: exported mutable trust-source list | replaced by `findings.ValidTrustSource` in `a90b13b` |
+| IG-M2-P5-L02: RHEL, SUSE and Alpine runtime compatibility unqualified; a link in a higher-priority path refuses the run | carried to M1-Q; filesystem rules unchanged |
+
+Per-stage testing is now targeted (`docs/TEST-STRATEGY.md`). P6 authorised, P7 not. P6 submitted with the P5 correction (`docs/M2-P6-CLOSURE.md`), not pushed, no hosted CI. M1-Q mandatory. Production: NO-GO.

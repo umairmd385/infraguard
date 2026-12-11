@@ -67,3 +67,12 @@ AT-11 is gated at M2 because redirects do not exist before the HTTP check.
 | N43 | Resolver queries obey budgets and cancellation and are audited; failed audit sends nothing |
 
 Each milestone records commands, versions, output, what was not tested and open findings.
+
+## Per-stage testing from 2026-12-11 (M2 prerequisites)
+Each stage runs: build and formatting; targeted unit and integration tests; targeted race
+tests for affected concurrency, 3 to 5 repetitions where needed; new mutations and the
+existing ones the change touches; release-boundary verification; the shipped-command
+zero-packet test. The full mutation manifest, long repetitions, extended fuzzing, the
+complete qualification workflow, hosted CI and the second architecture run at M1-Q and
+other approved checkpoints. No test, mutation or script is removed. A stage reports what
+it did not rerun as inherited evidence, never as passed on its candidate.

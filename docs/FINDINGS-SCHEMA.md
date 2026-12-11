@@ -77,6 +77,15 @@ Temporaries live only inside the run directory with the same permissions.
 ADR-0007. `<output>/<run-id>/report.json` exists only when fully published. No encryption
 at rest. A directory without it is an incomplete run; tools must not treat it as success.
 
+**One run per report directory** (M2-0 P6). Before a run creates anything, it takes an
+exclusive, non-blocking `flock` on the verified report directory itself and holds it until
+its storage is closed, publication included. A second run on that directory is refused
+before any assessment traffic. There is no lock file; the kernel releases the lock when
+the process ends, however it ends. Any locking failure refuses the run. Reading a
+published run (`Inspect`) takes no lock. This is not a global limit: runs with different
+report directories proceed in parallel, and per-target rate and connection budgets are
+not shared between processes (a production gate, D-M2-6).
+
 ## Audit log
 One per run, JSON lines: start and end, operator account, digests, authorization
 decisions, handles issued, blocked destinations, each query and connection, cancellations,
