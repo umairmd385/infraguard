@@ -2586,6 +2586,182 @@
       "detecting_test": "TestCancelledRunKeepsTheLockUntilClosed",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "no longer holds: the lock lasts for the whole run"
+    },
+    {
+      "id": "P7-DIRECT",
+      "milestone": "M2-0-P7",
+      "invariant": "an import outside the allowlist is refused",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "case !slices.Contains(c.Pure, p):",
+      "mutated": "case !slices.Contains(c.Pure, p) && false:",
+      "detecting_test": "TestDirectCapabilityImportsAreRefused",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: an import outside the allowlist is refused"
+    },
+    {
+      "id": "P7-TRANSITIVE",
+      "milestone": "M2-0-P7",
+      "invariant": "module packages a check reaches are examined",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\t\t\tb.reach(dir, rel)\n",
+      "mutated": "\t\t\t\t_ = rel\n",
+      "detecting_test": "TestWrappersAreFollowedAndTheChainIsNamed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: module packages a check reaches are examined"
+    },
+    {
+      "id": "P7-DISCOVERY",
+      "milestone": "M2-0-P7",
+      "invariant": "every directory of the namespace is discovered",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\t\t\t\tb.queue = append(b.queue, dir)\n\t\t\t\t}\n\t\t\t}\n\t\t}\n",
+      "mutated": "\t\t\t\t}\n\t\t\t}\n\t\t}\n",
+      "detecting_test": "TestDirectCapabilityImportsAreRefused",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: every directory of the namespace is discovered"
+    },
+    {
+      "id": "P7-NAMES",
+      "milestone": "M2-0-P7",
+      "invariant": "only approved names of a boundary may be used",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "names != nil && !slices.Contains(names, name)",
+      "mutated": "names != nil && !slices.Contains(names, name) && false",
+      "detecting_test": "TestOnlyTheApprovedNamesOfABoundaryPackageMayBeUsed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: only approved names of a boundary may be used"
+    },
+    {
+      "id": "P7-DENIED",
+      "milestone": "M2-0-P7",
+      "invariant": "denied names of pure packages are refused",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "if slices.Contains(c.Denied[p], name) {",
+      "mutated": "if slices.Contains(c.Denied[p], name) && false {",
+      "detecting_test": "TestOnlyTheApprovedNamesOfABoundaryPackageMayBeUsed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: denied names of pure packages are refused"
+    },
+    {
+      "id": "P7-VERIFY",
+      "milestone": "M2-0-P7",
+      "invariant": "certificate verification cannot be reached as a method",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "if slices.Contains(c.DeniedMethods, n.Sel.Name) {",
+      "mutated": "if slices.Contains(c.DeniedMethods, n.Sel.Name) && false {",
+      "detecting_test": "TestVerifyCannotBeReachedByInference",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: certificate verification cannot be reached as a method"
+    },
+    {
+      "id": "P7-METHODS",
+      "milestone": "M2-0-P7",
+      "invariant": "no check interface declares a privileged method",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "if slices.Contains(c.PrivilegedMethods, name.Name) {",
+      "mutated": "if slices.Contains(c.PrivilegedMethods, name.Name) && false {",
+      "detecting_test": "TestOnlyTheApprovedNamesOfABoundaryPackageMayBeUsed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: no check interface declares a privileged method"
+    },
+    {
+      "id": "P7-ASSIGN",
+      "milestone": "M2-0-P7",
+      "invariant": "a check changes no other package's variable",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "b.report(dir, \"assigns or takes the address of %q.%s\", p, n)",
+      "mutated": "_, _ = p, n",
+      "detecting_test": "TestOnlyTheApprovedNamesOfABoundaryPackageMayBeUsed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a check changes no other package's variable"
+    },
+    {
+      "id": "P7-NATIVE",
+      "milestone": "M2-0-P7",
+      "invariant": "native sources are refused",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "b.report(dir, \"%s is native source or an object file\", o)",
+      "mutated": "_ = o",
+      "detecting_test": "TestEveryBuildVariantIsExamined",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: native sources are refused"
+    },
+    {
+      "id": "P7-DIRECTIVE",
+      "milestone": "M2-0-P7",
+      "invariant": "linker and cgo directives are refused",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "b.report(dir, \"linker or cgo directive %q\", strings.Fields(line.Text)[0])",
+      "mutated": "_ = line",
+      "detecting_test": "TestEveryBuildVariantIsExamined",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: linker and cgo directives are refused"
+    },
+    {
+      "id": "P7-PINNED",
+      "milestone": "M2-0-P7",
+      "invariant": "a pinned boundary gains no import",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "if !slices.Contains(allowed, name) {",
+      "mutated": "if !slices.Contains(allowed, name) && false {",
+      "detecting_test": "TestNamesDoNotDecide",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a pinned boundary gains no import"
+    },
+    {
+      "id": "P7-CONTRACT",
+      "milestone": "M2-0-P7",
+      "invariant": "a check outside the namespace is refused",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "p == b.module+\"/\"+c.ContractDir {",
+      "mutated": "p == b.module+\"/\"+c.ContractDir && false {",
+      "detecting_test": "TestNamesDoNotDecide",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a check outside the namespace is refused"
+    },
+    {
+      "id": "P7-FAIL-PARSE",
+      "milestone": "M2-0-P7",
+      "invariant": "a source that does not parse fails closed",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "\t\t\tif err != nil {\n\t\t\t\treturn nil, nil, nil, err\n\t\t\t}\n\t\t\tfiles",
+      "mutated": "\t\t\tif err != nil {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tfiles",
+      "detecting_test": "TestIncompleteDiscoveryFailsClosed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a source that does not parse fails closed"
+    },
+    {
+      "id": "P7-FAIL-LINK",
+      "milestone": "M2-0-P7",
+      "invariant": "a linked file fails closed",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "return nil, nil, nil, fmt.Errorf(\"%s: a symbolic link cannot be inventoried\", rel)",
+      "mutated": "",
+      "detecting_test": "TestIncompleteDiscoveryFailsClosed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a linked file fails closed"
+    },
+    {
+      "id": "P7-FAIL-NESTED",
+      "milestone": "M2-0-P7",
+      "invariant": "a nested module fails closed",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "return nil, nil, nil, fmt.Errorf(\"%s: a nested module cannot be inventoried\", rel)",
+      "mutated": "",
+      "detecting_test": "TestIncompleteDiscoveryFailsClosed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a nested module fails closed"
+    },
+    {
+      "id": "P7-FAIL-EMPTY",
+      "milestone": "M2-0-P7",
+      "invariant": "a package with nothing to examine fails closed",
+      "file": "tools/boundarycheck/checks.go",
+      "original": "return fmt.Errorf(\"%s: no source to examine\", dir)",
+      "mutated": "",
+      "detecting_test": "TestIncompleteDiscoveryFailsClosed",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: a package with nothing to examine fails closed"
     }
   ]
 }

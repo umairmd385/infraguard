@@ -50,6 +50,8 @@ type config struct {
 	OverrideFields  []string          // sensitive fields: never assigned in production, gated in tests
 	Gate            string            // the test helper that requires isolation
 
+	capability // the boundary of native check packages
+
 	HookDir          string
 	Hooks            []string // package variables with inert initialisers; only tests or the fixture build assign them
 	EnvAllowed       []string // production files that may read the environment
@@ -72,6 +74,7 @@ func defaultConfig() config {
 		ResolverSources:  []string{"run.Settings().Resolver", "systemResolver()"},
 		OverrideFields:   []string{"permit", "port", "roots", "resolver"},
 		Gate:             "requireIsolatedFixture",
+		capability:       capabilities(),
 		HookDir:          "internal/cli",
 		Hooks:            []string{"during", "duringAudit", "checksFor"},
 		EnvAllowed:       []string{"internal/netguard/guard.go", "cmd/infraguard/main.go"},
@@ -102,6 +105,12 @@ func main() {
 		names = append(names, t.goos+"/"+t.goarch)
 	}
 	fmt.Println("boundarycheck: production boundary holds for", strings.Join(names, ", "), "(cgo on and off)")
+	n, err := checkPackageCount(*root, c)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "boundarycheck:", err)
+		os.Exit(2)
+	}
+	fmt.Printf("boundarycheck: %d check package(s) under %s, every build variant read\n", n, c.CheckDir)
 }
 
 type checker struct {
@@ -110,6 +119,8 @@ type checker struct {
 	out      []string
 	literals int            // Guard literals found in the constructor
 	hooks    map[string]int // hook declarations found
+
+	checkCount int // check packages found
 }
 
 // Check returns every violation found under root, sorted. An error means the
@@ -168,6 +179,9 @@ func Check(root string, c config) ([]string, error) {
 		}
 	}
 	if err := k.testGates(root); err != nil {
+		return nil, err
+	}
+	if err := k.checkPackages(root); err != nil {
 		return nil, err
 	}
 	sort.Strings(k.out)
