@@ -3320,7 +3320,7 @@
       "file": "internal/netguard/flight.go",
       "original": "\t\t\tif err := g.served(h, name, typ, \"cache\"); err != nil {",
       "mutated": "\t\t\tif err := g.served(h, name, typ, \"cache\"); err != nil && false {",
-      "detecting_test": "TestAnUnrecordedSharedOrCachedAnswerStopsTheGuard",
+      "detecting_test": "TestEachServedPathWithholdsAnUnrecordedAnswer",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a cached answer needs its record"
     },
@@ -3331,7 +3331,7 @@
       "file": "internal/netguard/flight.go",
       "original": "\t\tif err := g.served(h, name, typ, \"shared\"); err != nil {",
       "mutated": "\t\tif err := g.served(h, name, typ, \"shared\"); err != nil && false {",
-      "detecting_test": "TestAnUnrecordedSharedOrCachedAnswerStopsTheGuard",
+      "detecting_test": "TestEachServedPathWithholdsAnUnrecordedAnswer",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a shared answer needs its record"
     },

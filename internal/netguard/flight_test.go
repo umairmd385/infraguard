@@ -335,3 +335,36 @@ func TestNeitherCacheNorFlightGrantsAnything(t *testing.T) {
 		t.Errorf("refused calls were counted as queries: %v", got)
 	}
 }
+
+// The latch stops the guard after any refused record, and would hide a path that
+// ignores the error. With the latch disarmed, each path must withhold the answer
+// by itself.
+func TestEachServedPathWithholdsAnUnrecordedAnswer(t *testing.T) {
+	for _, how := range []string{"shared", "cache"} {
+		t.Run(how, func(t *testing.T) {
+			w := holding(t, good())
+			var none error
+			w.g.broken.Store(&none)
+			w.fs.failOn = func(_ string, data map[string]string) error {
+				if data["served"] == how {
+					return audit.ErrRecord
+				}
+				return nil
+			}
+			var second outcome
+			if how == "shared" {
+				out := w.leadAndFollow(t, bg(), bg())
+				w.release()
+				<-out[0]
+				second = <-out[1]
+			} else {
+				w.release()
+				<-w.ask(bg(), w.handles[0])
+				second = <-w.ask(bg(), w.handles[1])
+			}
+			if !errors.Is(second.err, audit.ErrRecord) || len(second.answer.Records) != 0 {
+				t.Errorf("%+v", second)
+			}
+		})
+	}
+}
