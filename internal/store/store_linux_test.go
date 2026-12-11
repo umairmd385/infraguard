@@ -89,7 +89,7 @@ func report(runID string) findings.Report {
 		Execution: "complete", Outcome: "no_findings",
 		Coverage: findings.Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
 		Checks: []findings.Check{{ID: "dns.resolution", Version: "1", Target: "a.example", State: findings.Pass, Mandatory: true,
-			Completeness: findings.Complete, Observations: []findings.Observation{{ID: "a.example", Status: findings.Observed}}}},
+			EndpointCoverage: findings.Unverified, Completeness: findings.Complete, Observations: []findings.Observation{{ID: "a.example", Status: findings.Observed}}}},
 	}
 }
 
@@ -528,7 +528,7 @@ func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
 	big := report(id('c'))
 	for i := range 40 {
 		big.Checks = append(big.Checks, findings.Check{ID: "dns.x", Version: "1", Target: strings.Repeat("a", i+1), State: findings.Pass,
-			Completeness: findings.Complete, Observations: []findings.Observation{{ID: "one", Status: findings.Observed}}})
+			EndpointCoverage: findings.Unverified, Completeness: findings.Complete, Observations: []findings.Observation{{ID: "one", Status: findings.Observed}}})
 	}
 	big.Coverage.Conclusive, big.Coverage.Applicable = 41, 41
 	_, err = r.Publish(big)

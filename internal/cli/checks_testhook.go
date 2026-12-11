@@ -47,7 +47,10 @@ func (c testCheck) Run(ctx context.Context, _ netguard.Handle, target string) (e
 var observed = []findings.Observation{{ID: "fixture", Status: findings.Observed}}
 
 func init() {
-	expectFor = func(planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{"fixture"}} }
+	// The fixture checks observe nothing real: their one member is a local one.
+	expectFor = func(planner.Check) *engine.Scope {
+		return &engine.Scope{Expected: []string{"fixture"}, Verified: func(string) bool { return true }}
+	}
 	mode := os.Getenv("INFRAGUARD_TEST_CHECK")
 	checksFor = func(plan []planner.Check) map[string]engine.Check {
 		out := map[string]engine.Check{}

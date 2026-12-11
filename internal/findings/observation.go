@@ -39,6 +39,20 @@ func NotApplicableFor(checkID, reason string) bool {
 // ValidReason reports whether a check's own reason is a code and not text.
 func ValidReason(reason string) bool { return reasonCode.MatchString(reason) }
 
+// SamplingApplies reports whether policy is approved for the check.
+func SamplingApplies(policy, checkID string) bool {
+	return slices.Contains(samplingFor[policy], checkID)
+}
+
+// EndpointCoverageFor is what a result may say about endpoints. Without evidence
+// of the whole population there is no third value.
+func EndpointCoverageFor(sampling string) string {
+	if sampling != "" {
+		return Sampled
+	}
+	return Unverified
+}
+
 // Verdict reports whether the state is one that has a completeness.
 func Verdict(s State) bool { return s == Pass || s == Fail || s == Warning || s == Unknown }
 
@@ -50,14 +64,17 @@ func (c Check) Conclusive() bool { return conclusive(c.State) && c.Completeness 
 // consistent with itself and with its state.
 func (c Check) ValidObservations() bool {
 	if !Verdict(c.State) {
-		return c.Completeness == "" && c.Sampling == "" && len(c.Observations) == 0
+		return c.Completeness == "" && c.Sampling == "" && c.EndpointCoverage == "" && len(c.Observations) == 0
+	}
+	if c.EndpointCoverage != EndpointCoverageFor(c.Sampling) {
+		return false
 	}
 	if c.Completeness != Complete && c.Completeness != Partial || len(c.Observations) > MaxObservations ||
 		c.Sampling != "" && !slices.Contains(samplingFor[c.Sampling], c.ID) {
 		return false
 	}
 	seen := map[string]bool{}
-	observed, gaps := 0, 0
+	observed, gaps, reported := 0, 0, 0
 	for _, o := range c.Observations {
 		if !observationID.MatchString(o.ID) || seen[o.ID] {
 			return false
@@ -66,6 +83,8 @@ func (c Check) ValidObservations() bool {
 		switch {
 		case o.Status == Observed && o.Reason == "":
 			observed++
+		case o.Status == Reported && o.Reason == "":
+			reported++
 		case o.Status == Incomplete && slices.Contains(gapReasons, o.Reason):
 			gaps++
 		case o.Status == Untested && o.Reason == "sampling" && c.Sampling != "":
@@ -74,7 +93,7 @@ func (c Check) ValidObservations() bool {
 		}
 	}
 	if c.Completeness == Complete {
-		return observed > 0 && gaps == 0
+		return observed > 0 && gaps == 0 && reported == 0
 	}
 	return c.State != Pass
 }

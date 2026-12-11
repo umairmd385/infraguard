@@ -242,6 +242,9 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 	if !findings.ValidReason(r.Reason) {
 		return c, false
 	}
+	if scope != nil && !scope.consistent(c.ID) {
+		return c, false
+	}
 	if r.State == findings.NotApplicable {
 		return c, !cut && scope != nil && scope.NotApplicable == r.Reason &&
 			findings.NotApplicableFor(c.ID, r.Reason) && len(r.Observations) == 0
@@ -249,7 +252,7 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 	if !findings.Verdict(r.State) {
 		return c, false
 	}
-	c.Completeness = findings.Partial
+	c.Completeness, c.EndpointCoverage = findings.Partial, findings.Unverified
 	if scope == nil {
 		// Nothing says what had to be observed: no pass, and nothing complete.
 		if r.State == findings.Pass {
@@ -257,7 +260,7 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 		}
 		return c, len(r.Observations) == 0
 	}
-	if len(scope.Expected) == 0 || len(scope.Expected)+len(scope.Untested) > findings.MaxObservations {
+	if len(scope.Expected) == 0 { // a non-applicable scope, claimed as a verdict
 		return c, false
 	}
 	reported := map[string]findings.Observation{}
@@ -268,23 +271,31 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 		}
 		reported[o.ID] = o
 	}
-	gaps := 0
+	gaps, unverified := 0, 0
 	for _, id := range scope.Expected {
 		o, ok := reported[id]
 		if !ok {
 			o = findings.Observation{ID: id, Status: findings.Incomplete, Reason: "unreported"}
 		}
-		if o.Status == findings.Incomplete {
+		switch {
+		case o.Status == findings.Incomplete:
 			gaps++
+		case scope.Verified == nil || !scope.Verified(id):
+			o.Status = findings.Reported // the check's word is not evidence
+			unverified++
 		}
 		c.Observations = append(c.Observations, o)
 	}
 	for _, id := range scope.Untested {
 		c.Observations = append(c.Observations, findings.Observation{ID: id, Status: findings.Untested, Reason: "sampling"})
 	}
-	c.Sampling = scope.Sampling
-	if gaps == 0 && !cut {
+	c.Sampling, c.EndpointCoverage = scope.Sampling, findings.EndpointCoverageFor(scope.Sampling)
+	switch {
+	case gaps == 0 && !cut && unverified == 0:
 		c.Completeness = findings.Complete
+	case gaps == 0 && !cut && c.State == findings.Pass:
+		// An honest check with nothing to back it: no pass, and no accusation.
+		c.State, c.Reason = findings.Unknown, "unverified"
 	}
 	return c, c.ValidObservations() // refuses a PASS that is not complete
 }

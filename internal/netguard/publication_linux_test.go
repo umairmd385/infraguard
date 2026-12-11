@@ -72,7 +72,7 @@ func completed(s stored) findings.Report {
 		Execution: "complete", Outcome: "no_findings",
 		Coverage: findings.Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
 		Checks: []findings.Check{{ID: "dns.resolution", Version: "1", Target: app, State: findings.Pass, Mandatory: true,
-			Completeness: findings.Complete, Observations: []findings.Observation{{ID: app, Status: findings.Observed}}}},
+			EndpointCoverage: findings.Unverified, Completeness: findings.Complete, Observations: []findings.Observation{{ID: app, Status: findings.Observed}}}},
 	}
 }
 

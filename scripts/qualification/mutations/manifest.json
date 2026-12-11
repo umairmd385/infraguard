@@ -2955,8 +2955,8 @@
       "milestone": "M2-0-P9",
       "invariant": "an unfinished operation makes the check partial",
       "file": "internal/engine/supervisor.go",
-      "original": "if gaps == 0 && !cut {",
-      "mutated": "if gaps == 0 {",
+      "original": "case gaps == 0 && !cut && unverified == 0:",
+      "mutated": "case gaps == 0 && unverified == 0:",
       "detecting_test": "TestSupervisorGradesCompleteness",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: an unfinished operation makes the check partial"
@@ -2966,8 +2966,8 @@
       "milestone": "M2-0-P9",
       "invariant": "a missing observation is incomplete",
       "file": "internal/engine/supervisor.go",
-      "original": "\t\tif o.Status == findings.Incomplete {\n\t\t\tgaps++",
-      "mutated": "\t\tif o.Status == findings.Incomplete && o.Reason != \"unreported\" {\n\t\t\tgaps++",
+      "original": "case o.Status == findings.Incomplete:\n\t\t\tgaps++",
+      "mutated": "case o.Status == findings.Incomplete && o.Reason != \"unreported\":\n\t\t\tgaps++",
       "detecting_test": "TestSupervisorGradesCompleteness",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: a missing observation is incomplete"
@@ -3109,7 +3109,7 @@
       "milestone": "M2-0-P9",
       "invariant": "a legacy report claims no completeness",
       "file": "internal/findings/report.go",
-      "original": "!observed && (c.Completeness != \"\" || c.Sampling != \"\" || len(c.Observations) > 0) {",
+      "original": "!observed && (c.Completeness != \"\" || c.Sampling != \"\" || c.EndpointCoverage != \"\" || len(c.Observations) > 0) {",
       "mutated": "!observed && false {",
       "detecting_test": "TestLegacyReportsHaveNoObservationClaims",
       "detecting_package": "./internal/findings/...",
@@ -3158,6 +3158,105 @@
       "detecting_test": "TestNamedNilValuesAreRefused",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: a named nil value is no implementation"
+    },
+    {
+      "id": "R1P9-VERIFY",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "an unverified claim is recorded as reported",
+      "file": "internal/engine/supervisor.go",
+      "original": "case scope.Verified == nil || !scope.Verified(id):",
+      "mutated": "case scope.Verified != nil && !scope.Verified(id):",
+      "detecting_test": "TestAReportedObservationIsNotAVerifiedOne",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unverified claim is recorded as reported"
+    },
+    {
+      "id": "R1P9-COMPLETE",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "an unverified member completes nothing",
+      "file": "internal/engine/supervisor.go",
+      "original": "case gaps == 0 && !cut && unverified == 0:",
+      "mutated": "case gaps == 0 && !cut:",
+      "detecting_test": "TestAReportedObservationIsNotAVerifiedOne",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unverified member completes nothing"
+    },
+    {
+      "id": "R1P9-PASS",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "an unverified pass becomes unknown",
+      "file": "internal/engine/supervisor.go",
+      "original": "c.State, c.Reason = findings.Unknown, \"unverified\"",
+      "mutated": "c.Reason = \"unverified\"",
+      "detecting_test": "TestAReportedObservationIsNotAVerifiedOne",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unverified pass becomes unknown"
+    },
+    {
+      "id": "R1P9-EXECUTION",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a partial result is incomplete execution",
+      "file": "internal/engine/policy.go",
+      "original": "broken = broken || findings.Verdict(check.State) && check.Completeness != findings.Complete",
+      "mutated": "_ = broken",
+      "detecting_test": "TestPartialIsIncompleteExecutionAndInconclusiveIsNot",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a partial result is incomplete execution"
+    },
+    {
+      "id": "R1P9-REPORT-EXECUTION",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a report with a partial result is not a complete execution",
+      "file": "internal/findings/report.go",
+      "original": "broken = broken || observed && c.Completeness == Partial",
+      "mutated": "_ = broken",
+      "detecting_test": "TestReportRefusesStrongerClaimsThanItsObservations",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report with a partial result is not a complete execution"
+    },
+    {
+      "id": "R1P9-REPORT-REPORTED",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a report cannot call an unverified member complete",
+      "file": "internal/findings/observation.go",
+      "original": "return observed > 0 && gaps == 0 && reported == 0",
+      "mutated": "return observed+reported > 0 && gaps == 0",
+      "detecting_test": "TestReportRefusesStrongerClaimsThanItsObservations",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report cannot call an unverified member complete"
+    },
+    {
+      "id": "R1P9-REPORT-ENDPOINTS",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a report states only what it can about endpoints",
+      "file": "internal/findings/observation.go",
+      "original": "if c.EndpointCoverage != EndpointCoverageFor(c.Sampling) {",
+      "mutated": "if c.EndpointCoverage == \"\" {",
+      "detecting_test": "TestReportRefusesStrongerClaimsThanItsObservations",
+      "detecting_package": "./internal/findings/...",
+      "expected_failure_mode": "no longer holds: a report states only what it can about endpoints"
+    },
+    {
+      "id": "R1P9-SCOPE",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a contradictory scope is refused",
+      "file": "internal/engine/supervisor.go",
+      "original": "if scope != nil && !scope.consistent(c.ID) {",
+      "mutated": "if scope == nil && !scope.consistent(c.ID) {",
+      "detecting_test": "TestContradictoryScopesAreRefused",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a contradictory scope is refused"
+    },
+    {
+      "id": "R1P9-SCOPE-NA",
+      "milestone": "M2-0-P9-R1",
+      "invariant": "a non-applicable scope names no members",
+      "file": "internal/engine/scope.go",
+      "original": "return len(s.Expected) == 0 && len(s.Untested) == 0 && s.Sampling == \"\"",
+      "mutated": "return true",
+      "detecting_test": "TestContradictoryScopesAreRefused",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a non-applicable scope names no members"
     }
   ]
 }

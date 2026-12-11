@@ -45,7 +45,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	for _, store := range []string{"", "system"} {
 		r := valid(t)
 		r.SchemaVersion, r.TrustStore, r.TrustStoreSHA256 = "1.0", store, ""
-		r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
+		r.Checks[0].Completeness, r.Checks[0].Observations, r.Checks[0].EndpointCoverage = "", nil, ""
 		data, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)
@@ -60,7 +60,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	}
 	r := valid(t) // only the digest is wrong here
 	r.SchemaVersion, r.TrustStore = "1.0", "system"
-	r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
+	r.Checks[0].Completeness, r.Checks[0].Observations, r.Checks[0].EndpointCoverage = "", nil, ""
 	digestOnly, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSchema10ReportsStayReadableWithoutAnIdentity(t *testing.T) {
 	}
 	r = valid(t)
 	r.SchemaVersion = "1.0"
-	r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
+	r.Checks[0].Completeness, r.Checks[0].Observations, r.Checks[0].EndpointCoverage = "", nil, ""
 	data, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)

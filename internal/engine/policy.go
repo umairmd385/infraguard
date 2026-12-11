@@ -47,6 +47,9 @@ func Summarise(r Results) Summary {
 		default: // ERROR, SKIPPED and anything else
 			broken, mandatoryOpen = true, mandatoryOpen || check.Mandatory
 		}
+		// A procedure that did not complete is incomplete execution, whatever
+		// the ratio says (ADR-0008, P9-R1).
+		broken = broken || findings.Verdict(check.State) && check.Completeness != findings.Complete
 		c.Applicable++
 	}
 	if c.Applicable > 0 {

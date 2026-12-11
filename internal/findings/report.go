@@ -58,6 +58,9 @@ type Observation struct {
 
 // Observation statuses and completeness (docs/RESULT-CONTRACT.md).
 const (
+	Reported   = "reported" // the check's word only
+	Sampled    = "sampled"
+	Unverified = "unverified"
 	Observed   = "observed"
 	Incomplete = "incomplete"
 	Untested   = "untested"
@@ -79,6 +82,9 @@ type Check struct {
 	Completeness string        `json:"completeness,omitempty"`
 	Sampling     string        `json:"sampling,omitempty"`
 	Observations []Observation `json:"observations,omitempty"`
+	// What can be said about endpoints beyond those observed. A report never
+	// claims that all of them were covered.
+	EndpointCoverage string `json:"endpoint_coverage,omitempty"`
 }
 
 // Coverage is the conclusive share of applicable checks (ADR-0008).
@@ -192,7 +198,7 @@ func (r Report) consistent(observed bool) error {
 		}
 		checks[key] = c.State
 		if observed && !c.ValidObservations() ||
-			!observed && (c.Completeness != "" || c.Sampling != "" || len(c.Observations) > 0) {
+			!observed && (c.Completeness != "" || c.Sampling != "" || c.EndpointCoverage != "" || len(c.Observations) > 0) {
 			return ErrReport
 		}
 		switch c.State {
@@ -209,6 +215,9 @@ func (r Report) consistent(observed bool) error {
 			}
 			continue
 		}
+		// ADR-0008 (P9-R1): a procedure that did not complete is incomplete
+		// execution, whatever the ratio says.
+		broken = broken || observed && c.Completeness == Partial
 		applicable++
 		if conclusive(c.State) && (!observed || c.Completeness == Complete) {
 			concluded++

@@ -55,7 +55,7 @@ func grade(t *testing.T, scope *Scope, c saysExactly, unfinished bool) (findings
 }
 
 func TestSupervisorGradesCompleteness(t *testing.T) {
-	two := &Scope{Expected: []string{"a", "b"}}
+	two := &Scope{Expected: []string{"a", "b"}, Verified: all}
 	one := []findings.Finding{found(t, id, "app.example.com", "k")}
 	both, half := seen("a", "b"), append(seen("a"), missed("b", "timeout"))
 	for name, c := range map[string]struct {
@@ -111,7 +111,7 @@ func TestSupervisorGradesCompleteness(t *testing.T) {
 
 // A completed sampled procedure is conclusive and says what it did not cover.
 func TestSampledProcedureIsNotFullCoverage(t *testing.T) {
-	scope := &Scope{Expected: []string{"192.0.2.1"}, Untested: []string{"192.0.2.2"}, Sampling: "first-address"}
+	scope := &Scope{Expected: []string{"192.0.2.1"}, Untested: []string{"192.0.2.2"}, Sampling: "first-address", Verified: all}
 	got, all := grade(t, scope, saysExactly{r: Result{State: findings.Pass, Observations: seen("192.0.2.1")}}, false)
 	want := []findings.Observation{{ID: "192.0.2.1", Status: "observed"}, {ID: "192.0.2.2", Status: "untested", Reason: "sampling"}}
 	if got.State != findings.Pass || got.Completeness != "complete" || got.Sampling != "first-address" ||
@@ -154,7 +154,7 @@ func TestLateResultsAreNotBelieved(t *testing.T) {
 		s.CheckTimeout = 100 * time.Millisecond
 		ended := make(chan struct{})
 		g.ended = ended
-		s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}} }
+		s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}, Verified: all} }
 		s.unfinished = func(netguard.Handle) bool { return false }
 		s.Checks = map[string]Check{id: fake(func(ctx context.Context, _ string) (Result, error) {
 			if c.end {

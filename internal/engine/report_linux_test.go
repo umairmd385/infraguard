@@ -34,7 +34,9 @@ func (f says) Run(_ context.Context, _ netguard.Handle, name string) (engine.Res
 }
 
 // itsName expects each check to observe its own target.
-func itsName(c planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{c.Target}} }
+func itsName(c planner.Check) *engine.Scope {
+	return &engine.Scope{Expected: []string{c.Target}, Verified: func(string) bool { return true }}
+}
 
 func pass(string) engine.Result { return engine.Result{State: findings.Pass} }
 

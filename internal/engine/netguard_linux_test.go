@@ -315,6 +315,7 @@ func finished(r *real, state findings.State, aborted bool) findings.Report {
 		}
 		c := findings.Check{ID: p.ID, Target: p.Target, Mandatory: p.Mandatory, State: state, Reason: reason, Version: "1"}
 		if findings.Verdict(state) {
+			c.EndpointCoverage = findings.Unverified
 			c.Completeness, c.Observations = findings.Complete, []findings.Observation{{ID: p.Target, Status: findings.Observed}}
 		}
 		got.Checks = append(got.Checks, c)

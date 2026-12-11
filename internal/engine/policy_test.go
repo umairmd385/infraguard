@@ -18,6 +18,7 @@ func check(id string, s findings.State, mandatory bool) findings.Check {
 		c.Reason = "not_implemented"
 	}
 	if findings.Verdict(s) { // from a completed procedure
+		c.EndpointCoverage = findings.Unverified
 		c.Completeness, c.Observations = findings.Complete, []findings.Observation{{ID: "one", Status: findings.Observed}}
 	}
 	return c

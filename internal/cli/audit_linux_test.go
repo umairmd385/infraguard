@@ -35,7 +35,9 @@ func useChecks(t *testing.T, f stub) {
 	t.Helper()
 	old, oldDuring, oldAudit, oldExpect := checksFor, during, duringAudit, expectFor
 	t.Cleanup(func() { checksFor, during, duringAudit, expectFor = old, oldDuring, oldAudit, oldExpect })
-	expectFor = func(planner.Check) *engine.Scope { return &engine.Scope{Expected: []string{"one"}} }
+	expectFor = func(planner.Check) *engine.Scope {
+		return &engine.Scope{Expected: []string{"one"}, Verified: func(string) bool { return true }}
+	}
 	checksFor = func(plan []planner.Check) map[string]engine.Check {
 		out := map[string]engine.Check{}
 		for _, c := range plan {

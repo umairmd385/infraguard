@@ -63,7 +63,7 @@ func observedOne(r Result) Result {
 	return r
 }
 
-func oneMember(planner.Check) *Scope { return &Scope{Expected: []string{"one"}} }
+func oneMember(planner.Check) *Scope { return &Scope{Expected: []string{"one"}, Verified: all} }
 
 func passing(context.Context, string) (Result, error) { return Result{State: findings.Pass}, nil }
 

@@ -61,6 +61,7 @@ func TestReportRefusesContradictoryObservationMetadata(t *testing.T) {
 	}
 	r := valid(t) // partial with a finding: kept, and not conclusive
 	r.Checks[0].Completeness, r.Coverage = Partial, Coverage{Status: "insufficient", Applicable: 1}
+	r.Execution = "incomplete"
 	if err := r.Validate(); err != nil {
 		t.Errorf("a partial finding: %v", err)
 	}
@@ -71,7 +72,7 @@ func TestLegacyReportsHaveNoObservationClaims(t *testing.T) {
 	for _, version := range []string{"1.0", "1.1"} {
 		r := valid(t)
 		r.SchemaVersion = version
-		r.Checks[0].Completeness, r.Checks[0].Observations = "", nil
+		r.Checks[0].Completeness, r.Checks[0].Observations, r.Checks[0].EndpointCoverage = "", nil, ""
 		if version == "1.0" {
 			r.TrustStore, r.TrustStoreSHA256 = "system", ""
 		}

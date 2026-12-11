@@ -266,7 +266,7 @@ func valid(t *testing.T) Report {
 		Execution: "complete", Outcome: "findings",
 		Coverage: Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
 		Checks: []Check{{ID: "http.response", Version: "1", Target: "app.example.com", State: Warning, Mandatory: true,
-			Completeness: Complete, Observations: []Observation{{ID: "app.example.com", Status: Observed}}}},
+			Completeness: Complete, EndpointCoverage: Unverified, Observations: []Observation{{ID: "app.example.com", Status: Observed}}}},
 		Findings: []Finding{finding(t, "http.response", "header:strict-transport-security")},
 	}
 }
@@ -748,7 +748,7 @@ func TestDecodeAcceptsMaximumSizedLegitimateReport(t *testing.T) {
 		r.Checks = append(r.Checks, Check{
 			ID: "bulk.check", Version: "1",
 			Target: "host" + strconv.Itoa(i) + ".example.com",
-			State:  Pass, Mandatory: true, Completeness: Complete, Observations: scope,
+			State:  Pass, Mandatory: true, Completeness: Complete, EndpointCoverage: Unverified, Observations: scope,
 		})
 	}
 	r.Coverage = Coverage{Status: "sufficient", Conclusive: maxChecks, Applicable: maxChecks, Ratio: 1}
