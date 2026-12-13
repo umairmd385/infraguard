@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"time"
 )
 
 // The resolution observation API and the guard's evidence (M2-0 P11,
@@ -99,9 +100,12 @@ func (h Handle) complete(member, outcome string) {
 	h.h.guard.mu.Lock()
 	defer h.h.guard.mu.Unlock()
 	if h.h.done == nil {
-		h.h.done = map[string]string{}
+		h.h.done, h.h.doneAt = map[string]string{}, map[string]time.Time{}
 	}
 	h.h.done[member] = outcome
+	if _, seen := h.h.doneAt[member]; !seen {
+		h.h.doneAt[member] = time.Now() // the first time the guard saw it complete
+	}
 }
 
 // Observed says what the guard saw complete under the handle for a member: a
@@ -150,4 +154,17 @@ func (g *Guard) Population(h Handle) ([]netip.Addr, bool) {
 		return nil, false
 	}
 	return out, true
+}
+
+// ObservedAt is when the guard first recorded the member complete under the
+// handle: its clock, after the operation finished without error, not anything a
+// check or a finding says. Like Observed, it outlives the handle.
+func (h Handle) ObservedAt(member string) (time.Time, bool) {
+	if h.h == nil {
+		return time.Time{}, false
+	}
+	h.h.guard.mu.Lock()
+	defer h.h.guard.mu.Unlock()
+	at, ok := h.h.doneAt[member]
+	return at, ok
 }

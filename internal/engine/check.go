@@ -24,4 +24,8 @@ type Result struct {
 	Findings []findings.Finding
 	// Observations says what became of each member of the expected scope.
 	Observations []findings.Observation
+	// Support names, for a finding by its fingerprint, the members whose guard
+	// evidence the check says the finding rests on. It is a claim about which
+	// evidence applies; the guard says when that evidence was established.
+	Support map[string][]string
 }

@@ -83,7 +83,8 @@ func TestLocalVerificationCannotSupportANetworkMember(t *testing.T) {
 // including between its own deadline and the hard one; nothing after.
 func TestResultsAroundTheCheckDeadline(t *testing.T) {
 	one := []findings.Finding{found(t, id, "app.example.com", "k")}
-	fail := Result{State: findings.Fail, Findings: one, Observations: seen("a")}
+	// F1: a finding returned in the window names the guard evidence it rests on
+	fail := Result{State: findings.Fail, Findings: one, Observations: seen("a"), Support: map[string][]string{one[0].Fingerprint: {"a"}}}
 	for name, c := range map[string]struct {
 		returns string // before the soft deadline, between, or after the hard one
 		result  Result
@@ -110,6 +111,7 @@ func TestResultsAroundTheCheckDeadline(t *testing.T) {
 		s.CheckTimeout = 200 * time.Millisecond
 		s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}, Verified: nil} }
 		s.observed = evidence{"a": "answer"}.of
+		s.observedAt = func(netguard.Handle, string) (time.Time, bool) { return time.Now().Add(-time.Hour), true }
 		got, err := s.Run(context.Background(), planned(id))
 		ch := got.Checks[0]
 		if err != nil || ch.State != c.state || ch.Reason != c.reason || len(got.Findings) != c.kept || (ch.Completeness == "partial") != c.partial {

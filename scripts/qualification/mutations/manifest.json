@@ -3857,7 +3857,7 @@
       "milestone": "M2-F0-R1",
       "invariant": "omissions are committed only with the findings",
       "file": "internal/engine/supervisor.go",
-      "original": "\ts.omitted += trial.Omitted().Findings\n\tfor _, f := range trial.Findings() {",
+      "original": "\ts.omitted += trial.Omitted().Findings + dropped // what was left out stays visible\n\tfor _, f := range trial.Findings() {",
       "mutated": "\tfor _, f := range trial.Findings() {",
       "detecting_test": "TestAResultAcceptedAtThePointIsCommittedWhole",
       "detecting_package": "./internal/engine/...",
@@ -3917,6 +3917,94 @@
       "detecting_test": "TestNoResultIsAcceptedPastTheHandlesDeadline",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: the hard deadline is reckoned from before the handle exists"
+    },
+    {
+      "id": "F1-NO-SUPPORT",
+      "milestone": "M2-F1",
+      "invariant": "a window finding must name evidence",
+      "file": "internal/engine/supervisor.go",
+      "original": "\tif len(members) == 0 {\n\t\treturn false\n\t}",
+      "mutated": "\tif len(members) == 0 {\n\t\treturn true\n\t}",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a window finding must name evidence"
+    },
+    {
+      "id": "F1-UNKNOWN",
+      "milestone": "M2-F1",
+      "invariant": "evidence the guard never saw supports nothing",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !ok || at.After(deadline) {",
+      "mutated": "if at.After(deadline) {",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: evidence the guard never saw supports nothing"
+    },
+    {
+      "id": "F1-TIME",
+      "milestone": "M2-F1",
+      "invariant": "evidence established after the soft deadline supports nothing",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !ok || at.After(deadline) {",
+      "mutated": "if !ok {",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: evidence established after the soft deadline supports nothing"
+    },
+    {
+      "id": "F1-FILTER",
+      "milestone": "M2-F1",
+      "invariant": "only supported findings are kept",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\t\tif s.supported(h, r.result.Support[f.Fingerprint], softAt) {",
+      "mutated": "\t\t\tif true {",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: only supported findings are kept"
+    },
+    {
+      "id": "F1-NONE-KEPT",
+      "milestone": "M2-F1",
+      "invariant": "a window result with nothing supported is rejected",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\tif len(kept) == 0 {\n\t\t\treturn end(findings.Error, \"timeout\")\n\t\t}",
+      "mutated": "\t\t_ = kept",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a window result with nothing supported is rejected"
+    },
+    {
+      "id": "F1-OMITTED",
+      "milestone": "M2-F1",
+      "invariant": "findings left out stay visible",
+      "file": "internal/engine/supervisor.go",
+      "original": "trial.Omitted().Findings + dropped",
+      "mutated": "trial.Omitted().Findings",
+      "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: findings left out stay visible"
+    },
+    {
+      "id": "F1-GUARD-TIME",
+      "milestone": "M2-F1",
+      "invariant": "the guard records when a member completed",
+      "file": "internal/netguard/observe.go",
+      "original": "\t\th.h.doneAt[member] = time.Now() // the first time the guard saw it complete",
+      "mutated": "\t\th.h.doneAt[member] = time.Time{}",
+      "detecting_test": "TestEvidenceIsStampedByTheGuardWhenItCompletes",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the guard records when a member completed"
+    },
+    {
+      "id": "F1-GUARD-FIRST",
+      "milestone": "M2-F1",
+      "invariant": "the establishment time is the first completion",
+      "file": "internal/netguard/observe.go",
+      "original": "\tif _, seen := h.h.doneAt[member]; !seen {",
+      "mutated": "\tif true {",
+      "detecting_test": "TestEvidenceIsStampedByTheGuardWhenItCompletes",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: the establishment time is the first completion"
     }
   ]
 }

@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"example.invalid/infraguard/internal/audit"
 
@@ -255,5 +256,37 @@ func TestTLSAndHTTPOperationsLeaveEvidenceWhenTheyComplete(t *testing.T) {
 	}
 	if _, ok := h2.Observed("http:" + at); ok {
 		t.Error("an invalid response is evidence")
+	}
+}
+
+// F1: the guard says when it recorded a member complete, and only then.
+func TestEvidenceIsStampedByTheGuardWhenItCompletes(t *testing.T) {
+	s, g, _, h := resolving(t)
+	s.set(zone(map[string][]string{app + ". A": {aRecord}}))
+	if _, ok := h.ObservedAt(askA); ok {
+		t.Fatal("a time before anything ran")
+	}
+	before := time.Now()
+	if _, err := query(g, h); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	at, ok := h.ObservedAt(askA)
+	if !ok || at.Before(before) || at.After(after) {
+		t.Errorf("%v %v not within [%v, %v]", at, ok, before, after)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := g.Query(cancelled, h, app, "AAAA"); err == nil {
+		t.Fatal("ran")
+	}
+	if _, ok := h.ObservedAt(askAAAA); ok {
+		t.Error("an abandoned query has a time")
+	}
+	if _, ok := (Handle{}).ObservedAt(askA); ok {
+		t.Error("the zero handle")
+	}
+	if again, _ := h.ObservedAt(askA); !again.Equal(at) {
+		t.Error("the time moved")
 	}
 }

@@ -39,13 +39,14 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
-	now          func() time.Time                             // nil: the clock; replaced only by tests
-	watchHook    func()                                       // nil; tests hold the guard watcher here before it aborts
-	handleErr    func(netguard.Handle) error                  // nil: Handle.Err; replaced only by tests
-	unfinished   func(netguard.Handle) bool                   // nil: Handle.Unfinished; replaced only by tests
-	observed     func(netguard.Handle, string) (string, bool) // nil: Handle.Observed; replaced only by tests
-	beforeCommit func()                                       // test only: runs between grading and the acceptance point
-	population   func(netguard.Handle) ([]netip.Addr, bool)   // nil: the guard's; replaced only by tests
+	now          func() time.Time                                // nil: the clock; replaced only by tests
+	watchHook    func()                                          // nil; tests hold the guard watcher here before it aborts
+	handleErr    func(netguard.Handle) error                     // nil: Handle.Err; replaced only by tests
+	unfinished   func(netguard.Handle) bool                      // nil: Handle.Unfinished; replaced only by tests
+	observed     func(netguard.Handle, string) (string, bool)    // nil: Handle.Observed; replaced only by tests
+	beforeCommit func()                                          // test only: runs between grading and the acceptance point
+	observedAt   func(netguard.Handle, string) (time.Time, bool) // nil: Handle.ObservedAt; replaced only by tests
+	population   func(netguard.Handle) ([]netip.Addr, bool)      // nil: the guard's; replaced only by tests
 
 	active map[string]Check // the source in use for this run
 
@@ -231,6 +232,22 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	if !ok {
 		return end(findings.Error, "invalid_result")
 	}
+	// In the finalization window a finding is kept only if it names guard
+	// evidence established before the soft deadline (IG-M2-P9-M01).
+	dropped := 0
+	if late {
+		softAt, _ := cctx.Deadline()
+		var kept []findings.Finding
+		for _, f := range r.result.Findings {
+			if s.supported(h, r.result.Support[f.Fingerprint], softAt) {
+				kept = append(kept, f)
+			}
+		}
+		if len(kept) == 0 {
+			return end(findings.Error, "timeout")
+		}
+		dropped, r.result.Findings = len(r.result.Findings)-len(kept), kept
+	}
 	trial, ok := s.validate(p, r.result)
 	if !ok {
 		return end(findings.Error, "invalid_result")
@@ -240,7 +257,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	}
 	// The acceptance point: termination is read once more, in the same critical
 	// section as the commit. A result it rejects commits nothing.
-	if reason := s.commit(trial, func() string { return s.terminated(ctx, h, hard) }); reason != "" {
+	if reason := s.commit(trial, dropped, func() string { return s.terminated(ctx, h, hard) }); reason != "" {
 		return end(findings.Error, reason)
 	}
 	if late {
@@ -462,6 +479,25 @@ func (s *Supervisor) validate(p planner.Check, r Result) (*findings.Collector, b
 	return &trial, true
 }
 
+// supported: every member the finding names was recorded complete by the guard,
+// under this handle, no later than the deadline. A finding that names none, or
+// one the guard never saw, has no established provenance and is not kept.
+func (s *Supervisor) supported(h netguard.Handle, members []string, deadline time.Time) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, m := range members {
+		at, ok := h.ObservedAt(m)
+		if s.observedAt != nil {
+			at, ok = s.observedAt(h, m)
+		}
+		if !ok || at.After(deadline) {
+			return false
+		}
+	}
+	return true
+}
+
 // terminated is why a result may no longer be accepted, or "". The order is that
 // of the checks made when the result arrived.
 func (s *Supervisor) terminated(ctx context.Context, h netguard.Handle, hard context.Context) string {
@@ -481,13 +517,13 @@ func (s *Supervisor) terminated(ctx context.Context, h netguard.Handle, hard con
 // count. It returns the reason when it rejects. Termination that comes after it
 // does not undo what it committed, and nothing here is atomic with the world
 // outside the supervisor.
-func (s *Supervisor) commit(trial *findings.Collector, terminated func() string) string {
+func (s *Supervisor) commit(trial *findings.Collector, dropped int, terminated func() string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if reason := terminated(); reason != "" {
 		return reason
 	}
-	s.omitted += trial.Omitted().Findings
+	s.omitted += trial.Omitted().Findings + dropped // what was left out stays visible
 	for _, f := range trial.Findings() {
 		_ = s.collector.Add(f) // over a run limit: counted by the collector
 	}
