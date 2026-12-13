@@ -31,15 +31,17 @@ func TestAPopulationClaimIsCheckedAgainstTheGuard(t *testing.T) {
 		known      bool
 		want       string
 	}{
-		"the guard lists exactly these":   {complete("tls:192.0.2.1", "tls:192.0.2.2"), addrs("192.0.2.1", "192.0.2.2"), true, "all"},
-		"an address family of IPv6":       {complete("tls:2001:db8::1"), addrs("2001:db8::1"), true, "all"},
-		"several members of one endpoint": {complete("tls:192.0.2.1:1.2", "tls:192.0.2.1:1.3"), addrs("192.0.2.1"), true, "all"},
-		"the guard does not know":         {complete("tls:192.0.2.1"), nil, false, "unverified"},
-		"an endpoint left out":            {complete("tls:192.0.2.1"), addrs("192.0.2.1", "192.0.2.2"), true, "unverified"},
-		"a member the guard never listed": {complete("tls:192.0.2.1", "tls:192.0.2.2"), addrs("192.0.2.1"), true, "unverified"},
-		"a member that names no endpoint": {complete("tls:192.0.2.1", "config:x"), addrs("192.0.2.1"), true, "unverified"},
-		"a member that is not an address": {complete("tls:not-an-address"), addrs("192.0.2.1"), true, "unverified"},
-		"nothing asserted":                {&Scope{Expected: []string{"tls:192.0.2.1"}}, addrs("192.0.2.1"), true, "unverified"},
+		"the guard lists exactly these":       {complete("tls:192.0.2.1", "tls:192.0.2.2"), addrs("192.0.2.1", "192.0.2.2"), true, "all"},
+		"an address family of IPv6":           {complete("tls:2001:db8::1"), addrs("2001:db8::1"), true, "all"},
+		"several members of one endpoint":     {complete("tls:192.0.2.1:1.2", "tls:192.0.2.1:1.3"), addrs("192.0.2.1"), true, "all"},
+		"the guard does not know":             {complete("tls:192.0.2.1"), nil, false, "unverified"},
+		"an endpoint left out":                {complete("tls:192.0.2.1"), addrs("192.0.2.1", "192.0.2.2"), true, "unverified"},
+		"a member the guard never listed":     {complete("tls:192.0.2.1", "tls:192.0.2.2"), addrs("192.0.2.1"), true, "unverified"},
+		"a member that names no endpoint":     {complete("tls:192.0.2.1", "config:x"), addrs("192.0.2.1"), true, "unverified"},
+		"a member that is not an address":     {complete("tls:not-an-address"), addrs("192.0.2.1"), true, "unverified"},
+		"nothing asserted":                    {&Scope{Expected: []string{"tls:192.0.2.1"}}, addrs("192.0.2.1"), true, "unverified"},
+		"another endpoint, as many":           {complete("tls:192.0.2.2"), addrs("192.0.2.1"), true, "unverified"},
+		"a list the guard does not vouch for": {complete("tls:192.0.2.1"), addrs("192.0.2.1"), false, "unverified"},
 	} {
 		s, _ := supervisor(map[string]Check{"tls.certificate": saysExactly{r: Result{State: findings.Pass, Observations: seen(c.scope.Expected...)}}})
 		s.Expect = func(planner.Check) *Scope { return c.scope }
@@ -152,5 +154,19 @@ func TestTheSupervisorTakesChecksFromOneSourceOnly(t *testing.T) {
 	none, _ := supervisor(nil)
 	if got, err := none.Run(context.Background(), planned(id)); err != nil || got.Checks[0].Reason != "not_implemented" {
 		t.Errorf("no source: %v %+v", err, got.Checks)
+	}
+}
+
+// By the clock a result is past the hard deadline even before the timer acts: a
+// finding it carries is then discarded too, not kept as a late partial one.
+func TestAResultPastTheHardDeadlineByTheClockIsNotKept(t *testing.T) {
+	fail := Result{State: findings.Fail, Findings: []findings.Finding{found(t, id, "app.example.com", "k")}, Observations: seen("a")}
+	s, _ := supervisor(map[string]Check{id: fake(func(context.Context, string) (Result, error) { return fail, nil })})
+	s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}} }
+	s.observed = evidence{"a": "answer"}.of
+	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	got, err := s.Run(context.Background(), planned(id))
+	if err != nil || got.Checks[0].State != findings.Error || got.Checks[0].Reason != "timeout" || len(got.Findings) != 0 {
+		t.Errorf("%v %+v", err, got.Checks[0])
 	}
 }

@@ -867,7 +867,7 @@
       "file": "internal/engine/supervisor.go",
       "original": "case hard.Err() != nil || s.expired(hard):",
       "mutated": "case hard.Err() != nil:",
-      "detecting_test": "TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs",
+      "detecting_test": "TestAResultPastTheHardDeadlineByTheClockIsNotKept",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a result past the deadline is believed"
     },
@@ -3671,7 +3671,7 @@
       "invariant": "an unknown population is not a population",
       "file": "internal/engine/supervisor.go",
       "original": "if !ok || len(known) == 0 {",
-      "mutated": "if len(known) == 0 {",
+      "mutated": "if !ok && false || len(known) == 0 {",
       "detecting_test": "TestAPopulationClaimIsCheckedAgainstTheGuard",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: an unknown population is not a population"
@@ -3705,7 +3705,7 @@
       "file": "internal/engine/supervisor.go",
       "original": "case hard.Err() != nil || s.expired(hard):",
       "mutated": "case false:",
-      "detecting_test": "TestResultsAroundTheCheckDeadline",
+      "detecting_test": "TestAResultPastTheHardDeadlineByTheClockIsNotKept",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: nothing is accepted after the hard deadline"
     },
@@ -3759,7 +3759,7 @@
       "invariant": "production gives the supervisor no checks by literal",
       "file": "tools/boundarycheck/placement.go",
       "original": "if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == \"Checks\" {",
-      "mutated": "if kv, ok := e.(*ast.KeyValueExpr); ok && false {",
+      "mutated": "if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == \"Checks\" && false {",
       "detecting_test": "TestProductionSuppliesChecksOnlyThroughTheRegistry",
       "detecting_package": "./tools/boundarycheck/...",
       "expected_failure_mode": "no longer holds: production gives the supervisor no checks by literal"
