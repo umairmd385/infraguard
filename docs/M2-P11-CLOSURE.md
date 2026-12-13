@@ -31,7 +31,7 @@ build, vet, gofmt, `diff --check`, `mod verify`; engine, cli, command, store, pl
 - Red first (`evidence/red/`): all seven netguard tests, all three supervisor tests and both report tests failed against stubs. `TestTLSAndHTTPOperationsLeaveEvidenceWhenTheyComplete`, the real-guard test and the mutation controls were written after the implementation.
 
 ## Not rerun (inherited, not claimed)
-`make test`; the full manifest (about 340); other netguard mutations; packet capture; repetitions beyond 5; fuzzing; ledger, cancellation, storage and shutdown qualification; findings tests outside the filter above.
+`make test`; the full manifest (330 entries); other netguard mutations; packet capture; repetitions beyond 5; fuzzing; ledger, cancellation, storage and shutdown qualification; findings tests outside the filter above.
 
 ## Architectural limitations
 See `docs/RESOLUTION-OBSERVATION.md`, "What this does not establish". In short: the supervisor cannot verify that future wiring builds scopes from guard evidence; population comes from answers kept for the run; evidence is not in the report.
