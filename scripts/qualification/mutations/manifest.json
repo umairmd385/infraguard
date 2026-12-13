@@ -3606,7 +3606,7 @@
       "file": "internal/engine/supervisor.go",
       "original": "if len(named) != len(required) || len(slices.Compact(named)) != len(required) {",
       "mutated": "if false {",
-      "detecting_test": "TestNonApplicabilityThatRestsOnAnObservation",
+      "detecting_test": "TestNonApplicabilityIsJustifiedByItsOwnEvidenceOnly",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: the basis is named where needed and only there"
     },
