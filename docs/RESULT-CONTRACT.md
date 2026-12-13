@@ -16,8 +16,10 @@ The check reports a state, findings and what became of each member of its scope.
 **Reported is not observed.** A member the check says it observed is recorded `observed`
 only if `Verified` holds it; otherwise `reported`, which completes nothing. A check
 decided entirely from validated local inputs can be verified by whoever validated them.
-Anything that needs the network has no verifier until P11, so it stays nonconclusive. No
-build supplies a scope or a verifier (`audit` gives none).
+Since P11 the guard's own evidence (`Handle.Observed`, `docs/RESOLUTION-OBSERVATION.md`)
+verifies a member it saw complete, and `Scope.PopulationKnown` and
+`Scope.NotApplicableBasis` carry population and absence evidence. No build supplies a
+scope (`audit` gives none), so nothing in a shipped run is conclusive.
 
 ## Scope
 `Expected` members of the procedure; `Untested` members that exist but are left out under
@@ -34,9 +36,10 @@ expected and untested, the sampling policy does not apply to the check, members 
 untested without a policy, or a non-applicable scope also names members or a policy.
 
 Procedure complete: every expected member observed (verified) and nothing unfinished. A
-sampled procedure can be complete and conclusive. **No result claims that every endpoint
-was covered:** `endpoint_coverage` is `sampled` when a policy applies and `unverified`
-otherwise. An empty untested list proves nothing about endpoints nobody enumerated.
+sampled procedure can be complete and conclusive. `endpoint_coverage` is `sampled` when a
+policy applies; `all` only for a complete, unsampled result whose scope says the guard's
+evidence lists every endpoint (`PopulationKnown`); `unverified` otherwise. An empty
+untested list proves nothing about endpoints nobody enumerated.
 
 ## Outcomes
 | Case | Recorded state, completeness | Findings | Conclusive |
@@ -85,13 +88,10 @@ native check is registered).
 The reason must also be the one the scope established. `no_mx` is no longer accepted: a
 missing record is not non-applicability. Old reports that used it stay readable.
 
-## What P11 and later wiring must supply
-- Per-member evidence for `Scope.Verified`, from what the guard actually completed under
-  the check's handle, not from the check.
-- The authoritative endpoint population of a target. Only with it could a third
-  `endpoint_coverage` value meaning "all" be defined.
-- Expected, untested and sampling members derived from that population.
-- A distinction between an absent address family and a failed lookup.
+## What wiring must still supply (before any native check is registered)
+`Expect` must build `Expected` from guard evidence members, `PopulationKnown` from
+`Guard.Population`, and `NotApplicableBasis` from the members that justify an absence.
+The supervisor cannot verify that it did. See `docs/RESOLUTION-OBSERVATION.md`.
 
 ## Limits
 The report records what the supervisor concluded; it cannot itself prove that a verifier

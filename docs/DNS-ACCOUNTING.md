@@ -42,7 +42,12 @@ Failures are not kept: a later query asks again. Runs share nothing.
 No limit is added or raised. The 50,000 per run (RESOURCE-LIMITS) limits **physical**
 attempts, as before; `logical` is counted and not limited.
 
-## What P10 does not provide (P11)
+## Since P11
+`Guard.Resolve` states absence and blocking without an error and sits on `Query`, so it
+is counted, shared and recorded as above. Observation evidence and the population are in
+`docs/RESOLUTION-OBSERVATION.md`.
+
+## What P10 did not provide (provided in part by P11)
 Completion of internal work is not an observation. Still unavailable: per-member evidence
 for `Scope.Verified`; the authoritative endpoint population; the difference between data
 that is legitimately absent and an observation that failed (`Addresses` still fails and

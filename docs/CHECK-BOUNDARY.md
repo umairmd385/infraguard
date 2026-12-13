@@ -25,14 +25,14 @@ What the pure standard packages import internally is not examined: that is an ap
 ## Boundaries
 | Package | A check may use |
 |---|---|
-| `internal/netguard` | `Handle`, the observation types and classes (`Answer`, `Record`, `TLSInfo`, `Response`, `Probe`, `Negotiation`, `Verification`), the listed errors |
+| `internal/netguard` | `Handle`, the observation types and classes (`Answer`, `Record`, `TLSInfo`, `Response`, `Resolution`, `Family`, `Probe`, `Negotiation`, `Verification`), the listed errors |
 | `internal/engine` | `Check`, `Result` |
 | `internal/findings` | any name; its imports, and `internal/output`'s, are pinned |
 
 A check never names `netguard.Guard`. It declares an interface with the methods it needs
-from `Query`, `Addresses`, `Handshake`, `HandshakeAt`, `Get`, and is given the guard as
+from `Query`, `Addresses`, `Resolve`, `Handshake`, `HandshakeAt`, `Get`, and is given the guard as
 that. No interface in the closure may declare `AddEvidence`, `Close`, `Ended`, `Issue`,
-`Publish`, `Release` or `Resolver`, so none can be reached by type assertion. A test fails
+`Population`, `Publish`, `Release` or `Resolver`, so none can be reached by type assertion. A test fails
 if the guard gains a method that is on neither list.
 
 ## Placement (P8)

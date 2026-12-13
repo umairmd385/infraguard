@@ -581,3 +581,16 @@ The 72/72 and targeted results are acknowledged as submitted, not reproduced. **
 | IG-M2-P4-L02 | open |
 
 P10 submitted (`docs/M2-P10-CLOSURE.md`, `docs/DNS-ACCOUNTING.md`), candidate `61a5cc8`, not pushed, no hosted CI. P11 not started. M1-Q mandatory. Production: NO-GO.
+
+## M2-P10 accepted at design and submitted-evidence level; P11 authorised (2026-12-13)
+The 57/57, 115 netguard and release-boundary results are acknowledged as submitted, not reproduced. **Accepted:** per-run DNS coordination; independent authorisation and cancellation for each caller; shared resolver failures stay failures; a caller's cancellation or loss of authority gives no result to another; the physical-attempt ceiling unchanged; totals stay in the ledger, and a cancelled or distrusted run may lack them, which is never zero.
+
+| Follow-up | Disposition |
+|---|---|
+| IG-M2-P10-L01: logical, cached and shared operations outside the attempt ceiling | open; aggregate consumption and ledger growth at M1-Q |
+| IG-M2-P10-L02: a shared answer has no direct reference to its originating attempt | open; provenance not to be described more strongly than the evidence |
+| IG-M2-P10-L03: reconcile final totals against isolated fixtures | open; M1-Q |
+
+Not reopened for these.
+
+P11 submitted (`docs/M2-P11-CLOSURE.md`, `docs/RESOLUTION-OBSERVATION.md`), candidate `d58941b`, with `docs/M2-FOUNDATION-STATUS.md`; not pushed, no hosted CI. **Proposed for closure by the reviewer, on the guard side only:** IG-M2-P9-H01 (guard-recorded evidence replaces the check's word) and IG-M2-P9-M02 (guard-derived population; `all` only for a known one). Both depend on wiring that does not exist, so neither is closed here. IG-M2-P9-M01, IG-M2-P8-L02, L03 and IG-M2-P4-L02 stay open. No further milestone started. M1-Q mandatory. Production: NO-GO.
