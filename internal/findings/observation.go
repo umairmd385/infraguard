@@ -20,6 +20,7 @@ var (
 		"first-address":        {"tls.protocols", "http.response"},
 		"first-four-addresses": {"tls.certificate"},
 	}
+	observedReasons = []string{"no_zone_data_at_name"}
 	// which checks may be not applicable for a reason; nil is any check
 	applicability = map[string][]string{
 		"asset_kind":                 nil,
@@ -36,6 +37,10 @@ func NotApplicableFor(checkID, reason string) bool {
 	return listed && (checks == nil || slices.Contains(checks, checkID))
 }
 
+// NeedsObservation reports whether the reason rests on something seen on the wire,
+// and so on the guard's evidence, not on validated local input.
+func NeedsObservation(reason string) bool { return slices.Contains(observedReasons, reason) }
+
 // ValidReason reports whether a check's own reason is a code and not text.
 func ValidReason(reason string) bool { return reasonCode.MatchString(reason) }
 
@@ -44,8 +49,8 @@ func SamplingApplies(policy, checkID string) bool {
 	return slices.Contains(samplingFor[policy], checkID)
 }
 
-// EndpointCoverageFor is what a result may say about endpoints. Without evidence
-// of the whole population there is no third value.
+// EndpointCoverageFor is what a result may say about endpoints when the guard
+// has not enumerated them all: it never says "all".
 func EndpointCoverageFor(sampling string) string {
 	if sampling != "" {
 		return Sampled
@@ -66,7 +71,26 @@ func (c Check) ValidObservations() bool {
 	if !Verdict(c.State) {
 		return c.Completeness == "" && c.Sampling == "" && c.EndpointCoverage == "" && len(c.Observations) == 0
 	}
-	if c.EndpointCoverage != EndpointCoverageFor(c.Sampling) {
+	untested := 0
+	for _, o := range c.Observations {
+		if o.Status == Untested {
+			untested++
+		}
+	}
+	switch c.EndpointCoverage {
+	case Sampled:
+		if c.Sampling == "" {
+			return false
+		}
+	case Unverified:
+		if c.Sampling != "" {
+			return false
+		}
+	case AllEndpoints: // only a complete, unsampled procedure over a known population
+		if c.Sampling != "" || untested > 0 || c.Completeness != Complete {
+			return false
+		}
+	default:
 		return false
 	}
 	if c.Completeness != Complete && c.Completeness != Partial || len(c.Observations) > MaxObservations ||

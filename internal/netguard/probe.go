@@ -64,6 +64,7 @@ func (g *Guard) HandshakeAt(ctx context.Context, h Handle, addr netip.Addr, vers
 	if err != nil {
 		return unknown, err
 	}
+	h.complete("tls:"+addr.String()+":"+strings.TrimPrefix(tls.VersionName(version), "TLS "), string(got.Negotiation))
 	return got, nil
 }
 

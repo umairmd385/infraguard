@@ -93,43 +93,31 @@ func (g *Guard) Resolver() netip.AddrPort { return g.resolver }
 // Query asks for one record type of a name the handle grants. The first
 // answer for a name and type is kept for the whole run.
 func (g *Guard) Query(ctx context.Context, h Handle, name, typ string) (Answer, error) {
-	return perform(ctx, g, h, "dns:"+name+":"+typ, func(ctx context.Context) (Answer, error) {
+	answer, err := perform(ctx, g, h, "dns:"+name+":"+typ, func(ctx context.Context) (Answer, error) {
 		g.counts.logical.Add(1)
 		return g.lookup(ctx, h.h, name, typ)
 	})
+	if err == nil {
+		h.complete("dns:"+name+":"+typ, answer.Outcome)
+	}
+	return answer, err
 }
 
 // Addresses resolves the handle's asset to the destinations pinned for the
-// run. Both families must resolve and every address must be permitted.
+// run. Both families must resolve and every address must be permitted; a name
+// with no address, or a blocked one, is refused here though Resolve reports it.
 func (g *Guard) Addresses(ctx context.Context, h Handle) (_ []netip.Addr, failed error) {
 	defer h.note(&failed)
-	if h.h == nil {
-		return nil, g.refuse("", "", "")
-	}
-	var out []netip.Addr
-	for _, typ := range []string{"A", "AAAA"} {
-		a, err := g.Query(ctx, h, h.h.asset, typ)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range a.Records {
-			addr, err := netip.ParseAddr(r.Value)
-			if err != nil {
-				return nil, ErrDNS
-			}
-			if addr = addr.Unmap(); !slices.Contains(out, addr) {
-				out = append(out, addr)
-			}
-		}
-	}
-	if len(out) == 0 {
+	res, err := g.Resolve(ctx, h)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(res.Blocked) > 0:
+		return nil, ErrBlocked
+	case len(res.Addresses) == 0:
 		return nil, ErrDNS
 	}
-	if !g.permit(out) {
-		return nil, errors.Join(ErrBlocked, g.record("blocked",
-			map[string]string{"check": h.h.check, "asset": h.h.asset, "reason": "destination"}))
-	}
-	return out, nil
+	return res.Addresses, nil
 }
 
 // resolve follows aliases, asking again where a reply stops at one.

@@ -30,6 +30,7 @@ import (
 	"example.invalid/infraguard/internal/netguard"
 	"example.invalid/infraguard/internal/planner"
 	"example.invalid/infraguard/internal/store"
+	"github.com/miekg/dns"
 )
 
 type real struct {
@@ -38,6 +39,7 @@ type real struct {
 	config  string
 	ledger  string
 	queries atomic.Int32
+	answer  atomic.Pointer[func(*dns.Msg) *dns.Msg] // nil: the resolver never answers
 }
 
 // open builds a run granted until notAfter, with its own report directory.
@@ -52,10 +54,19 @@ func open(t *testing.T, notAfter time.Time) *real {
 	go func() {
 		buf := make([]byte, 512)
 		for {
-			if _, _, err := silent.ReadFrom(buf); err != nil {
+			n, from, err := silent.ReadFrom(buf)
+			if err != nil {
 				return
 			}
 			r.queries.Add(1)
+			if f := r.answer.Load(); f != nil {
+				q := new(dns.Msg)
+				if q.Unpack(buf[:n]) == nil {
+					if reply, err := (*f)(q).Pack(); err == nil {
+						_, _ = silent.WriteTo(reply, from)
+					}
+				}
+			}
 		}
 	}()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -409,5 +420,70 @@ func TestAssessmentKeepsTheRunLifecycleAndRefusesAnythingElse(t *testing.T) {
 	}
 	if _, err := g.Publish(finished(r, findings.Pass, false)); !errors.Is(err, store.ErrNotComplete) {
 		t.Errorf("a complete report after the run ended: %v", err)
+	}
+}
+
+// resolves asks the guard to resolve its asset and claims whatever it is told.
+type resolves struct {
+	guard *netguard.Guard
+	claim []string // members it says it observed
+	ask   bool
+}
+
+func (resolves) Version() string { return "1" }
+func (resolves) Operations(name string) []string {
+	return []string{"dns:" + name + ":A", "dns:" + name + ":AAAA"}
+}
+func (c resolves) Run(ctx context.Context, h netguard.Handle, name string) (engine.Result, error) {
+	var obs []findings.Observation
+	for _, m := range c.claim {
+		obs = append(obs, findings.Observation{ID: strings.ReplaceAll(m, "NAME", name), Status: findings.Observed})
+	}
+	if c.ask {
+		if _, err := c.guard.Resolve(ctx, h); err != nil {
+			return engine.Result{}, err
+		}
+	}
+	return engine.Result{State: findings.Pass, Observations: obs}, nil
+}
+
+// P11, IG-M2-P9-H01: with a real guard, what the check did decides, not what it says.
+func TestTheGuardsEvidenceDecidesWhetherARealCheckIsComplete(t *testing.T) {
+	for name, c := range map[string]struct {
+		check        resolves
+		state        findings.State
+		completeness string
+		endpoints    string
+	}{
+		"resolved and said so":   {resolves{claim: []string{"dns:NAME:A", "dns:NAME:AAAA"}, ask: true}, findings.Pass, "complete", "all"},
+		"said so without asking": {resolves{claim: []string{"dns:NAME:A", "dns:NAME:AAAA"}}, findings.Unknown, "partial", "unverified"},
+		"asked, said nothing":    {resolves{ask: true}, findings.Error, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := open(t, time.Now().Add(time.Hour))
+			answer := func(q *dns.Msg) *dns.Msg {
+				m := new(dns.Msg).SetReply(q)
+				if q.Question[0].Qtype == dns.TypeA {
+					m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: []byte{10, 0, 0, 5}}}
+				}
+				return m
+			}
+			r.answer.Store(&answer)
+			c.check.guard = r.guard
+			s := &engine.Supervisor{Guard: r.guard, Concurrency: 1, CheckTimeout: 20 * time.Second,
+				Checks: map[string]engine.Check{"dns.resolution": c.check},
+				Expect: func(p planner.Check) *engine.Scope {
+					return &engine.Scope{Expected: []string{"dns:" + p.Target + ":A", "dns:" + p.Target + ":AAAA"}, PopulationKnown: true}
+				}}
+			got, err := s.Run(r.run.Context(), resolutions(r.run))
+			if err != nil || len(got.Checks) != 3 {
+				t.Fatal(err, got.Checks)
+			}
+			for _, ch := range got.Checks {
+				if ch.State != c.state || ch.Completeness != c.completeness || ch.EndpointCoverage != c.endpoints {
+					t.Errorf("%+v", ch)
+				}
+			}
+		})
 	}
 }

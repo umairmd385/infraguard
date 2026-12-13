@@ -13,9 +13,11 @@ func TestReportRefusesStrongerClaimsThanItsObservations(t *testing.T) {
 		"partial in a complete run": func(r *Report) {
 			r.Checks[0].Completeness, r.Coverage = Partial, short
 		},
-		"full coverage":            func(r *Report) { r.Checks[0].EndpointCoverage = "all" },
-		"no endpoint statement":    func(r *Report) { r.Checks[0].EndpointCoverage = "" },
-		"sampled without a policy": func(r *Report) { r.Checks[0].EndpointCoverage = Sampled },
+		// P11: "all" is for a complete, unsampled result over a known population;
+		// what may never carry it is anything else (see r11_test.go)
+		"full coverage of a sample": func(r *Report) { r.Checks[0].Sampling, r.Checks[0].EndpointCoverage = "first-address", "all" },
+		"no endpoint statement":     func(r *Report) { r.Checks[0].EndpointCoverage = "" },
+		"sampled without a policy":  func(r *Report) { r.Checks[0].EndpointCoverage = Sampled },
 		"policy said unsampled": func(r *Report) {
 			r.Checks[0].Sampling = "first-address" // valid for http.response
 		},

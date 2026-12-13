@@ -38,10 +38,11 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
-	now        func() time.Time            // nil: the clock; replaced only by tests
-	watchHook  func()                      // nil; tests hold the guard watcher here before it aborts
-	handleErr  func(netguard.Handle) error // nil: Handle.Err; replaced only by tests
-	unfinished func(netguard.Handle) bool  // nil: Handle.Unfinished; replaced only by tests
+	now        func() time.Time                             // nil: the clock; replaced only by tests
+	watchHook  func()                                       // nil; tests hold the guard watcher here before it aborts
+	handleErr  func(netguard.Handle) error                  // nil: Handle.Err; replaced only by tests
+	unfinished func(netguard.Handle) bool                   // nil: Handle.Unfinished; replaced only by tests
+	observed   func(netguard.Handle, string) (string, bool) // nil: Handle.Observed; replaced only by tests
 
 	// Expect gives the scope of a planned check. Without it, or where it gives
 	// nil, nothing is complete.
@@ -195,7 +196,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	case r.err != nil && len(r.result.Findings) == 0:
 		return end(findings.Error, "failed")
 	}
-	graded, ok := s.grade(c, r.result, r.err != nil || s.handleUnfinished(h))
+	graded, ok := s.grade(c, r.result, r.err != nil || s.handleUnfinished(h), h)
 	if !ok || !s.accept(p, r.result) {
 		return end(findings.Error, "invalid_result")
 	}
@@ -233,7 +234,7 @@ func (s *Supervisor) handleUnfinished(h netguard.Handle) bool {
 // it and whether anything under its handle was left unfinished. The check does
 // not grade itself (IG-M2P-R2-05). false is a result that contradicts itself or
 // the scope; none of its findings are then kept.
-func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check, bool) {
+func (s *Supervisor) grade(c findings.Check, r Result, cut bool, h netguard.Handle) (findings.Check, bool) {
 	var scope *Scope
 	if s.Expect != nil {
 		scope = s.Expect(planner.Check{ID: c.ID, Target: c.Target, Mandatory: c.Mandatory})
@@ -246,8 +247,18 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 		return c, false
 	}
 	if r.State == findings.NotApplicable {
-		return c, !cut && scope != nil && scope.NotApplicable == r.Reason &&
-			findings.NotApplicableFor(c.ID, r.Reason) && len(r.Observations) == 0
+		if cut || scope == nil || scope.NotApplicable != r.Reason || !findings.NotApplicableFor(c.ID, r.Reason) ||
+			len(r.Observations) != 0 {
+			return c, false
+		}
+		// An absence seen on the wire needs the guard to have seen it complete:
+		// failure and missing evidence are not absence.
+		for _, member := range scope.NotApplicableBasis {
+			if outcome, ok := s.evidence(h, member); !ok || outcome != "nodata" && outcome != "nxdomain" {
+				return c, false
+			}
+		}
+		return c, true
 	}
 	if !findings.Verdict(r.State) {
 		return c, false
@@ -280,7 +291,7 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 		switch {
 		case o.Status == findings.Incomplete:
 			gaps++
-		case scope.Verified == nil || !scope.Verified(id):
+		case !s.verified(scope, h, id):
 			o.Status = findings.Reported // the check's word is not evidence
 			unverified++
 		}
@@ -293,11 +304,32 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool) (findings.Check
 	switch {
 	case gaps == 0 && !cut && unverified == 0:
 		c.Completeness = findings.Complete
+		// Every endpoint was covered only if the guard's evidence lists them all.
+		if scope.PopulationKnown && scope.Sampling == "" && len(scope.Untested) == 0 {
+			c.EndpointCoverage = findings.AllEndpoints
+		}
 	case gaps == 0 && !cut && c.State == findings.Pass:
 		// An honest check with nothing to back it: no pass, and no accusation.
 		c.State, c.Reason = findings.Unknown, "unverified"
 	}
 	return c, c.ValidObservations() // refuses a PASS that is not complete
+}
+
+// evidence is what the guard saw complete under the handle.
+func (s *Supervisor) evidence(h netguard.Handle, member string) (string, bool) {
+	if s.observed != nil {
+		return s.observed(h, member)
+	}
+	return h.Observed(member)
+}
+
+// verified: the guard saw the member complete, or whoever validated the local
+// inputs it was decided from says so. The check's own word is neither.
+func (s *Supervisor) verified(scope *Scope, h netguard.Handle, member string) bool {
+	if _, ok := s.evidence(h, member); ok {
+		return true
+	}
+	return scope.Verified != nil && scope.Verified(member)
 }
 
 // expired reads the deadline against the clock.

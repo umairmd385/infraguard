@@ -82,7 +82,7 @@ func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSIn
 	if err := g.reachable(ctx, h, addr, "tcp:443", "tls"); err != nil {
 		return TLSInfo{}, err
 	}
-	return perform(ctx, g, h, "tls", func(ctx context.Context) (TLSInfo, error) {
+	info, err := perform(ctx, g, h, "tls", func(ctx context.Context) (TLSInfo, error) {
 		// Verification is done below so that a bad certificate can be described.
 		var info TLSInfo
 		_, done, _, err := g.connect(ctx, h.h, addr, func(state tls.ConnectionState) bool {
@@ -105,6 +105,14 @@ func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSIn
 		done()
 		return info, nil
 	})
+	if err == nil {
+		outcome := "unverified"
+		if info.Verified {
+			outcome = "verified"
+		}
+		h.complete("tls:"+addr.String(), outcome)
+	}
+	return info, err
 }
 
 // Get makes one GET / over a verified connection of its own. No proxy, no
@@ -113,7 +121,7 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 	if err := g.reachable(ctx, h, addr, "tcp:443", "tls", "http:GET"); err != nil {
 		return Response{}, err
 	}
-	return perform(ctx, g, h, "http:GET", func(ctx context.Context) (Response, error) {
+	got, err := perform(ctx, g, h, "http:GET", func(ctx context.Context) (Response, error) {
 		if !g.take(g.requests, h.h.asset, g.maxRequests) {
 			return Response{}, ErrTargetBudget
 		}
@@ -138,6 +146,10 @@ func (g *Guard) Get(ctx context.Context, h Handle, addr netip.Addr) (Response, e
 		}
 		return exchange(ctx, conn, request, h.h.asset, sent)
 	})
+	if err == nil {
+		h.complete("http:"+addr.String(), strconv.Itoa(got.Status))
+	}
+	return got, err
 }
 
 // exchange sends the one request on a verified connection, reads the response

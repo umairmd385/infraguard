@@ -116,8 +116,9 @@ type handle struct {
 	deadline     time.Time
 	ctx          context.Context // ends with the guard, the deadline, release or failure
 	cancel       context.CancelFunc
-	failed       error // guarded by Guard.mu
-	unfinished   bool  // guarded by Guard.mu
+	failed       error             // guarded by Guard.mu
+	unfinished   bool              // guarded by Guard.mu
+	done         map[string]string // what completed under it, by member; guarded by Guard.mu
 	guard        *Guard
 }
 

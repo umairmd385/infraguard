@@ -58,14 +58,15 @@ type Observation struct {
 
 // Observation statuses and completeness (docs/RESULT-CONTRACT.md).
 const (
-	Reported   = "reported" // the check's word only
-	Sampled    = "sampled"
-	Unverified = "unverified"
-	Observed   = "observed"
-	Incomplete = "incomplete"
-	Untested   = "untested"
-	Complete   = "complete"
-	Partial    = "partial"
+	Reported     = "reported" // the check's word only
+	Sampled      = "sampled"
+	Unverified   = "unverified"
+	AllEndpoints = "all"
+	Observed     = "observed"
+	Incomplete   = "incomplete"
+	Untested     = "untested"
+	Complete     = "complete"
+	Partial      = "partial"
 )
 
 // Check is one planned check and how it ended.
