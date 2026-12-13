@@ -26,8 +26,12 @@ refuses all of them (`engine.ErrRegistration`):
 Nothing registers itself and no environment variable is read. The shipped `audit` calls
 `NewRegistry()` with nothing, and no build may import a check package
 (`docs/CHECK-BOUNDARY.md`), so every planned check is `SKIPPED not_implemented`.
-The fixture build supplies its inert checks through the separate `checksFor` hook, which
-the release boundary keeps out of ordinary builds.
+The supervisor takes its checks from `Supervisor.Registry`, the validated set, and from no
+other production source. The fixture build supplies inert checks by setting
+`Supervisor.Checks` from its own approved file through the `checksFor` hook, which the
+release boundary keeps out of ordinary builds. Giving the supervisor both is refused, and
+`tools/boundarycheck` refuses production code that sets `Checks` by literal or assignment
+(`docs/M2-PRE-REGISTRATION-GATE.md`, IG-M2-P8-L02).
 
 ## For P9 and later
 - `engine.Result` gains the observation scope; the registry may need to know a check's

@@ -1,4 +1,4 @@
-# M2 foundation status (after P11)
+# M2 foundation status (after M2-F0)
 
 Production: **NO-GO**. No native check exists, is registered or is wired; the shipped
 `audit` plans eleven checks and reports each `SKIPPED not_implemented`. Evidence is
@@ -17,7 +17,8 @@ run.
 | P8 | catalogue and registry | accepted |
 | P9, P9-R1 | results, completeness, schema 1.2 | accepted at design level |
 | P10 | DNS single flight and accounting | accepted at design level |
-| P11 | resolution observation and evidence | **submitted** |
+| P11 | resolution observation and evidence | accepted conditionally at foundation design level (2026-12-13) |
+| M2-F0 | foundation closure and pre-registration review | **submitted** (`docs/M2-F0-CLOSURE.md`) |
 
 ## Controls in force
 Destinations refused before any traffic; authorisation per handle; audit intent before and
@@ -29,19 +30,14 @@ by the supervisor from guard evidence; partial results never conclusive and neve
 complete execution; no report claims what its evidence does not support.
 
 ## Open findings and prerequisites
-| Item | Needs |
-|---|---|
-| IG-M2-P9-M01: findings confirmed before a check deadline | submission step; **before any native check is registered** |
-| IG-M2-P8-L02: `Supervisor.Checks` map beside the registry | production supervisor takes only validated registrations; before registration |
-| IG-M2-P8-L03: callbacks into a check from outside | implementation review; before registration |
-| P11 wiring | `Expect` built from guard evidence and population; before registration |
-| IG-M2-P9-H01, M02 | guard side delivered in P11; closure depends on the wiring above |
-| IG-M2-P4-L02: caller deadline recorded as `cancelled` | accept or fix before wiring |
-| IG-M2-P10-L01 to L03 | resource growth and totals reconciliation at M1-Q |
-| IG-M2-P5-L02 | other distributions, M1-Q |
-| IG-M2-P7-L01 | dependency provenance and build sources, M1-Q |
-| Shared cross-process target budgets | production gate |
-| Authorisation to wire real checks into the shipped command | owner decision (D-1) |
+The authoritative list, with statuses, criteria and who must approve, is
+`docs/M2-PRE-REGISTRATION-GATE.md`. In short: two blocking items remain open
+(IG-M2-P9-M01 mechanism awaiting review; IG-M2-P8-L03 delegation review per check), the
+wiring that builds scopes from guard evidence does not exist, and registering any check
+needs owner authorisation (D-1) after independent review. IG-M2-P9-H01, IG-M2-P9-M02,
+IG-M2-P8-L02 and IG-M2-P4-L02 are conditionally accepted, proposed. P10 follow-ups, trust
+bundle compatibility, dependency provenance and shared budgets are deferred to M1-Q
+(`docs/M1-Q-QUALIFICATION-CHECKLIST.md`, not executed).
 
 ## Not yet done
 M1-Q: full `make test`, the full mutation manifest in one run, fuzzing, packet capture

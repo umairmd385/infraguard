@@ -77,3 +77,11 @@ dependency, a changed toolchain or build, or someone who edits the lists.
   review matters for M1-Q (IG-M2-P7-L01).
 - Test files are not examined.
 - A check cannot use `crypto/tls` version constants; M2-C needs the numbers or guard constants.
+
+## Delegation (IG-M2-P8-L03, open)
+Package names, concrete types and imports do not show that a check hands a capability
+to something outside the boundary through a function value, an interface value or a
+goroutine. For each check, before registration, the independent implementation review
+lists every such value that crosses the check's edge (in either direction), what it can
+reach, and shows that none carries guard capability or the check's verdict. The checker
+cannot do this, and no check may be called reviewed because it passes the checker.

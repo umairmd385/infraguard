@@ -594,3 +594,8 @@ The 57/57, 115 netguard and release-boundary results are acknowledged as submitt
 Not reopened for these.
 
 P11 submitted (`docs/M2-P11-CLOSURE.md`, `docs/RESOLUTION-OBSERVATION.md`), candidate `d58941b`, with `docs/M2-FOUNDATION-STATUS.md`; not pushed, no hosted CI. **Proposed for closure by the reviewer, on the guard side only:** IG-M2-P9-H01 (guard-recorded evidence replaces the check's word) and IG-M2-P9-M02 (guard-derived population; `all` only for a known one). Both depend on wiring that does not exist, so neither is closed here. IG-M2-P9-M01, IG-M2-P8-L02, L03 and IG-M2-P4-L02 stay open. No further milestone started. M1-Q mandatory. Production: NO-GO.
+
+## M2-P11 conditionally accepted; M2-F0 authorised (2026-12-13)
+Reviewed production candidate `d58941b`, documentation `64f91f0`. ZIP hash, 61/61 checksums verified; 66/66 mutation and 123-pass netguard logs read; runtime tests and mutations not reproduced; the incremental bundle against the baseline was not confirmed. **Accepted as foundation design:** typed resolution results separating absence from failure; guard-owned evidence; conservative handling of missing evidence; per-handle isolation; immutable returned data; procedure completeness distinct from endpoint coverage; observation-dependent non-applicability; the shipped command's zero packets. The foundation is not production-qualified. IG-M2-P9-H01 and M02 stay conditionally open.
+
+M2-F0 submitted (`docs/M2-F0-CLOSURE.md`, `docs/M2-PRE-REGISTRATION-GATE.md`, `docs/M1-Q-QUALIFICATION-CHECKLIST.md`), candidate `59f5bd0`; not pushed, no hosted CI; M1-Q not executed; M2-A not started. Production: NO-GO.

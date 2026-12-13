@@ -13,6 +13,13 @@ The check reports a state, findings and what became of each member of its scope.
 4. `Handle.Unfinished()`: set by the guard when any operation under the handle was
    refused, failed, abandoned or unrecorded. Nothing clears it.
 
+**Evidence is distinguished by kind.** A member naming a network observation (`dns:`,
+`tls:`, `http:`) is verified only by the guard's evidence under the checking handle;
+`Scope.Verified` (validated local input) cannot support it. `PopulationKnown` is honoured
+only if the guard's own `Population` lists exactly the endpoints the members name.
+An assertion never substitutes for evidence, and evidence of another handle, target or
+operation supports nothing.
+
 **Reported is not observed.** A member the check says it observed is recorded `observed`
 only if `Verified` holds it; otherwise `reported`, which completes nothing. A check
 decided entirely from validated local inputs can be verified by whoever validated them.
@@ -53,7 +60,8 @@ untested list proves nothing about endpoints nobody enumerated.
 | no expected scope: PASS / other | UNKNOWN `scope_unavailable` / as claimed, partial | kept | no |
 | check returns an error with valid findings | WARNING or FAIL, partial | kept | no |
 | check returns an error, no findings | ERROR `failed` | none | no |
-| check deadline | ERROR `timeout` | none | no |
+| returns between its own and the hard deadline | FAIL or WARNING, partial, reason `timeout` (any other verdict: ERROR `timeout`) | kept | no |
+| not returned by the hard deadline | ERROR `timeout` | none | no |
 | refused use of a handle (ADR-0011) | ERROR `refused` | none | no |
 | run cancelled, expired, revoked, storage ended | ERROR `cancelled`, run aborted | none | no |
 | not implemented | SKIPPED `not_implemented` | none | no |
@@ -70,23 +78,21 @@ conclusive or not applicable; conclusive now also means **complete**. Any partia
 optional ones included, makes execution `incomplete` (ADR-0008 clarification); outcome is
 then never `no_findings` and the exit is never 0. Findings are kept.
 
-## Deadlines and findings
-A result is accepted when `Run` returns in time, and at no other moment, so a check
-deadline leaves nothing previously accepted to preserve: the check is `ERROR timeout` and
-a late result is discarded. Keeping findings confirmed before a deadline needs a
-submission step that does not exist (**blocking prerequisite IG-M2-P9-M01**: before any
-native check is registered).
-
-## Non-applicability
-| Reason | Checks |
-|---|---|
-| `asset_kind` | any |
-| `no_https_listener_declared` | `tls.certificate`, `tls.protocols`, `http.response` |
-| `no_dkim_selectors_declared` | `email.dkim` |
-| `no_zone_data_at_name` | `dns.zone` |
-
-The reason must also be the one the scope established. `no_mx` is no longer accepted: a
-missing record is not non-applicability. Old reports that used it stay readable.
+## Deadlines and findings (F0)
+A check has `CheckTimeout`, the **hard** deadline: its handle ends then and nothing is
+accepted after it. The context the check receives ends a little sooner (a fifth of the
+timeout, at most 2 s), its own **soft** deadline, so a check that honours its context can
+return what it has confirmed while its authority still holds.
+- Returned before the soft deadline: graded normally.
+- Returned between the two: kept only if it is FAIL or WARNING with valid findings, as
+  a **partial** result with reason `timeout`; any other verdict is `ERROR timeout`.
+- Not returned by the hard deadline, or past it by the clock: `ERROR timeout`, nothing
+  kept. A late result is discarded.
+- Run cancelled, expired, revoked, storage failed or guard ended: `ERROR cancelled` takes
+  precedence over everything, as before.
+A check that ignores its context, or that does not bound each of its observations,
+still loses its findings; that is part of each check's implementation review. No callback
+or background submission exists: findings are accepted only from the one return value.
 
 ## What wiring must still supply (before any native check is registered)
 `Expect` must build `Expected` from guard evidence members, `PopulationKnown` from

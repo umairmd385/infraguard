@@ -98,3 +98,21 @@ All report, log, error and panic text passes through one sink that redacts, stri
 control characters and bounds length. Errors carry a code and safe fields; raw remote
 bytes and file contents are not echoed. A recovered panic prints a code, not its value.
 Runtime fatal traces bypass the sink (LIMITATIONS).
+
+## How operations end, and what the records can tell apart (IG-M2-P4-L02)
+| Ending | Connection actions (TCP, TLS, HTTP) | DNS attempts | Check result |
+|---|---|---|---|
+| the caller's own deadline | `timeout` | `failed` | `ERROR cancelled` or `timeout` by who ended first |
+| the operation's own timeout | `timeout` | `timeout` | `ERROR timeout` |
+| the handle's deadline (the check's hard deadline) | `timeout` | `failed` | `ERROR timeout` |
+| explicit cancellation by the caller | `cancelled` | `failed` | as the caller ended |
+| the handle released | `cancelled` | `failed` | n/a |
+| run cancelled, authorisation expired, or revoked | `cancelled` | `failed` | `ERROR cancelled`, run aborted |
+| authority ended before the step | `not-sent` | `not-sent` | as above |
+
+What the records cannot distinguish: a caller's deadline from the operation's or the
+handle's, in connection actions (all `timeout`); explicit cancellation from the run's end,
+and cancellation from expiry from revocation (all `cancelled`, though the run's context
+carries a distinct cause); a cancelled DNS attempt from any other failure (`failed`).
+Nothing in this repository claims otherwise. A caller's deadline was recorded as
+`cancelled` before F0.

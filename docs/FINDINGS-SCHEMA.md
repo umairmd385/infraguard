@@ -83,6 +83,23 @@ unaccepted P9 candidate would be refused. Only 1.2 is written. A 1.1 reader reco
 report holding a partial FAIL or WARNING (it would count it), and one using a
 new non-applicability reason.
 
+## What a report establishes (IG-M2-F0-H02)
+Four different things, not to be confused:
+1. **Structural validity**: `Validate` and `Decode` accept it. The fields are consistent
+   with each other and within the limits. This is all that ordinary validation shows. It is
+   not proof that any observation occurred, and `endpoint_coverage: all` is structurally
+   compatible with, not evidence of, a complete survey.
+2. **Runtime verification**: when the report was made, the supervisor held the guard's
+   evidence for each `observed` member and, for `all`, the guard's own list of endpoints.
+   The report records the conclusion, not the evidence.
+3. **Provenance**: which attempt produced an answer is not in the report; the ledger names
+   questions, not attempts (IG-M2-P10-L02).
+4. **Independent verification** of a published report would need the evidence itself
+   (ledger and, later, per-member evidence), re-checked by someone else. It does not exist
+   yet; the audit ledger's hash chain shows only that records were not edited in part.
+Language about a report says "the supervisor concluded", never "verified" or "proved".
+No schema change is made for this.
+
 ## Evidence and redaction
 Capture named fields only: selected headers, cookie names and attributes (never values),
 public certificate fields, DNS records. No bodies; URL queries and userinfo removed.
