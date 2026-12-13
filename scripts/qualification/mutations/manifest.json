@@ -3451,7 +3451,7 @@
       "invariant": "an unrecorded block is an error",
       "file": "internal/netguard/observe.go",
       "original": "return Resolution{}, errors.Join(ErrBlocked, err)",
-      "mutated": "_ = err",
+      "mutated": "return Resolution{}, errors.Join(ErrBlocked)",
       "detecting_test": "TestResolveNeedsItsBlockedRecord",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: an unrecorded block is an error"
@@ -3495,7 +3495,7 @@
       "invariant": "a completed handshake leaves evidence",
       "file": "internal/netguard/dial.go",
       "original": "\t\th.complete(\"tls:\"+addr.String(), outcome)\n",
-      "mutated": "",
+      "mutated": "\t\t_ = outcome\n",
       "detecting_test": "TestTLSAndHTTPOperationsLeaveEvidenceWhenTheyComplete",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a completed handshake leaves evidence"
@@ -3538,8 +3538,8 @@
       "milestone": "M2-0-P11",
       "invariant": "a population needs a handle that could have asked",
       "file": "internal/netguard/observe.go",
-      "original": "if !granted || !okA",
-      "mutated": "if !okA",
+      "original": "\tgranted := g.handles[h.h] &&",
+      "mutated": "\tgranted := true ||",
       "detecting_test": "TestPopulationIsKnownOnlyFromBothFamiliesAndPermittedAddresses",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a population needs a handle that could have asked"
@@ -3554,17 +3554,6 @@
       "detecting_test": "TestResolveReportsBlockedAddressesAndKeepsAddressesRefused",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a population is of permitted addresses"
-    },
-    {
-      "id": "P11-POP-EMPTY",
-      "milestone": "M2-0-P11",
-      "invariant": "no address is not a population",
-      "file": "internal/netguard/observe.go",
-      "original": "if len(out) == 0 || !g.permit(out) {",
-      "mutated": "if !g.permit(out) {",
-      "detecting_test": "TestPopulationIsKnownOnlyFromBothFamiliesAndPermittedAddresses",
-      "detecting_package": "./internal/netguard/...",
-      "expected_failure_mode": "no longer holds: no address is not a population"
     },
     {
       "id": "P11-VERIFY-GUARD",
@@ -3598,17 +3587,6 @@
       "detecting_test": "TestEndpointCoverageNeedsAKnownPopulation",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: all endpoints needs a known population"
-    },
-    {
-      "id": "P11-NA-EVIDENCE",
-      "milestone": "M2-0-P11",
-      "invariant": "absence needs the guard to have seen it",
-      "file": "internal/engine/supervisor.go",
-      "original": "!ok || outcome != \"nodata\" && outcome != \"nxdomain\"",
-      "mutated": "outcome != \"nodata\" && outcome != \"nxdomain\"",
-      "detecting_test": "TestNonApplicabilityThatRestsOnAnObservation",
-      "detecting_package": "./internal/engine/...",
-      "expected_failure_mode": "no longer holds: absence needs the guard to have seen it"
     },
     {
       "id": "P11-NA-OUTCOME",

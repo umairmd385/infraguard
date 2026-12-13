@@ -62,7 +62,7 @@ func capabilities() capability {
 			"internal/netguard": {"Handle", "Answer", "Record", "TLSInfo", "Response", "Probe", "Negotiation", "Verification",
 				"Accepted", "RejectedByServer", "Inconclusive", "ClientCannotTest", "Verified", "Untrusted", "Expired",
 				"HostnameMismatch", "VerificationError", "NotEvaluated", "ErrConnect", "ErrTLS", "ErrUntrusted", "ErrHTTP",
-				"ErrTargetBudget", "ErrRefused", "ErrVersion"},
+				"ErrTargetBudget", "ErrRefused", "ErrVersion", "Resolution", "Family"},
 			"internal/engine":   {"Check", "Result"},
 			"internal/findings": nil,
 		},
@@ -74,8 +74,8 @@ func capabilities() capability {
 		},
 		ContractDir:       "internal/engine",
 		ContractUsers:     []string{"internal/cli", "internal/engine"},
-		CheckGuardMethods: []string{"Query", "Addresses", "Handshake", "HandshakeAt", "Get"},
-		PrivilegedMethods: []string{"AddEvidence", "Close", "Ended", "Issue", "Publish", "Release", "Resolver"},
+		CheckGuardMethods: []string{"Query", "Addresses", "Resolve", "Handshake", "HandshakeAt", "Get"},
+		PrivilegedMethods: []string{"AddEvidence", "Close", "Ended", "Issue", "Population", "Publish", "Release", "Resolver"},
 	}
 }
 

@@ -190,7 +190,10 @@ func TestAliasNamesAreCodesNotRemoteText(t *testing.T) {
 	s, g, _, h := resolving(t)
 	s.set(func(q *dns.Msg, _ bool) [][]byte {
 		m := message(q)
-		target := "x y.example.net."
+		if q.Question[0].Qtype != dns.TypeA {
+			return [][]byte{pack(m)}
+		}
+		target := "a!b.example.net."
 		m.Answer = []dns.RR{
 			&dns.CNAME{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60}, Target: target},
 			&dns.A{Hdr: dns.RR_Header{Name: target, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: []byte{93, 184, 216, 34}},
