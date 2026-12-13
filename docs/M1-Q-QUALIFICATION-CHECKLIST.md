@@ -24,6 +24,7 @@ from an earlier commit is not a result for the candidate.
 | 15 | Hosted CI | 1, owner approval to push | `ci.yml` and `qualify.yml` green on disposable runners; timeout measured |
 | 16 | Shared resource budgets across processes | design decision | a mechanism reviewed and tested, or a documented single-process deployment limit |
 | 17 | Wired-command qualification | the owner's D-1 authorisation, wired checks | traffic only to the configured resolver and declared targets |
+| 17a | Mutation-control review | 3 | every control on an early exit that the acceptance point now duplicates is shown to be detected through the point; no control is deleted |
 | 18 | Final independent acceptance | 1 to 17 | written acceptance of the frozen candidate |
 
 Items 16 to 18 cannot start before checks are registered and wired.

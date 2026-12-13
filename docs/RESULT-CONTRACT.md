@@ -78,21 +78,38 @@ conclusive or not applicable; conclusive now also means **complete**. Any partia
 optional ones included, makes execution `incomplete` (ADR-0008 clarification); outcome is
 then never `no_findings` and the exit is never 0. Findings are kept.
 
-## Deadlines and findings (F0)
-A check has `CheckTimeout`, the **hard** deadline: its handle ends then and nothing is
-accepted after it. The context the check receives ends a little sooner (a fifth of the
-timeout, at most 2 s), its own **soft** deadline, so a check that honours its context can
-return what it has confirmed while its authority still holds.
-- Returned before the soft deadline: graded normally.
-- Returned between the two: kept only if it is FAIL or WARNING with valid findings, as
-  a **partial** result with reason `timeout`; any other verdict is `ERROR timeout`.
-- Not returned by the hard deadline, or past it by the clock: `ERROR timeout`, nothing
-  kept. A late result is discarded.
-- Run cancelled, expired, revoked, storage failed or guard ended: `ERROR cancelled` takes
-  precedence over everything, as before.
-A check that ignores its context, or that does not bound each of its observations,
-still loses its findings; that is part of each check's implementation review. No callback
-or background submission exists: findings are accepted only from the one return value.
+## The acceptance point (F0-R1)
+A result is **accepted** at one place, `Supervisor.commit`. Before it, the result is only
+graded and validated, and nothing is kept. At the point, under the run's lock, termination
+is read once more in the order used on arrival: the run ended or the guard ended
+(`cancelled`), the hard deadline passed by the context or by the clock (`timeout`), the
+handle refused (`refused`). If any holds, the result is rejected as `ERROR` with that
+reason and **no finding and no omission count is committed**. Otherwise its findings and
+omission count are added together. Findings committed earlier, by this or other checks,
+are never touched. Aborted-publication, distrust and run-end precedence are unchanged.
+
+This is a decision at one point in time, not an atomic guarantee: termination that comes
+after the commit does not undo it, and the supervisor is not atomic with the guard, the
+clock or the world. The two earlier reads on arrival are early exits; the point decides.
+
+## Deadlines and findings (F0, F0-R1)
+A check has `CheckTimeout`. Its **hard** deadline is reckoned from before its handle is
+issued, so it is never later than the handle's own: the window below cannot extend
+authorization. The context the check receives ends a little sooner (a fifth of the
+timeout, at most 2 s), its **soft** deadline. Four things are kept apart:
+
+| What | Treatment |
+|---|---|
+| a finding **accepted** before termination | committed at the acceptance point; stays |
+| a result **returned during the finalization window** (after the soft deadline, before the hard) | at the acceptance point, only a FAIL or WARNING with valid findings is kept, as a **partial** result with reason `timeout`; any other verdict is `ERROR timeout` |
+| a finding **shown to come from evidence gathered before the deadline** | **not implemented.** Nothing records when a finding was established, so the window does not prove it and no text says it does |
+| a result **after the hard deadline**, or after the run ended | `ERROR timeout` or `ERROR cancelled`; nothing kept |
+
+A finding returned in the window is a valid finding from a check whose handle was still
+valid; it is **not** thereby a confirmed one. Soft-deadline results stay partial,
+hard-deadline results stay rejected, and the end of the run takes precedence over all of
+it. IG-M2-P9-M01 therefore stays open: the stronger guarantee needs findings that carry
+the time or the evidence they rest on. No callback or background submission exists.
 
 ## What wiring must still supply (before any native check is registered)
 `Expect` must build `Expected` from guard evidence members, `PopulationKnown` from
@@ -102,3 +119,17 @@ The supervisor cannot verify that it did. See `docs/RESOLUTION-OBSERVATION.md`.
 ## Limits
 The report records what the supervisor concluded; it cannot itself prove that a verifier
 was sound. `Scope.Verified` is trusted code supplied by the wiring.
+
+## Four things that are not one (F0-R1)
+1. **Correct observation evidence:** the guard saw a member complete.
+2. **Complete expected procedure:** the scope names every observation the approved
+   procedure needs. Nothing in the supervisor can tell that a scope is the right one.
+3. **Known endpoint population:** the guard lists every address of the asset.
+4. **Full endpoint coverage:** (1) for every member of (2), naming exactly the endpoints
+   of (3).
+A matching population does not show that (2) is complete: a procedure that needs a TLS
+handshake and a request, scoped as the handshake alone, is complete and `all` for what it
+names. That scope is built by future wiring and checked in each implementation review.
+What the supervisor does hold: a required member without evidence is incomplete; evidence
+for one observation never supports another (non-applicability needs exactly its own
+observations, `findings.NABasis`); unsupported scope metadata is refused or nonconclusive.

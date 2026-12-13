@@ -1,4 +1,4 @@
-# M2 foundation status (after M2-F0)
+# M2 foundation status (after M2-F0-R1)
 
 Production: **NO-GO**. No native check exists, is registered or is wired; the shipped
 `audit` plans eleven checks and reports each `SKIPPED not_implemented`. Evidence is
@@ -18,7 +18,8 @@ run.
 | P9, P9-R1 | results, completeness, schema 1.2 | accepted at design level |
 | P10 | DNS single flight and accounting | accepted at design level |
 | P11 | resolution observation and evidence | accepted conditionally at foundation design level (2026-12-13) |
-| M2-F0 | foundation closure and pre-registration review | **submitted** (`docs/M2-F0-CLOSURE.md`) |
+| M2-F0 | foundation closure and pre-registration review | conditionally accepted (2026-12-13) |
+| M2-F0-R1 | result acceptance boundary, deadline semantics, scope limits | **submitted** (`docs/M2-F0-R1-CLOSURE.md`) |
 
 ## Controls in force
 Destinations refused before any traffic; authorisation per handle; audit intent before and
