@@ -865,8 +865,8 @@
       "milestone": "M1-D",
       "invariant": "a result after the check deadline is not believed",
       "file": "internal/engine/supervisor.go",
-      "original": "case cctx.Err() != nil || s.expired(cctx):",
-      "mutated": "case cctx.Err() != nil:",
+      "original": "case hard.Err() != nil || s.expired(hard):",
+      "mutated": "case hard.Err() != nil:",
       "detecting_test": "TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a result past the deadline is believed"
@@ -3571,8 +3571,8 @@
       "milestone": "M2-0-P11",
       "invariant": "a check's word verifies nothing",
       "file": "internal/engine/supervisor.go",
-      "original": "\treturn scope.Verified != nil && scope.Verified(member)",
-      "mutated": "\treturn true",
+      "original": "return !networkMember(member) && scope.Verified != nil && scope.Verified(member)",
+      "mutated": "return true",
       "detecting_test": "TestOnlyTheGuardsEvidenceVerifiesAClaim",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: a check's word verifies nothing"
@@ -3582,8 +3582,8 @@
       "milestone": "M2-0-P11",
       "invariant": "all endpoints needs a known population",
       "file": "internal/engine/supervisor.go",
-      "original": "if scope.PopulationKnown && scope.Sampling == \"\" && len(scope.Untested) == 0 {",
-      "mutated": "if scope.Sampling == \"\" && len(scope.Untested) == 0 {",
+      "original": "if scope.PopulationKnown && scope.Sampling == \"\" && len(scope.Untested) == 0 && s.listsEndpoints(h, scope.Expected) {",
+      "mutated": "if scope.Sampling == \"\" && len(scope.Untested) == 0 && s.listsEndpoints(h, scope.Expected) {",
       "detecting_test": "TestEndpointCoverageNeedsAKnownPopulation",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: all endpoints needs a known population"
@@ -3802,8 +3802,8 @@
       "milestone": "M2-F0",
       "invariant": "a deadline is a timeout, not a cancellation",
       "file": "internal/netguard/action.go",
-      "original": " && !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {",
-      "mutated": " {",
+      "original": " && !errors.Is(context.Cause(ctx), context.DeadlineExceeded):",
+      "mutated": ":",
       "detecting_test": "TestSilenceAndCancellationAreInconclusive",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a deadline is a timeout, not a cancellation"
