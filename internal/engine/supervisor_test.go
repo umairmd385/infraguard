@@ -21,6 +21,8 @@ type fakeGuard struct {
 	issued, released []string
 	refuse           bool
 	ended            chan struct{} // nil: never
+	slowIssue        bool
+	handleDeadline   time.Time // when Issue read the clock
 }
 
 func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, error) {
@@ -30,6 +32,10 @@ func (g *fakeGuard) Issue(check, asset string, ops ...string) (netguard.Handle, 
 		return netguard.Handle{}, netguard.ErrRefused
 	}
 	g.issued = append(g.issued, check+" "+asset+" "+ops[0])
+	g.handleDeadline = time.Now() // the guard reads the clock as it issues
+	if g.slowIssue {
+		time.Sleep(50 * time.Millisecond)
+	}
 	return netguard.Handle{}, nil
 }
 

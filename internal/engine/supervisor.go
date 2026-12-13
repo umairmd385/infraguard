@@ -165,6 +165,9 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	if ctx.Err() != nil || s.guardEnded() { // select may pick either when both are ready
 		return end(findings.Skipped, "cancelled")
 	}
+	// Taken before the handle is issued, so the hard deadline is never later than
+	// the handle's own: the finalization window cannot extend authorization.
+	deadline := time.Now().Add(s.CheckTimeout)
 	c.Version = check.Version()
 	h, err := s.Guard.Issue(p.ID, p.Target, check.Operations(p.Target)...)
 	switch {
@@ -179,9 +182,9 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	// A check has until CheckTimeout; its own context ends a little sooner, so
 	// that one that honours it can return what it confirmed while its authority
 	// still holds. Nothing is accepted after the hard deadline.
-	hard, hardCancel := context.WithTimeout(ctx, s.CheckTimeout)
+	hard, hardCancel := context.WithDeadline(ctx, deadline)
 	defer hardCancel()
-	cctx, cancel := context.WithTimeout(hard, s.CheckTimeout-min(s.CheckTimeout/5, 2*time.Second))
+	cctx, cancel := context.WithDeadline(hard, deadline.Add(-min(s.CheckTimeout/5, 2*time.Second)))
 	defer cancel()
 	// A goroutine of its own, so that a check that ignores its context cannot
 	// hold the run. Releasing its handle leaves it no way to the network.

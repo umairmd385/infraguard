@@ -3895,6 +3895,28 @@
       "detecting_test": "TestNonApplicabilityIsJustifiedByItsOwnEvidenceOnly",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: another observation is not this one's evidence"
+    },
+    {
+      "id": "R1F0-HARD-START",
+      "milestone": "M2-F0-R1",
+      "invariant": "the check's own deadline is reckoned from before the handle exists",
+      "file": "internal/engine/supervisor.go",
+      "original": "cctx, cancel := context.WithDeadline(hard, deadline.Add(-min(s.CheckTimeout/5, 2*time.Second)))",
+      "mutated": "cctx, cancel := context.WithTimeout(hard, s.CheckTimeout-min(s.CheckTimeout/5, 2*time.Second))",
+      "detecting_test": "TestTheDeadlinesAreNotLaterThanTheHandles",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the hard deadline is reckoned from before the handle exists"
+    },
+    {
+      "id": "R1F0-HARD-DEADLINE",
+      "milestone": "M2-F0-R1",
+      "invariant": "the hard deadline is reckoned from before the handle exists",
+      "file": "internal/engine/supervisor.go",
+      "original": "hard, hardCancel := context.WithDeadline(ctx, deadline)",
+      "mutated": "_ = deadline\n\thard, hardCancel := context.WithTimeout(ctx, s.CheckTimeout)",
+      "detecting_test": "TestNoResultIsAcceptedPastTheHandlesDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the hard deadline is reckoned from before the handle exists"
     }
   ]
 }

@@ -153,3 +153,41 @@ func TestAKnownPopulationDoesNotMakeAMissingObservationComplete(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// The finalization window does not extend authorization: the check's deadlines are
+// reckoned from before its handle exists, so they cannot end later than the
+// handle's, however long issuing took.
+func TestTheDeadlinesAreNotLaterThanTheHandles(t *testing.T) {
+	s, g := supervisor(nil)
+	g.slowIssue = true
+	s.CheckTimeout = time.Second
+	var soft time.Time
+	s.Checks = map[string]Check{id: fake(func(ctx context.Context, _ string) (Result, error) {
+		soft, _ = ctx.Deadline()
+		return Result{State: findings.Unknown, Observations: seen("a")}, nil
+	})}
+	s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}} }
+	if _, err := s.Run(context.Background(), planned(id)); err != nil {
+		t.Fatal(err)
+	}
+	// the soft deadline is the hard one less a fifth; the hard one is at most the handle's
+	if limit := g.handleDeadline.Add(s.CheckTimeout - s.CheckTimeout/5); !soft.Before(limit) {
+		t.Errorf("the check's deadline %v is not before %v", soft, limit)
+	}
+}
+
+// By the clock, once the handle's own deadline has passed no result is accepted,
+// however long the handle took to issue.
+func TestNoResultIsAcceptedPastTheHandlesDeadline(t *testing.T) {
+	fail := Result{State: findings.Fail, Findings: []findings.Finding{found(t, id, "app.example.com", "k")}, Observations: seen("a")}
+	s, g := supervisor(map[string]Check{id: fake(func(context.Context, string) (Result, error) { return fail, nil })})
+	g.slowIssue = true
+	s.CheckTimeout = time.Second
+	s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}} }
+	s.observed = evidence{"a": "answer"}.of
+	s.now = func() time.Time { return g.handleDeadline.Add(s.CheckTimeout + time.Millisecond) }
+	got, err := s.Run(context.Background(), planned(id))
+	if err != nil || got.Checks[0].State != findings.Error || got.Checks[0].Reason != "timeout" || len(got.Findings) != 0 {
+		t.Errorf("%v %+v", err, got.Checks[0])
+	}
+}
