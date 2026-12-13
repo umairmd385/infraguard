@@ -226,5 +226,73 @@ class Accounting(unittest.TestCase):
         self.assertEqual(whole(one("pass") + [ev("run", "TestB")]).status, c.INCOMPLETE)
 
 
+class ToolTest2JsonIntegration(unittest.TestCase):
+    """Feed real `go tool test2json` output from combined stdout+stderr into
+    classify() and summarize() (M6)."""
+
+    @staticmethod
+    def _to_json(raw_stream):
+        import subprocess
+        proc = subprocess.run(
+            ["go", "tool", "test2json", "-t", "-p", PKG],
+            input=raw_stream,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout
+
+    def test_panic_with_stderr_merged_is_crashed_not_incomplete(self):
+        stdout_only = "\x16=== RUN   TestPanic\n"
+        stderr = "panic: goroutine boom\n\ngoroutine 7 [running]:\nexample.invalid/m/internal/x.TestPanic.func1()\n\t/tmp/x_test.go:10 +0x25\n"
+        # Without stderr, test2json produces an incomplete stream.
+        self.assertEqual(c.classify(self._to_json(stdout_only), "TestPanic", {PKG}, 2)[0], c.INCOMPLETE)
+        # With stderr merged before test2json, it is CRASHED (exit 1 in summary mode).
+        combined_json = self._to_json(stdout_only + stderr)
+        self.assertEqual(c.classify(combined_json, "TestPanic", {PKG}, 2)[0], c.CRASHED)
+        summary = c.summarize(combined_json, PKG, {"TestPanic"}, 1, 2, set(), set())
+        self.assertEqual(summary.status, c.CRASHED)
+
+    def test_fatal_error_with_stderr_merged_is_crashed(self):
+        combined = "\x16=== RUN   TestFatal\nfatal error: concurrent map writes\n\ngoroutine 8 [running]:\n"
+        combined_json = self._to_json(combined)
+        self.assertEqual(c.classify(combined_json, "TestFatal", {PKG}, 2)[0], c.CRASHED)
+        self.assertEqual(c.summarize(combined_json, PKG, {"TestFatal"}, 1, 2, set(), set()).status, c.CRASHED)
+
+    def test_race_warning_inside_test_is_failed(self):
+        combined = (
+            "\x16=== RUN   TestRace\n"
+            "==================\n"
+            "WARNING: DATA RACE\n"
+            "Read at 0x00c00011a328 by goroutine 9:\n"
+            "  example.invalid/m/internal/x.TestRace.func2()\n"
+            "      /tmp/x_test.go:5 +0x7b\n"
+            "==================\n"
+            "    testing.go:1617: race detected during execution of test\n"
+            "\x16--- FAIL: TestRace (0.00s)\n"
+            "\x16FAIL\n"
+        )
+        combined_json = self._to_json(combined)
+        self.assertEqual(c.classify(combined_json, "TestRace", {PKG}, 1)[0], c.FAILED)
+        self.assertEqual(c.summarize(combined_json, PKG, {"TestRace"}, 1, 1, set(), set()).status, c.FAILED)
+
+    def test_race_warning_outside_test_is_infra_not_pass(self):
+        combined = (
+            "==================\n"
+            "WARNING: DATA RACE\n"
+            "Read at 0x00c00011a048 by goroutine 8:\n"
+            "  example.invalid/m/internal/x.init.0.func2()\n"
+            "      /tmp/x_test.go:15 +0x7b\n"
+            "==================\n"
+            "\x16=== RUN   TestInitRace\n"
+            "\x16--- PASS: TestInitRace (0.00s)\n"
+            "testing: race detected outside of test execution\n"
+            "\x16FAIL\n"
+        )
+        combined_json = self._to_json(combined)
+        self.assertEqual(c.classify(combined_json, "TestInitRace", {PKG}, 1)[0], c.INFRA)
+        self.assertEqual(c.summarize(combined_json, PKG, {"TestInitRace"}, 1, 1, set(), set()).status, c.INFRA)
+
+
 if __name__ == "__main__":
     unittest.main()

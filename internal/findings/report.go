@@ -471,7 +471,7 @@ func Decode(data []byte) (Report, error) {
 		return Report{}, ErrReport
 	}
 	major, minor, ok := strings.Cut(r.SchemaVersion, ".")
-	if !ok || major != "1" {
+	if !ok || major != "1" || !isASCIIDigits(minor) {
 		return Report{}, ErrReport
 	}
 	var err error
@@ -497,6 +497,19 @@ func Decode(data []byte) (Report, error) {
 		return Report{}, err
 	}
 	return r, nil
+}
+
+// isASCIIDigits reports whether s is a non-empty string of ASCII decimal digits.
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // NotApplicableReason reports whether code is on the closed list of reasons a

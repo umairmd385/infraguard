@@ -30,8 +30,10 @@ printf '%s\n' "$symbols" >"$tmp"
 if found -Ei 'testCheck|checks_testhook|infraguard_testchecks|testing\.tRunner' "$tmp"; then
   echo "LEAK: the symbol table names fixture or testing code"; bad=1
 fi
-if found -aF 'INFRAGUARD_TEST_CHECK' "$bin"; then
-  echo "LEAK: the binary contains the fixture switch INFRAGUARD_TEST_CHECK"; bad=1
-fi
+for switch in INFRAGUARD_TEST_CHECK INFRAGUARD_FIXTURE; do
+  if found -aF "$switch" "$bin"; then
+    echo "LEAK: the binary contains the fixture switch $switch"; bad=1
+  fi
+done
 [ "$bad" -eq 0 ] && echo "CLEAN: no fixture code found in $(basename "$bin") (sha256 $(sha256sum "$bin" | cut -d' ' -f1))"
 exit "$bad"

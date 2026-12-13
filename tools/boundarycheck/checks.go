@@ -70,7 +70,8 @@ func capabilities() capability {
 			"internal/findings": {"bytes", "crypto/sha256", "encoding/binary", "encoding/hex", "encoding/json", "errors",
 				"@internal/hostname", "@internal/output", "maps", "math", "net/netip", "reflect", "regexp", "slices",
 				"strings", "time", "unicode/utf8"},
-			"internal/output": {"fmt", "io", "regexp", "strings", "unicode", "unicode/utf8"},
+			"internal/hostname": {"errors", "net/netip", "strings", "golang.org/x/net/idna"},
+			"internal/output":   {"fmt", "io", "regexp", "strings", "unicode", "unicode/utf8"},
 		},
 		ContractDir:       "internal/engine",
 		ContractUsers:     []string{"internal/cli", "internal/engine"},
@@ -80,7 +81,7 @@ func capabilities() capability {
 }
 
 // native are sources the Go files do not show.
-var native = []string{".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".s", ".S", ".sx", ".f", ".F",
+var native = []string{".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm", ".s", ".S", ".sx", ".f", ".F",
 	".for", ".f90", ".swig", ".swigcxx", ".syso"}
 
 type boundary struct {
@@ -141,7 +142,7 @@ func (b *boundary) sources(dir string) (files []*ast.File, names, others []strin
 }
 
 // ancestry requires every directory down to dir to be a directory itself, not a
-// link to one (IG-M2-P7-M02).
+// link to one (IG-M2-P7-M02), and not a nested Go module.
 func (b *boundary) ancestry(dir string) error {
 	at := b.root
 	for _, part := range strings.Split(dir, "/") {
@@ -152,6 +153,11 @@ func (b *boundary) ancestry(dir string) error {
 		}
 		if !st.IsDir() {
 			return fmt.Errorf("%s: %s is not a plain directory", dir, part)
+		}
+		if _, err := os.Lstat(filepath.Join(at, "go.mod")); err == nil {
+			return fmt.Errorf("%s: a nested module cannot be inventoried", path.Join(relSlash(b.root, at), "go.mod"))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
@@ -199,6 +205,9 @@ func (k *checker) checkPackages(root string) error {
 			return fmt.Errorf("%s: a symbolic link cannot be inventoried", relSlash(root, p))
 		}
 		if !d.IsDir() {
+			if d.Name() == "go.mod" {
+				return fmt.Errorf("%s: a nested module cannot be inventoried", relSlash(root, p))
+			}
 			dir := relSlash(root, filepath.Dir(p))
 			if n := d.Name(); strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") || slices.Contains(native, filepath.Ext(n)) {
 				if _, seen := b.chain[dir]; !seen {
@@ -229,6 +238,7 @@ func (k *checker) checkPackages(root string) error {
 			return fmt.Errorf("%s: a boundary in use holds no source", dir)
 		}
 	}
+	k.closure = b.chain
 	return nil
 }
 
@@ -276,7 +286,7 @@ func (b *boundary) file(dir string, f *ast.File) {
 	}
 	for _, group := range f.Comments {
 		for _, line := range group.List {
-			if strings.HasPrefix(line.Text, "//go:linkname") || strings.HasPrefix(line.Text, "//go:cgo_") || strings.HasPrefix(line.Text, "//export ") {
+			if strings.HasPrefix(line.Text, "//go:linkname") || strings.HasPrefix(line.Text, "//go:cgo_") || strings.HasPrefix(line.Text, "//export ") || strings.HasPrefix(line.Text, "//export\t") {
 				b.report(dir, "linker or cgo directive %q", strings.Fields(line.Text)[0])
 			}
 		}
@@ -311,6 +321,8 @@ func (b *boundary) file(dir string, f *ast.File) {
 			case *ast.IndexExpr:
 				e = x.X
 			case *ast.SliceExpr:
+				e = x.X
+			case *ast.TypeAssertExpr:
 				e = x.X
 			default:
 				return
@@ -353,8 +365,12 @@ func (b *boundary) file(dir string, f *ast.File) {
 				written(n.X)
 			}
 		case *ast.CallExpr:
-			if id, ok := n.Fun.(*ast.Ident); ok && len(n.Args) > 0 && (id.Name == "copy" || id.Name == "delete" || id.Name == "clear") {
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 && (id.Name == "copy" || id.Name == "delete" || id.Name == "clear" || id.Name == "append") {
 				written(n.Args[0])
+			} else if p, name, ok := selected(n.Fun); ok && len(n.Args) > 0 {
+				if (p == "slices" && slicesMutators[name]) || (p == "maps" && mapsMutators[name]) || (p == "sort" && sortMutators[name]) {
+					written(n.Args[0])
+				}
 			}
 		case *ast.InterfaceType:
 			for _, m := range n.Methods.List {

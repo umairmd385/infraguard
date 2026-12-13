@@ -75,6 +75,15 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	if len(s.Registry.checks) > 0 && s.Checks != nil {
 		return Results{}, ErrPlan
 	}
+	type checkKey struct{ id, target string }
+	seen := make(map[checkKey]bool, len(plan))
+	for _, c := range plan {
+		k := checkKey{c.ID, c.Target}
+		if seen[k] {
+			return Results{}, ErrPlan
+		}
+		seen[k] = true
+	}
 	s.active = s.Checks
 	if len(s.Registry.checks) > 0 {
 		s.active = s.Registry.checks

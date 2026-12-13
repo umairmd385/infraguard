@@ -105,7 +105,7 @@ run_test() {
     # no-egress namespace (M2-0 P2); the harness writes the same JSON events.
     fx="$(mktemp -d "${TMPDIR:-/tmp}/ig-mutfx.XXXXXX")"
     harness=0
-    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && FIXTURE_EVIDENCE_DIR='$fx' bash scripts/fixture/run-fixture-tests.sh --run '^$2\$' --timeout ${TEST_TIMEOUT}s ./internal/netguard" >"$1.harness" 2>&1 || harness=$?
+    timeout "$TEST_TIMEOUT" bash -c 'cd "$1" && FIXTURE_EVIDENCE_DIR="$2" bash scripts/fixture/run-fixture-tests.sh --run "^$3\$" --timeout "${4}s" ./internal/netguard' _ "$worktree_dir" "$fx" "$2" "$TEST_TIMEOUT" >"$1.harness" 2>&1 || harness=$?
     cat "$fx"/*.json >"$1" 2>/dev/null || : >"$1"
     if [ "$harness" -eq 124 ]; then
       test_rc=124
@@ -117,7 +117,7 @@ run_test() {
     rm -rf -- "${fx:?}"
     ;;
   *)
-    timeout "$TEST_TIMEOUT" bash -c "cd '$worktree_dir' && go test -json -count=1 -run '^$2\$' '$3'" >"$1" 2>&1 || test_rc=$?
+    timeout "$TEST_TIMEOUT" bash -c 'cd "$1" && go test -json -count=1 -run "^$2\$" "$3"' _ "$worktree_dir" "$2" "$3" >"$1" 2>&1 || test_rc=$?
     ;;
   esac
 }
@@ -130,7 +130,32 @@ packages_of() {
 }
 # classify OUTFILE NAME PACKAGES EXIT -> sets verdict and detail
 classify() {
-  { read -r verdict; read -r detail; } < <(python3 -I "$classify" "$1" "$2" "$3" "$4")
+  local errfile="" out rc=0 err=""
+  errfile="$(mktemp "${TMPDIR:-/tmp}/ig-classify-err.XXXXXX" 2>/dev/null || true)"
+  if [ -n "$errfile" ]; then
+    out="$(python3 -I "$classify" "$1" "$2" "$3" "$4" 2>"$errfile")" || rc=$?
+    err="$(tr '\n' ' ' <"$errfile")"
+    if [ "$rc" -ne 0 ] && [ -s "$errfile" ]; then
+      cat "$errfile" >&2
+    fi
+    rm -f -- "$errfile"
+  else
+    out="$(python3 -I "$classify" "$1" "$2" "$3" "$4")" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    local msg="${err:-$(printf '%s' "$out" | tr '\n' ' ')}"
+    verdict="INFRA"
+    detail="classifier failed (exit $rc)${msg:+: $msg}"
+    return 0
+  fi
+  local lines=()
+  mapfile -t lines <<<"$out"
+  verdict="${lines[0]-}"
+  detail="${lines[1]-}"
+  if [ -z "$verdict" ]; then
+    verdict="INFRA"
+    detail="classifier produced empty output"
+  fi
 }
 
 failures=0
@@ -187,7 +212,7 @@ PYEOF
       build_rc=0
       case "$file" in
       *.py) timeout "$BUILD_TIMEOUT" python3 -I -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$target" >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$? ;;
-      *) timeout "$BUILD_TIMEOUT" bash -c "cd '$worktree_dir' && go build ./..." >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$? ;;
+      *) timeout "$BUILD_TIMEOUT" bash -c 'cd "$1" && go build ./...' _ "$worktree_dir" >"$evidence_dir/$id.build.log" 2>&1 || build_rc=$? ;;
       esac
       if [ "$build_rc" -eq 124 ]; then
         echo "TIMEOUT: build exceeded ${BUILD_TIMEOUT}s"; status="TIMEOUT"

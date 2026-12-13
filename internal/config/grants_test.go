@@ -125,6 +125,11 @@ func TestParseGrantsRejects(t *testing.T) {
 		"uppercase digest":        p(digest, strings.ToUpper(digest)),
 		"document traversal":      p("./approvals/t1.txt", "approvals/../../x"),
 		"document absolute":       p("./approvals/t1.txt", "/etc/hostname"),
+		"document dot":            p("./approvals/t1.txt", `"."`),
+		"document dot slash":      p("./approvals/t1.txt", `"./"`),
+		"document dot slash dot":  p("./approvals/t1.txt", `"./."`),
+		"document trailing slash": p("./approvals/t1.txt", "approvals/"),
+		"document trailing dot":   p("./approvals/t1.txt", "approvals/."),
 		"revoked as text":         p("reference: TICKET-1", "reference: TICKET-1\n    revoked: \"no\""),
 		"anchor":                  p("[app.corp.example]", "&a [app.corp.example]"),
 	} {

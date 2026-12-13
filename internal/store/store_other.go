@@ -35,6 +35,9 @@ func (*Run) Context() context.Context { return context.Background() }
 // Err reports the platform.
 func (*Run) Err() error { return ErrUnsupported }
 
+// OmittedEvidence returns zero: no Run can exist here.
+func (*Run) OmittedEvidence() int { return 0 }
+
 // Close does nothing.
 func (*Run) Close() error { return nil }
 

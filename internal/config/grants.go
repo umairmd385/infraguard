@@ -2,7 +2,6 @@ package config
 
 import (
 	"net/netip"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -187,7 +186,7 @@ func (d *decoder) grant(path string, n *node) Grant {
 			bad(key, "must be 1 to 256 characters")
 		}
 	}
-	if !filepath.IsLocal(g.Document) || slices.Contains(strings.Split(g.Document, "/"), "..") {
+	if !isLocalFilePath(g.Document) {
 		bad("document", "must be a relative path inside the configuration directory")
 	}
 	if !sha256Hex.MatchString(g.DocumentSHA256) {

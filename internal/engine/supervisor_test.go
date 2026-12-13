@@ -333,6 +333,29 @@ func TestPlanAndSettingsAreBounded(t *testing.T) {
 	}
 }
 
+func TestDuplicatePlannedCheckIsRejected(t *testing.T) {
+	s, g := supervisor(map[string]Check{"a": fake(passing)})
+	dup := []planner.Check{
+		{ID: "a", Module: "dns", Target: "app.example.com", Mandatory: true},
+		{ID: "a", Module: "dns", Target: "app.example.com", Mandatory: true},
+	}
+	if _, err := s.Run(context.Background(), dup); !errors.Is(err, ErrPlan) {
+		t.Fatalf("duplicate (ID, Target): got %v, want ErrPlan", err)
+	}
+	if len(g.issued) != 0 {
+		t.Fatalf("issued %d handles for rejected duplicate plan", len(g.issued))
+	}
+
+	distinctTargets := []planner.Check{
+		{ID: "a", Module: "dns", Target: "one.example.com", Mandatory: true},
+		{ID: "a", Module: "dns", Target: "two.example.com", Mandatory: true},
+	}
+	got, err := s.Run(context.Background(), distinctTargets)
+	if err != nil || !slices.Equal(states(got), []string{"a=PASS ", "a=PASS "}) {
+		t.Fatalf("distinct targets: err=%v states=%v", err, states(got))
+	}
+}
+
 // The deadline is read from the clock too: a result can arrive after it and
 // before the context's timer has acted.
 func TestResultPastTheDeadlineIsNotBelievedBeforeTheTimerActs(t *testing.T) {

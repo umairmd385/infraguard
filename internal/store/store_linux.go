@@ -234,6 +234,13 @@ func (r *Run) Err() error {
 	return r.err
 }
 
+// OmittedEvidence returns the count of evidence items omitted due to limits.
+func (r *Run) OmittedEvidence() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.omitted
+}
+
 func (r *Run) fail(err error) error {
 	if r.err == nil {
 		r.err = err
@@ -463,7 +470,16 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	if _, err := findings.Decode(body); err != nil {
 		return "", findings.ErrReport
 	}
-	if r.diskUsed()+int64(len(body)) > r.limits.disk {
+	// Reserve budget for the report body and the two trailing audit appends
+	// ("report-publishing" and "run-end"). Only release .reserve when the
+	// budget can be met after reclaiming it; if releasing .reserve fails, it
+	// stays charged and we refuse before creating report.json.partial.
+	need := int64(len(body)) + 2*audit.MaxLine
+	projected := r.diskUsed()
+	if r.reserved {
+		projected -= reserveSize
+	}
+	if projected+need > r.limits.disk {
 		return "", r.fail(ErrBudget)
 	}
 	if !sameEntry(r.root, r.id, r.dir, 0) || !sameEntry(r.dir, auditName, r.audit, 1) {
@@ -473,8 +489,13 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	// is only cleared once removal is confirmed, successful or the file was
 	// already gone; an uncertain failure keeps the allocation charged
 	// against the budget, since it may still occupy the disk.
-	if err := unlinkAt(int(r.dir.Fd()), reserveName); err == nil || errors.Is(err, unix.ENOENT) {
-		r.reserved = false
+	if r.reserved {
+		if err := unlinkAt(int(r.dir.Fd()), reserveName); err == nil || errors.Is(err, unix.ENOENT) {
+			r.reserved = false
+		}
+	}
+	if r.diskUsed()+need > r.limits.disk {
+		return "", r.fail(ErrBudget)
 	}
 
 	f, err := createFile(r.dir, partialName)
@@ -482,9 +503,13 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		return "", r.fail(err)
 	}
 	defer func() { _ = f.Close() }()
+	charged := false
 	// From here the partial file is ours to remove if publication fails.
 	abandon := func(cause error) (string, error) {
-		_ = unix.Unlinkat(int(r.dir.Fd()), partialName, 0)
+		if err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); (err == nil || errors.Is(err, unix.ENOENT)) && charged {
+			r.written -= int64(len(body))
+			charged = false
+		}
 		return "", r.fail(cause)
 	}
 	half := len(body) / 2
@@ -502,10 +527,11 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	// Charged now, not only once Publish fully succeeds: the report's bytes
 	// are already durably on disk as the partial file, so every budget
 	// check from here on (the two trailing audit appends included) must
-	// see them. A path that still fails after this point (abandon) already
-	// kills the run permanently, so charging slightly ahead of full success
-	// has no other effect (M1E-H03).
+	// see them. If abandon removes the partial file afterward, it also
+	// uncharges r.written so a subsequent aborted publication sees true
+	// accounting (M1E-H03).
 	r.written += int64(len(body))
+	charged = true
 	crash("written-charged")
 
 	sum := sha256.Sum256(body)
@@ -521,10 +547,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 		if r.parent.Err() != nil || r.distrusted.Load() {
 			// Refused, not failed: the partial file goes and its bytes are no longer
 			// charged, so that an aborted report is accounted for as it is.
-			if err := unix.Unlinkat(int(r.dir.Fd()), partialName, 0); err == nil || errors.Is(err, unix.ENOENT) {
-				r.written -= int64(len(body))
-			}
-			return "", r.fail(ErrNotComplete)
+			return abandon(ErrNotComplete)
 		}
 	}
 	// A cancellation from here on does not retract the report.
@@ -584,7 +607,7 @@ func Inspect(root, runID string) (Result, error) {
 	// OpenDir plus ReadAt against it does (M1E-M03).
 	dirfd, err := safefile.OpenDir(dir)
 	if err != nil {
-		return Result{}, safefile.ErrNotFound
+		return Result{}, err
 	}
 	defer func() { _ = unix.Close(dirfd) }()
 	no := func(reason string) (Result, error) { return Result{Reason: reason}, nil }

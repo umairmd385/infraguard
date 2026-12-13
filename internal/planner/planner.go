@@ -52,11 +52,23 @@ func Unselected(run *authz.Run) []string {
 	return out
 }
 
+// beforeCIDRs is replaced only by tests to simulate a run ending between
+// reading domains and reading CIDRs.
+var beforeCIDRs = func() {}
+
 // Build plans the run's scope. An absent or ended run plans nothing.
 func Build(run *authz.Run) Plan {
+	domains := run.Domains()
+	beforeCIDRs()
+	ranges := run.CIDRs()
+	if len(domains)+len(ranges) == 0 || run.Check() != nil {
+		return Plan{Blockers: []string{
+			"this build cannot execute checks (they arrive at M2)",
+			"no authorized run: nothing is planned",
+		}}
+	}
 	p := Plan{Blockers: []string{"this build cannot execute checks (they arrive at M2)"}}
 	modules := run.Modules()
-	domains := run.Domains()
 	for _, domain := range domains {
 		for _, check := range catalogue {
 			if slices.Contains(modules, check.Module) {
@@ -65,16 +77,13 @@ func Build(run *authz.Run) Plan {
 			}
 		}
 	}
-	ranges := run.CIDRs()
 	for _, r := range ranges {
 		p.Blockers = append(p.Blockers, "no checks are defined for address ranges yet: "+r.String())
 		if run.Network() == "public" && netaddr.SpecialUse(r) {
 			p.Blockers = append(p.Blockers, "private or special-use range on a public run would be blocked: "+r.String())
 		}
 	}
-	if len(domains)+len(ranges) == 0 {
-		p.Blockers = append(p.Blockers, "no authorized run: nothing is planned")
-	} else if !run.Settings().Resolver.IsValid() {
+	if !run.Settings().Resolver.IsValid() {
 		p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
 	}
 	return p

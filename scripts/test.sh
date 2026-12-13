@@ -34,24 +34,38 @@ srs=0
 python3 -I - "$log" "$allowed" <<'PY' || srs=$?
 import json, sys
 events = []
-for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
-    if line.startswith("{"):
-        events.append(json.loads(line))
+malformed = []
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        if line.startswith("{"):
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                malformed.append(line.rstrip("\r\n"))
+                continue
+            if isinstance(e, dict) and "Action" in e:
+                events.append(e)
 allowed = set(sys.argv[2].split())
 ran = [e for e in events if e.get("Test") and "/" not in e["Test"] and e["Action"] in ("pass", "fail", "skip")]
 count = {a: sum(1 for e in ran if e["Action"] == a) for a in ("pass", "fail", "skip")}
 failed = {(e.get("Package"), e["Test"].split("/")[0]) for e in events if e.get("Test") and e["Action"] == "fail"}
 for e in events:
-    if e["Action"] == "output" and (not e.get("Test") or (e.get("Package"), e["Test"].split("/")[0]) in failed):
-        if e.get("Test") or any(w in e["Output"] for w in ("ok ", "FAIL", "panic", "?")):
-            print(e["Output"], end="")
-    if e["Action"] == "build-output":
-        print(e["Output"], end="")
+    action = e.get("Action")
+    out = str(e.get("Output", ""))
+    if action == "output" and (not e.get("Test") or (e.get("Package"), e["Test"].split("/")[0]) in failed):
+        if e.get("Test") or any(w in out for w in ("ok ", "FAIL", "panic", "?")):
+            print(out, end="")
+    if action == "build-output":
+        print(out, end="")
 unexpected = sorted({e["Test"] for e in events if e.get("Test") and e["Action"] == "skip" and e["Test"].split("/")[0] not in allowed})
 print(f"executions outside netguard: {count['pass']} passed, {count['fail']} failed, {count['skip']} skipped (top level)")
 for t in unexpected:
     print("UNEXPECTED SKIP:", t)
-sys.exit(5 if unexpected or not ran else 0)
+for line in malformed[:10]:
+    print("MALFORMED JSON EVENT:", line[:200])
+if len(malformed) > 10:
+    print(f"... and {len(malformed) - 10} more malformed JSON event line(s)")
+sys.exit(5 if unexpected or not ran or malformed else 0)
 PY
 [ "$rc" -eq 0 ] || { echo "TESTS FAILED (go test exit $rc)"; exit 1; }
 
@@ -59,5 +73,5 @@ bash scripts/fixture/run-fixture-tests.sh --race --timeout 40m ./internal/netgua
 python3 -I -m unittest discover -s scripts/qualification -p 'test_*.py'
 python3 -I -m unittest discover -s scripts/fixture -p 'test_*.py'
 
-[ "$srs" -eq 0 ] || { echo "INCOMPLETE: see the unexpected skips above"; exit 5; }
+[ "$srs" -eq 0 ] || { echo "INCOMPLETE: unexpected skips or incomplete/corrupt test output (see above)"; exit 5; }
 echo "ALL TESTS PASSED"

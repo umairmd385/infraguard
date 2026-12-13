@@ -22,7 +22,11 @@ var (
 
 // openAt opens one path component relative to a held directory.
 func openAt(dirfd int, name string, flags uint64) (int, error) {
-	how := &unix.OpenHow{Flags: flags | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS}
+	resolve := uint64(unix.RESOLVE_NO_SYMLINKS)
+	if dirfd != unix.AT_FDCWD {
+		resolve |= unix.RESOLVE_BENEATH
+	}
+	how := &unix.OpenHow{Flags: flags | unix.O_CLOEXEC, Resolve: resolve}
 	for attempt := 0; ; attempt++ {
 		fd, err := openat2(dirfd, name, how)
 		switch {

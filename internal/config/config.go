@@ -313,7 +313,7 @@ func (c *Config) scope(d *decoder, root object) {
 	targets := len(s.Domains)
 	for _, p := range s.CIDRs {
 		hostBits := p.Addr().BitLen() - p.Bits()
-		private := p.Addr().IsPrivate() || p.Addr().IsLoopback()
+		private := netaddr.InPrivateRanges(p)
 		if !private && hostBits > 8 {
 			d.fail("scope.cidrs", nil, "a public range may be no larger than /24 or /120")
 		}
@@ -417,7 +417,7 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 	if (a.GrantsFile == "") != (a.GrantID == "") {
 		d.fail("authorization", nil, "grants_file and grant_id are required together")
 	}
-	if a.GrantsFile != "" && (!filepath.IsLocal(a.GrantsFile) || slices.Contains(strings.Split(a.GrantsFile, "/"), "..")) {
+	if a.GrantsFile != "" && !isLocalFilePath(a.GrantsFile) {
 		d.fail("authorization.grants_file", o.m["grants_file"], "must be inside the configuration directory")
 	}
 	needsGrant := c.Assessment.Network == "private"
@@ -428,4 +428,13 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 		return &Error{Kind: Unauthorized, Field: "authorization", Msg: "a grant is required for this network"}
 	}
 	return nil
+}
+
+// isLocalFilePath reports whether p is a relative, non-directory-only path
+// inside the configuration directory.
+func isLocalFilePath(p string) bool {
+	if !filepath.IsLocal(p) || slices.Contains(strings.Split(p, "/"), "..") {
+		return false
+	}
+	return p != "." && !strings.HasSuffix(p, "/") && !strings.HasSuffix(p, "/.")
 }

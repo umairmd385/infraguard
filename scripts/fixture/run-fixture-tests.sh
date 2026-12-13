@@ -138,7 +138,7 @@ for pkg in "$@"; do
     trap - ERR
     args=(-test.v=test2json "-test.count=$count" "-test.timeout=$timeout")
     [ -z "$runre" ] || args+=("-test.run=$runre")
-    exec "$unsh" --root="$root" --wd="/repo/$dir" /usr/bin/env -i "${vars[@]}" "/repo/$dir/t.test" "${args[@]}"
+    exec "$unsh" --root="$root" --wd="/repo/$dir" /usr/bin/env -i "${vars[@]}" "/repo/$dir/t.test" "${args[@]}" 2>&1
   ' _ "$here" "$work" "$name" "$dir" "$reports" "$marker" "$count" "$runre" "$timeout" "$qualify" >"$out/$name.raw" 2>"$out/$name.stderr" || rc=$?
   cat "$out/$name.stderr" >&2
   if [ ! -e "$marker" ]; then
@@ -147,11 +147,38 @@ for pkg in "$@"; do
     exit 3
   fi
   printf '%s\n' "$rc" >"$out/$name.exit"   # the test binary's own status
-  (cd "$repo" && go tool test2json -t -p "$import") <"$out/$name.raw" >"$out/$name.json" || blocked "the test event converter failed; the run of $pkg proves nothing"
+  if ! (cd "$repo" && go tool test2json -t -p "$import") <"$out/$name.raw" >"$out/$name.json"; then
+    tr -d '\026' <"$out/$name.raw" >&2 || true
+    blocked "the test event converter failed; the run of $pkg proves nothing"
+  fi
 
   needed="$(IFS=,; echo "${required[*]-}")"
   prc=0
   python3 -I "$classifier" --summary "$out/$name.json" "$import" "$work/$name.expected" "$count" "$rc" "$(allowed_skips "$pkg")" "$needed" || prc=$?
+  if [ "$prc" -eq 1 ]; then
+    python3 -I - "$out/$name.json" <<'PY' >&2 || true
+import json, sys
+events = []
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            events.append(e)
+done_ok = {(e.get("Package"), e["Test"]) for e in events if e.get("Test") and e.get("Action") in ("pass", "skip")}
+failed_top = {(e.get("Package"), e["Test"].split("/")[0]) for e in events if e.get("Test") and e.get("Action") == "fail"}
+for e in events:
+    if e.get("Action") == "output":
+        out = str(e.get("Output", ""))
+        t = e.get("Test")
+        if (not t or (e.get("Package"), t) not in done_ok
+                or (e.get("Package"), t.split("/")[0]) in failed_top
+                or out.startswith(("panic: ", "fatal error: ", "WARNING: DATA RACE"))):
+            print(out, end="")
+PY
+  fi
   case $prc in
   0) ;;
   1 | 5) worst "$prc" ;;

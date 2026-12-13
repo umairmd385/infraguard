@@ -18,6 +18,11 @@ func TestRedactRemovesSecretShapes(t *testing.T) {
 		"https://user:" + s + "@example.com/x",
 		"https://example.com/x?sig=" + s,
 		"client_secret=" + s + " trailing",
+		"session=" + s,
+		"auth=" + s,
+		"cookie=" + s,
+		`token=abc"def` + s,
+		`token=abc'def` + s,
 		"-----BEGIN PRIVATE KEY-----\n" + s + "\n-----END PRIVATE KEY-----",
 	} {
 		if got := Redact(in); strings.Contains(got, s) {
@@ -26,6 +31,9 @@ func TestRedactRemovesSecretShapes(t *testing.T) {
 	}
 	if got := Redact("AKIAABCDEFGHIJKLMNOP"); strings.Contains(got, "ABCDEFGHIJ") {
 		t.Errorf("access key id survived: %q", got)
+	}
+	if got := Redact(`token=abc"def; keep=ok`); got != "token=[REDACTED]; keep=ok" {
+		t.Errorf("embedded quote in unquoted value: %q", got)
 	}
 }
 

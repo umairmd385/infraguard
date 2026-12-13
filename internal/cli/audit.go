@@ -18,6 +18,7 @@ import (
 	"example.invalid/infraguard/internal/netguard"
 	"example.invalid/infraguard/internal/output"
 	"example.invalid/infraguard/internal/planner"
+	"example.invalid/infraguard/internal/platform"
 	"example.invalid/infraguard/internal/store"
 )
 
@@ -65,13 +66,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	guard, err := netguard.OpenIn(assessment, root)
 	if err != nil {
 		say("refusing to audit: %s", err)
-		switch {
-		case run.Check() != nil:
-			return ExitUnauthorized
-		case errors.Is(err, store.ErrWrite):
-			return ExitInternal
-		}
-		return ExitUnmet
+		return openFailureCode(run, err)
 	}
 	defer guard.Close()
 	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
@@ -87,9 +82,9 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	during("before-publish", run)
 	got.Aborted = got.Aborted || ctx.Err() != nil || run.Check() != nil
 
-	platform := runtime.GOOS + "/" + runtime.GOARCH
+	plat := reportPlatform(env.System)
 	assemble := func() (findings.Report, engine.Summary) {
-		return engine.Assemble(run, got, Version, platform, start, time.Now())
+		return engine.Assemble(run, got, Version, plat, start, time.Now())
 	}
 	report, summary := assemble()
 	during("publishing", run)
@@ -109,20 +104,17 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 			err = fmt.Errorf("published report does not verify: %s", published.Reason)
 		}
 	}
-	if err == nil {
+	if err == nil && published.Report != nil {
 		p := published.Report
 		summary = engine.Summary{Execution: p.Execution, Outcome: p.Outcome, Coverage: p.Coverage}
 	}
 	policy := report.Policy
 	code := engine.ExitCode(summary, got.Findings, policy, got.Internal)
 
-	printSummary(out, run, summary, got)
+	printSummary(out, run, summary, summaryResults(got, err, published))
 	if err != nil {
 		say("no verified report was written: %s", err)
-		if code == ExitOK {
-			return ExitInternal
-		}
-		return code
+		return ExitInternal
 	}
 	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
 	out.Line("report digest sha256 %s", published.Digest)
@@ -148,7 +140,9 @@ func watchSignals(env Env, cancel context.CancelFunc, say func(string, ...any)) 
 				return
 			case s := <-signals:
 				if first != nil {
-					env.Exit(engine.ExitIncomplete)
+					if env.Exit != nil {
+						env.Exit(engine.ExitIncomplete)
+					}
 					return
 				}
 				first = s
@@ -181,4 +175,37 @@ func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine
 		out.Line("checks %s: %d", key, counts[key])
 	}
 	out.Line("findings: %d, omitted: %d", len(got.Findings), got.Omitted.Findings)
+}
+
+func openFailureCode(run *authz.Run, err error) int {
+	if rerr := run.Check(); rerr != nil {
+		if errors.Is(rerr, authz.ErrInternal) {
+			return ExitInternal
+		}
+		return ExitUnauthorized
+	}
+	if errors.Is(err, store.ErrWrite) || errors.Is(err, store.ErrReplaced) || errors.Is(err, store.ErrRunID) {
+		return ExitInternal
+	}
+	return ExitUnmet
+}
+
+func reportPlatform(sys platform.System) string {
+	goos, goarch := sys.GOOS, sys.GOARCH
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	return goos + "/" + goarch
+}
+
+func summaryResults(got engine.Results, err error, published store.Result) engine.Results {
+	if err == nil && published.Report != nil {
+		got.Checks = published.Report.Checks
+		got.Findings = published.Report.Findings
+		got.Omitted = published.Report.Omitted
+	}
+	return got
 }

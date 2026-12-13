@@ -95,6 +95,10 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		diag.Line(usage)
 		return ExitInvalid
 	}
+	if env.LookupEnv == nil {
+		diag.Line("refusing to start: environment lookup is unavailable")
+		return ExitUnmet
+	}
 	if err := platform.CheckEnv(env.LookupEnv); err != nil {
 		diag.Line("refusing to start: %s", err)
 		return ExitUnmet

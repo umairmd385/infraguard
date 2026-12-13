@@ -70,6 +70,25 @@ func TestOpenDirStaysBoundAfterThePathIsReplaced(t *testing.T) {
 	}
 }
 
+func TestReadAtRejectsTraversalAndAbsolutePaths(t *testing.T) {
+	parent := tempDir(t)
+	write(t, filepath.Join(parent, "secret"), "topsecret", 0o600)
+	d := filepath.Join(parent, "sub")
+	must(t, os.Mkdir(d, 0o700))
+
+	fd, err := OpenDir(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+
+	for _, name := range []string{"../secret", "/etc/passwd", filepath.Join(parent, "secret")} {
+		if got, err := ReadAt(fd, name, 100); err == nil {
+			t.Errorf("ReadAt(%q) succeeded with %q, want rejection", name, got)
+		}
+	}
+}
+
 func TestReadRejectsUnsafeInputs(t *testing.T) { // AT-14
 	d := tempDir(t)
 	good := write(t, filepath.Join(d, "good"), "abc", 0o600)

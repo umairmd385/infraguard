@@ -6,14 +6,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"example.invalid/infraguard/internal/authz"
+	"example.invalid/infraguard/internal/engine"
+	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/output"
 	"example.invalid/infraguard/internal/platform"
+	"example.invalid/infraguard/internal/safefile"
+	"example.invalid/infraguard/internal/store"
 )
 
 const valid = `version: 1
@@ -391,5 +398,162 @@ func TestOutputIsWithheldIfTheRunEndsWhileProducingIt(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestNilLookupEnvFailsClosedWithExitUnmet(t *testing.T) {
+	e := env(nil)
+	e.LookupEnv = nil
+	for _, args := range [][]string{{"version"}, {"help"}, {"doctor"}, {"validate", "--config", "x"}} {
+		code, out, errs := run(e, args...)
+		if code != ExitUnmet || out != "" || strings.Contains(errs, "panic") {
+			t.Errorf("%v: code=%d out=%q errs=%q, want ExitUnmet without panic", args, code, out, errs)
+		}
+	}
+	if code, _, _ := run(e, "bogus"); code != ExitInvalid {
+		t.Errorf("bogus args with nil LookupEnv: code=%d, want ExitInvalid", code)
+	}
+}
+
+func TestWatchSignalsWithNilExitDoesNotPanic(t *testing.T) {
+	sigCh := make(chan os.Signal)
+	e := Env{
+		Signals: func() (<-chan os.Signal, func()) { return sigCh, func() {} },
+		Exit:    nil,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var msgs []string
+	stop := watchSignals(e, cancel, func(format string, args ...any) {
+		msgs = append(msgs, format)
+	})
+	sigCh <- os.Interrupt
+	<-ctx.Done()
+	sigCh <- os.Interrupt
+	stop()
+	if len(msgs) != 1 {
+		t.Errorf("msgs=%v, want 1 cancelling message", msgs)
+	}
+}
+
+type panicAfterClock struct{ authz.Clock }
+
+func (panicAfterClock) After(time.Duration) <-chan time.Time { panic("boom") }
+
+func TestOpenFailureCodeMapping(t *testing.T) {
+	cfg := file(t, valid)
+	live, err := authz.Open(t.Context(), cfg, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(live.Cancel)
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"ErrWrite", store.ErrWrite, ExitInternal},
+		{"wrapped ErrWrite", fmt.Errorf("open: %w", store.ErrWrite), ExitInternal},
+		{"ErrReplaced", store.ErrReplaced, ExitInternal},
+		{"ErrRunID", store.ErrRunID, ExitInternal},
+		{"ErrFilesystem", store.ErrFilesystem, ExitUnmet},
+		{"ErrSpace", store.ErrSpace, ExitUnmet},
+		{"ErrLocked", store.ErrLocked, ExitUnmet},
+		{"ErrLock", store.ErrLock, ExitUnmet},
+		{"safefile.ErrNotFound", safefile.ErrNotFound, ExitUnmet},
+		{"safefile.ErrSymlink", safefile.ErrSymlink, ExitUnmet},
+	} {
+		if got := openFailureCode(live, tc.err); got != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	cancelled, err := authz.Open(t.Context(), cfg, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled.Cancel()
+	if got := openFailureCode(cancelled, store.ErrWrite); got != ExitUnauthorized {
+		t.Errorf("cancelled run: got %d, want %d", got, ExitUnauthorized)
+	}
+
+	panicked, err := authz.Open(t.Context(), cfg, panicAfterClock{authz.SystemClock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(panicked.Cancel)
+	panicked.Watch()
+	if got := openFailureCode(panicked, context.Canceled); got != ExitInternal {
+		t.Errorf("authz.ErrInternal: got %d, want %d", got, ExitInternal)
+	}
+}
+
+func TestReportPlatformFallbackAndSummaryTruncation(t *testing.T) {
+	if got := reportPlatform(platform.System{GOOS: "linux", GOARCH: "arm64"}); got != "linux/arm64" {
+		t.Errorf("explicit platform: got %q", got)
+	}
+	if got := reportPlatform(platform.System{}); got != runtime.GOOS+"/"+runtime.GOARCH {
+		t.Errorf("empty platform fallback: got %q", got)
+	}
+
+	cfg := file(t, valid)
+	live, err := authz.Open(t.Context(), cfg, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(live.Cancel)
+
+	f, err := findings.New(findings.Input{
+		CheckID: "dns.resolution", CheckVersion: "1",
+		Asset: findings.Asset{Kind: "domain", Name: "example.com"},
+		Key:   "k", State: findings.Fail,
+		Severity: "high", Confidence: "high",
+		Title: "finding", Remediation: findings.Remediation{General: "fix"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := engine.Results{
+		Checks: []findings.Check{
+			{ID: "dns.resolution", Version: "1", Target: "example.com", State: findings.Fail,
+				Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
+				Observations: []findings.Observation{{ID: "one", Status: findings.Observed}}},
+		},
+		Findings: []findings.Finding{f},
+	}
+	// Simulate store.summary cutting down an oversized report.
+	published := store.Result{
+		Published: true,
+		Report: &findings.Report{
+			Execution: "incomplete",
+			Outcome:   "findings",
+			Coverage:  findings.Coverage{Status: "insufficient"},
+			Omitted:   findings.Omitted{Findings: 1},
+			Checks:    nil,
+			Findings:  nil,
+		},
+	}
+	p := published.Report
+	summary := engine.Summary{Execution: p.Execution, Outcome: p.Outcome, Coverage: p.Coverage}
+	cfgPolicy := live.Settings().Policy
+	policy := findings.Policy{
+		FailOn:              cfgPolicy.FailOn,
+		FailOnMinConfidence: cfgPolicy.FailOnMinConfidence,
+		MinConclusiveRatio:  cfgPolicy.MinConclusiveRatio,
+	}
+	code := engine.ExitCode(summary, got.Findings, policy, got.Internal)
+	if code != engine.ExitFindings {
+		t.Fatalf("exit code = %d, want %d", code, engine.ExitFindings)
+	}
+
+	var buf bytes.Buffer
+	printSummary(output.New(&buf), live, summary, summaryResults(got, nil, published))
+	out := buf.String()
+	if !strings.Contains(out, "findings: 0, omitted: 1") {
+		t.Errorf("summary did not print post-truncation findings/omitted counts:\n%s", out)
+	}
+	if strings.Contains(out, "checks FAIL:") {
+		t.Errorf("summary printed pre-truncation check counts:\n%s", out)
 	}
 }

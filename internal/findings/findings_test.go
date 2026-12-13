@@ -579,16 +579,62 @@ func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
 		t.Errorf("newer minor refused: %v", err)
 	}
 	for name, doc := range map[string]string{
-		"newer major": strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"2.0"`, 1),
-		"older major": strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"0.9"`, 1),
-		"no version":  strings.Replace(s, `"schema_version":"1.2",`, "", 1),
-		"garbage":     "{",
-		"two values":  s + s,
-		"too large":   s + strings.Repeat(" ", MaxReport),
+		"newer major":  strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"2.0"`, 1),
+		"older major":  strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"0.9"`, 1),
+		"no version":   strings.Replace(s, `"schema_version":"1.2",`, "", 1),
+		"empty":        strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":""`, 1),
+		"non-numeric":  strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1.foo"`, 1),
+		"trailing dot": strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1."`, 1),
+		"three parts":  strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1.2.3"`, 1),
+		"negative":     strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1.-1"`, 1),
+		"plus sign":    strings.Replace(s, `"schema_version":"1.2"`, `"schema_version":"1.+2"`, 1),
+		"garbage":      "{",
+		"two values":   s + s,
+		"too large":    s + strings.Repeat(" ", MaxReport),
 	} {
 		if _, err := Decode([]byte(doc)); !errors.Is(err, ErrReport) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestDecodeSchemaVersions(t *testing.T) {
+	// 1.0: no trust snapshot, no 1.2 observation fields.
+	r10 := valid(t)
+	r10.SchemaVersion, r10.TrustStore, r10.TrustStoreSHA256 = "1.0", "", ""
+	r10.Checks[0].Completeness, r10.Checks[0].Observations, r10.Checks[0].EndpointCoverage = "", nil, ""
+	d10, err := json.Marshal(r10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(d10); err != nil || got.SchemaVersion != "1.0" {
+		t.Errorf("1.0: got %q, %v", got.SchemaVersion, err)
+	}
+
+	// 1.1: trust snapshot required, no 1.2 observation fields.
+	r11 := valid(t)
+	r11.SchemaVersion = "1.1"
+	r11.Checks[0].Completeness, r11.Checks[0].Observations, r11.Checks[0].EndpointCoverage = "", nil, ""
+	d11, err := json.Marshal(r11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(d11); err != nil || got.SchemaVersion != "1.1" {
+		t.Errorf("1.1: got %q, %v", got.SchemaVersion, err)
+	}
+
+	// 1.2 and valid future 1.3.
+	r12 := valid(t)
+	d12, err := json.Marshal(r12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(d12); err != nil || got.SchemaVersion != "1.2" {
+		t.Errorf("1.2: got %q, %v", got.SchemaVersion, err)
+	}
+	d13 := strings.Replace(string(d12), `"schema_version":"1.2"`, `"schema_version":"1.3"`, 1)
+	if got, err := Decode([]byte(d13)); err != nil || got.SchemaVersion != "1.3" {
+		t.Errorf("1.3: got %q, %v", got.SchemaVersion, err)
 	}
 }
 
@@ -667,18 +713,42 @@ func TestEmbeddedEvidenceTotalIsBounded(t *testing.T) {
 	for i := range 900 {
 		f := heavy(t, i)
 		r.Findings = append(r.Findings, f)
-		r.Checks = append(r.Checks, Check{ID: f.CheckID, Version: "1", Target: f.Asset.Name, State: Warning})
+		r.Checks = append(r.Checks, Check{
+			ID:               f.CheckID,
+			Version:          "1",
+			Target:           f.Asset.Name,
+			State:            Warning,
+			Completeness:     Complete,
+			EndpointCoverage: Unverified,
+			Observations:     []Observation{{ID: "one", Status: Observed}},
+		})
 	}
 	r.Checks = dedupe(r.Checks)
 	r.Coverage = Coverage{Status: "sufficient", Conclusive: len(r.Checks), Applicable: len(r.Checks), Ratio: 1}
 	within := r
 	within.Findings = r.Findings[:100]
+	within.Checks = checksForFindings(r.Checks, within.Findings)
+	within.Coverage = Coverage{Status: "sufficient", Conclusive: len(within.Checks), Applicable: len(within.Checks), Ratio: 1}
 	if err := within.Validate(); err != nil {
 		t.Fatalf("setup: the report must be valid below the limit: %v", err)
 	}
 	if err := r.Validate(); !errors.Is(err, ErrReport) {
 		t.Errorf("report over the evidence total accepted: %v", err)
 	}
+}
+
+func checksForFindings(checks []Check, found []Finding) []Check {
+	have := map[string]bool{}
+	for _, f := range found {
+		have[f.CheckID+"\x00"+f.Asset.Name] = true
+	}
+	var out []Check
+	for _, c := range checks {
+		if have[c.ID+"\x00"+c.Target] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func dedupe(in []Check) []Check {

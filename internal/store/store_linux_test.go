@@ -24,6 +24,7 @@ import (
 
 	"example.invalid/infraguard/internal/audit"
 	"example.invalid/infraguard/internal/findings"
+	"example.invalid/infraguard/internal/safefile"
 )
 
 func now() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) }
@@ -1170,5 +1171,270 @@ func TestCancelledPartialWriteAllowsAnAbortedRetryWithTrueAccounting(t *testing.
 				t.Errorf("%s at %s: not published: %q", kind, stage, res.Reason)
 			}
 		}
+	}
+}
+
+func encodedReportLen(r *Run, rep findings.Report) (int64, error) {
+	probe := scrub(rep)
+	seq, head := r.ledger.Head()
+	probe.AuditHead = findings.AuditHead{Seq: seq, Hash: head}
+	body, err := json.Marshal(probe)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(body)), nil
+}
+
+func dirBytes(t *testing.T, dir string) int64 {
+	t.Helper()
+	var total int64
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		must(t, err)
+		total += info.Size()
+	}
+	return total
+}
+
+func TestPublishReclaimsReserveForDiskBudget(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	rep := report(id('a'))
+	bodyLen, err := encodedReportLen(r, rep)
+	must(t, err)
+	// Fits only after reclaiming the 1 MiB .reserve allocation, with full room
+	// for both trailing audit records (2 * audit.MaxLine).
+	r.limits.disk = r.diskUsed() - reserveSize + bodyLen + 2*audit.MaxLine
+	if r.diskUsed()+bodyLen+2*audit.MaxLine <= r.limits.disk {
+		t.Fatalf("test setup error: report already fits without reclaiming .reserve")
+	}
+	if _, err := r.Publish(rep); err != nil {
+		t.Fatalf("Publish failed despite reclaiming .reserve: %v", err)
+	}
+	if r.reserved {
+		t.Error("r.reserved remained true after reclaiming .reserve")
+	}
+	if r.diskUsed() > r.limits.disk {
+		t.Errorf("diskUsed %d exceeded limit %d", r.diskUsed(), r.limits.disk)
+	}
+	must(t, r.Close())
+	if res := inspect(t, root, id('a')); !res.Succeeded() {
+		t.Fatalf("published run failed inspection: %+v", res)
+	}
+
+	// If .reserve cannot be unlinked under a tight budget that depends on freeing
+	// it, Publish must refuse with ErrBudget before creating partial/report files.
+	r2 := create(t, root, id('b'))
+	rep2 := report(id('b'))
+	bodyLen2, err := encodedReportLen(r2, rep2)
+	must(t, err)
+	r2.limits.disk = r2.diskUsed() - reserveSize + bodyLen2 + 2*audit.MaxLine
+	oldUnlink := unlinkAt
+	unlinkAt = func(int, string) error { return unix.EIO }
+	t.Cleanup(func() { unlinkAt = oldUnlink })
+	if _, err := r2.Publish(rep2); !errors.Is(err, ErrBudget) {
+		t.Fatalf("Publish with failed .reserve unlink: got %v, want ErrBudget", err)
+	}
+	unlinkAt = oldUnlink
+	if !r2.reserved {
+		t.Error("r2.reserved cleared despite unlinkAt returning EIO")
+	}
+	for _, name := range []string{partialName, reportName} {
+		if _, err := os.Stat(filepath.Join(root, id('b'), name)); err == nil {
+			t.Errorf("%s created despite ErrBudget", name)
+		}
+	}
+}
+
+func TestPublishRefusesBudgetExceededBeforeWritingReport(t *testing.T) {
+	t.Run("over budget even with reserve reclaimed", func(t *testing.T) {
+		root := rootDir(t)
+		r := create(t, root, id('a'))
+		rep := report(id('a'))
+		bodyLen, err := encodedReportLen(r, rep)
+		must(t, err)
+		// One byte short of bodyLen + 2*audit.MaxLine even after freeing .reserve.
+		r.limits.disk = r.diskUsed() - reserveSize + bodyLen + 2*audit.MaxLine - 1
+		if _, err := r.Publish(rep); !errors.Is(err, ErrBudget) {
+			t.Fatalf("Publish: got %v, want ErrBudget", err)
+		}
+		if !r.reserved {
+			t.Error(".reserve accounting was released despite pre-check ErrBudget refusal")
+		}
+		if _, err := os.Stat(filepath.Join(root, id('a'), reserveName)); err != nil {
+			t.Errorf(".reserve should not be unlinked on pre-check ErrBudget refusal: %v", err)
+		}
+		for _, name := range []string{partialName, reportName} {
+			if _, err := os.Stat(filepath.Join(root, id('a'), name)); err == nil {
+				t.Errorf("%s left on disk after ErrBudget refusal", name)
+			}
+		}
+	})
+
+	t.Run("trailing audit allowance missing does not leave orphaned report.json", func(t *testing.T) {
+		root := rootDir(t)
+		r := create(t, root, id('b'))
+		must(t, unix.Unlinkat(int(r.dir.Fd()), reserveName, 0))
+		r.reserved = false
+		rep := report(id('b'))
+		bodyLen, err := encodedReportLen(r, rep)
+		must(t, err)
+		// Fits bodyLen + one audit.MaxLine (so report-publishing + rename would have
+		// occurred without the 2*audit.MaxLine pre-check), but cannot fit run-end.
+		r.limits.disk = r.diskUsed() + bodyLen + audit.MaxLine
+		if _, err := r.Publish(rep); !errors.Is(err, ErrBudget) {
+			t.Fatalf("Publish: got %v, want ErrBudget", err)
+		}
+		for _, name := range []string{partialName, reportName} {
+			if _, err := os.Stat(filepath.Join(root, id('b'), name)); err == nil {
+				t.Errorf("%s created/left orphaned despite ErrBudget", name)
+			}
+		}
+	})
+}
+
+func TestPublishAbandonUnchargesWrittenAfterWrittenCharged(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, r *Run){
+		"report-publishing write fails": func(t *testing.T, _ *Run) {
+			oldCrash, oldWrite := crash, writeFile
+			t.Cleanup(func() { crash, writeFile = oldCrash, oldWrite })
+			armed := false
+			crash = func(stage string) {
+				if stage == "written-charged" {
+					armed = true
+				}
+			}
+			writeFile = func(f *os.File, p []byte) (int, error) {
+				if armed && filepath.Base(f.Name()) == auditName {
+					return 0, unix.EIO
+				}
+				return oldWrite(f, p)
+			}
+		},
+		"rename fails": func(t *testing.T, _ *Run) {
+			oldRename := renameNoReplace
+			t.Cleanup(func() { renameNoReplace = oldRename })
+			renameNoReplace = func(int, string, string) error { return unix.EIO }
+		},
+		"run failed before cutoff": func(t *testing.T, r *Run) {
+			oldCrash := crash
+			t.Cleanup(func() { crash = oldCrash })
+			crash = func(stage string) {
+				if stage == "written-charged" {
+					r.fail(ErrWrite)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := rootDir(t)
+			r := create(t, root, id('a'))
+			must(t, r.AddEvidence(evidence(t, "v=spf1 -all")))
+			baselineWritten := r.written
+			setup(t, r)
+
+			if _, err := r.Publish(report(id('a'))); err == nil {
+				t.Fatal("Publish unexpectedly succeeded")
+			}
+			if _, err := os.Stat(filepath.Join(root, id('a'), partialName)); err == nil {
+				t.Errorf("%s remained after abandon", partialName)
+			}
+			if r.written != baselineWritten {
+				t.Errorf("r.written = %d after abandon, want %d", r.written, baselineWritten)
+			}
+			if gap := dirBytes(t, filepath.Join(root, id('a'))) - r.diskUsed(); gap != 0 {
+				t.Errorf("disk accounting gap = %d bytes, want 0", gap)
+			}
+		})
+	}
+
+	// Failure before written-charged must not underflow r.written.
+	root := rootDir(t)
+	r := create(t, root, id('b'))
+	must(t, r.AddEvidence(evidence(t, "v=spf1 -all")))
+	baselineWritten := r.written
+	oldWrite := writeFile
+	t.Cleanup(func() { writeFile = oldWrite })
+	writeFile = func(f *os.File, p []byte) (int, error) {
+		if filepath.Base(f.Name()) == partialName {
+			return 0, unix.EIO
+		}
+		return oldWrite(f, p)
+	}
+	if _, err := r.Publish(report(id('b'))); err == nil {
+		t.Fatal("Publish unexpectedly succeeded")
+	}
+	if r.written != baselineWritten {
+		t.Errorf("r.written = %d after pre-charge abandon, want %d", r.written, baselineWritten)
+	}
+}
+
+func TestInspectPreservesOpenDirErrors(t *testing.T) {
+	t.Run("ErrNotFound", func(t *testing.T) {
+		root := rootDir(t)
+		must(t, os.Mkdir(root, 0o700))
+		if _, err := Inspect(root, id('a')); !errors.Is(err, safefile.ErrNotFound) {
+			t.Fatalf("got %v, want safefile.ErrNotFound", err)
+		}
+	})
+
+	t.Run("ErrSymlink", func(t *testing.T) {
+		root := rootDir(t)
+		must(t, os.Mkdir(root, 0o700))
+		target := filepath.Join(filepath.Dir(root), "target")
+		must(t, os.Mkdir(target, 0o700))
+		must(t, os.Symlink(target, filepath.Join(root, id('a'))))
+		if _, err := Inspect(root, id('a')); !errors.Is(err, safefile.ErrSymlink) {
+			t.Fatalf("got %v, want safefile.ErrSymlink", err)
+		}
+	})
+
+	t.Run("ErrUntrustedDir", func(t *testing.T) {
+		root := rootDir(t)
+		must(t, os.Mkdir(root, 0o700))
+		dir := filepath.Join(root, id('a'))
+		must(t, os.Mkdir(dir, 0o700))
+		must(t, os.Chmod(dir, 0o777))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		if _, err := Inspect(root, id('a')); !errors.Is(err, safefile.ErrUntrustedDir) {
+			t.Fatalf("got %v, want safefile.ErrUntrustedDir", err)
+		}
+	})
+
+	t.Run("ErrNotDirectory", func(t *testing.T) {
+		root := rootDir(t)
+		must(t, os.Mkdir(root, 0o700))
+		must(t, os.WriteFile(filepath.Join(root, id('a')), []byte("x"), 0o600))
+		if _, err := Inspect(root, id('a')); !errors.Is(err, safefile.ErrNotDirectory) {
+			t.Fatalf("got %v, want safefile.ErrNotDirectory", err)
+		}
+	})
+}
+
+func TestOmittedEvidenceReportsOmittedCount(t *testing.T) {
+	root := rootDir(t)
+	r := create(t, root, id('a'))
+	r.limits.evidence = 10
+	if got := r.OmittedEvidence(); got != 0 {
+		t.Fatalf("initial OmittedEvidence = %d, want 0", got)
+	}
+	for want := 1; want <= 2; want++ {
+		if err := r.AddEvidence(evidence(t, strings.Repeat("v", 50))); !errors.Is(err, ErrEvidenceLimit) {
+			t.Fatalf("AddEvidence #%d: got %v, want ErrEvidenceLimit", want, err)
+		}
+		if got := r.OmittedEvidence(); got != want {
+			t.Fatalf("OmittedEvidence after #%d = %d, want %d", want, got, want)
+		}
+	}
+	rep := report(id('a'))
+	rep.Omitted.Evidence = 1
+	if _, err := r.Publish(rep); !errors.Is(err, findings.ErrReport) {
+		t.Fatalf("Publish with underreported omitted count: got %v, want findings.ErrReport", err)
+	}
+	rep.Execution, rep.Outcome, rep.Omitted.Evidence = "incomplete", "undetermined", r.OmittedEvidence()
+	if _, err := r.Publish(rep); err != nil {
+		t.Fatalf("Publish with matching omitted count: %v", err)
 	}
 }

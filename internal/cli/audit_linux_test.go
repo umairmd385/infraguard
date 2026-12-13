@@ -174,3 +174,67 @@ func TestCancellationDuringPublicationIsAborted(t *testing.T) {
 		}
 	}
 }
+
+// H1: a publication or inspect failure must always exit ExitInternal (1),
+// even when the run itself produced ExitIncomplete (4) or ExitFindings (5).
+func TestPublishFailureOverridesNonZeroExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   stub
+	}{
+		{
+			name: "code 4 incomplete",
+			fn:   func(context.Context) (engine.Result, error) { return engine.Result{}, os.ErrInvalid },
+		},
+		{
+			name: "code 5 findings",
+			fn: func(context.Context) (engine.Result, error) {
+				f, err := findings.New(findings.Input{
+					CheckID: "dns.resolution", CheckVersion: "1",
+					Asset: findings.Asset{Kind: "domain", Name: "example.com"},
+					Key:   "k", State: findings.Fail,
+					Severity: "high", Confidence: "high",
+					Title: "finding", Remediation: findings.Remediation{General: "fix"},
+				})
+				if err != nil {
+					return engine.Result{}, err
+				}
+				return engine.Result{State: findings.Fail, Findings: []findings.Finding{f}}, nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := file(t, valid+"dns: {resolver: \"192.0.2.1:53\"}\n")
+			useChecks(t, tc.fn)
+			during = func(stage string, r *authz.Run) {
+				if stage != "publishing" {
+					return
+				}
+				// Removing audit.jsonl makes guard.Publish fail with store.ErrReplaced.
+				if err := os.Remove(filepath.Join(filepath.Dir(config), "reports", r.RunID(), "audit.jsonl")); err != nil {
+					t.Error(err)
+				}
+			}
+			code, _, errs := run(env(nil), "audit", "--config", config)
+			if strings.Contains(errs, store.ErrFilesystem.Error()) {
+				t.Skip("no qualified filesystem here")
+			}
+			if code != ExitInternal || !strings.Contains(errs, "no verified report was written") {
+				t.Errorf("exit %d, want %d; errs=%s", code, ExitInternal, errs)
+			}
+		})
+	}
+}
+
+// L13: report.Platform comes from env.System, not runtime.GOOS/GOARCH directly.
+func TestAuditUsesEnvSystemPlatform(t *testing.T) {
+	useChecks(t, passes)
+	config := file(t, valid+"dns: {resolver: \"192.0.2.1:53\"}\n")
+	e := env(nil)
+	e.System.GOOS, e.System.GOARCH = "linux", "arm64"
+	code, _, errs := run(e, "audit", "--config", config)
+	got := stored(t, config, errs)
+	if code != ExitOK || got.Platform != "linux/arm64" {
+		t.Errorf("code=%d platform=%q errs=%s", code, got.Platform, errs)
+	}
+}

@@ -233,6 +233,43 @@ func TestScopeRules(t *testing.T) {
 	})
 }
 
+func TestPrivateRangeSizeAndDirectoryPaths(t *testing.T) {
+	// L01: CGNAT 100.64.0.0/10 is private (not capped at /24); loopback 127.0.0.0/8 is not private.
+	cgnatPrivate := strings.Replace(with("network: public", "network: private"), "domains: [example.com]", "cidrs: [100.64.0.0/23]", 1)
+	cgnatPrivate = strings.Replace(cgnatPrivate, "network: private\n", "network: private\n  max_targets: 1000\n", 1) +
+		"authorization: {grants_file: grants.yaml, grant_id: GR-1}\n"
+	cgnatPublic := strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: [100.64.0.0/23]", 1)
+	expect(t, OK, map[string]string{
+		"cgnat private /23": cgnatPrivate,
+		"cgnat public /23":  cgnatPublic,
+	})
+
+	loopback23 := strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: [127.0.0.0/23]", 1)
+	loopback8 := strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: [127.0.0.0/8]", 1)
+	for name, doc := range map[string]string{
+		"loopback /23": loopback23,
+		"loopback /8":  loopback8,
+	} {
+		kind, err := kindOf(t, doc)
+		if kind != Invalid || !strings.Contains(err.Error(), "larger than /24") {
+			t.Errorf("%s: kind=%v err=%v, want Invalid (> /24)", name, kind, err)
+		}
+	}
+	cgnat10 := strings.Replace(assess("max_targets: 1000"), "domains: [example.com]", "cidrs: [100.64.0.0/10]", 1)
+	if kind, err := kindOf(t, cgnat10); kind != Invalid || strings.Contains(err.Error(), "larger than /24") {
+		t.Errorf("cgnat /10: kind=%v err=%v, want max_targets error", kind, err)
+	}
+
+	// L02: directory-only relative paths in authorization.grants_file are Invalid (exit 2), not Unauthorized (exit 3).
+	priv := with("network: public", "network: private")
+	for _, p := range []string{".", "./", "./.", "grants/", "grants/."} {
+		doc := priv + "authorization: {grants_file: '" + p + "', grant_id: G1}\n"
+		if kind, err := kindOf(t, doc); kind != Invalid {
+			t.Errorf("grants_file=%q: kind=%v (%v), want Invalid", p, kind, err)
+		}
+	}
+}
+
 func TestLimitsAcceptMaximumAndRejectBeyond(t *testing.T) { // RESOURCE-LIMITS
 	for key, v := range map[string][2]string{
 		"concurrency": {"10", "11"}, "tcp_per_second": {"20", "21"},

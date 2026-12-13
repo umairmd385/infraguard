@@ -112,6 +112,44 @@ func TestPlanForNoRunOrAnEndedRunIsEmpty(t *testing.T) {
 	}
 }
 
+func TestBuildConcurrentCancelNeverProducesHalfPlan(t *testing.T) {
+	// Deterministic check: ending the run between Domains() and CIDRs().
+	r := load(t, body)
+	old := beforeCIDRs
+	t.Cleanup(func() { beforeCIDRs = old })
+	beforeCIDRs = r.Cancel
+	p := Build(r)
+	beforeCIDRs = old
+	if len(p.Checks) != 0 || !slices.Contains(p.Blockers, "no authorized run: nothing is planned") {
+		t.Fatalf("ended mid-Build: checks=%d blockers=%v", len(p.Checks), p.Blockers)
+	}
+
+	// Concurrent stress check.
+	for range 50 {
+		r := load(t, body)
+		start := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			<-start
+			r.Cancel()
+		}()
+		close(start)
+		p := Build(r)
+		<-done
+
+		if len(p.Checks) == 0 {
+			if !slices.Contains(p.Blockers, "no authorized run: nothing is planned") {
+				t.Fatalf("empty plan missing no-authorized-run blocker: %+v", p)
+			}
+			continue
+		}
+		if len(p.Checks) != 22 || !slices.Contains(p.Blockers, "no checks are defined for address ranges yet: 10.0.0.0/30") {
+			t.Fatalf("half-populated plan: checks=%d blockers=%v", len(p.Checks), p.Blockers)
+		}
+	}
+}
+
 // P1: the planner reports as blocked every public-run range in which any address
 // is one the guard would refuse, not only private and loopback space.
 func TestPlanBlocksEveryRangeTheGuardWouldRefuse(t *testing.T) {

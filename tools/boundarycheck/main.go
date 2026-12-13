@@ -113,12 +113,20 @@ func main() {
 	fmt.Printf("boundarycheck: %d check package(s) under %s, every build variant read\n", n, c.CheckDir)
 }
 
+type pendingViolation struct {
+	rel string
+	msg string
+}
+
 type checker struct {
-	c        config
-	fset     *token.FileSet
-	out      []string
-	literals int            // Guard literals found in the constructor
-	hooks    map[string]int // hook declarations found
+	c                   config
+	fset                *token.FileSet
+	out                 []string
+	literals            int            // Guard literals found in the constructor
+	hooks               map[string]int // hook declarations found
+	closure             map[string][]string
+	typeChecked         map[string]bool
+	pendingChecksWrites []pendingViolation
 
 	checkCount int // check packages found
 }
@@ -126,7 +134,7 @@ type checker struct {
 // Check returns every violation found under root, sorted. An error means the
 // source inventory could not be completed; that is never a pass.
 func Check(root string, c config) ([]string, error) {
-	k := &checker{c: c, fset: token.NewFileSet(), hooks: map[string]int{}}
+	k := &checker{c: c, fset: token.NewFileSet(), hooks: map[string]int{}, typeChecked: map[string]bool{}}
 	dirs, files, err := goSources(root)
 	if err != nil {
 		return nil, err
@@ -184,6 +192,14 @@ func Check(root string, c config) ([]string, error) {
 	if err := k.checkPackages(root); err != nil {
 		return nil, err
 	}
+	if err := k.checkTypes(root, dirs); err != nil {
+		return nil, err
+	}
+	for _, p := range k.pendingChecksWrites {
+		if !k.typeChecked[p.rel] {
+			k.out = append(k.out, p.msg)
+		}
+	}
 	sort.Strings(k.out)
 	return slices.Compact(k.out), nil
 }
@@ -198,10 +214,25 @@ func (k *checker) report(n ast.Node, rel, format string, args ...any) {
 }
 
 func (k *checker) inspect(af *ast.File, rel string) {
+	osNames := map[string]bool{}
+	dotOS := false
 	for _, im := range af.Imports {
 		p, _ := strconv.Unquote(im.Path.Value)
 		if slices.Contains(k.c.ForbiddenImports, p) {
 			k.report(im, rel, "production code imports %s", p)
+		}
+		if p == "os" {
+			name := "os"
+			if im.Name != nil {
+				name = im.Name.Name
+			}
+			switch name {
+			case ".":
+				dotOS = true
+			case "_":
+			default:
+				osNames[name] = true
+			}
 		}
 	}
 	guard := strings.HasPrefix(rel, k.c.GuardDir+"/")
@@ -212,7 +243,7 @@ func (k *checker) inspect(af *ast.File, rel string) {
 				k.report(d, rel, "fixture-named function %s in production code", d.Name.Name)
 			}
 			constructor := guard && d.Recv == nil && d.Name.Name == k.c.Constructor
-			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, constructor); return true })
+			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, constructor, osNames, dotOS); return true })
 		case *ast.GenDecl:
 			for _, s := range d.Specs {
 				switch s := s.(type) {
@@ -234,7 +265,7 @@ func (k *checker) inspect(af *ast.File, rel string) {
 					}
 				}
 			}
-			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, false); return true })
+			ast.Inspect(d, func(n ast.Node) bool { k.walk(n, rel, guard, false, osNames, dotOS); return true })
 		}
 	}
 	if guard {
@@ -262,11 +293,40 @@ func inert(e ast.Expr) bool {
 var envCalls = map[string]bool{"Getenv": true, "LookupEnv": true, "Environ": true, "ExpandEnv": true, "Expand": true}
 
 func (k *checker) isGuard(e ast.Expr) bool {
-	id, ok := e.(*ast.Ident)
+	id, ok := ast.Unparen(e).(*ast.Ident)
 	return ok && id.Name == k.c.GuardType
 }
 
-func (k *checker) walk(n ast.Node, rel string, guard, constructor bool) {
+func (k *checker) walk(n ast.Node, rel string, guard, constructor bool, osNames map[string]bool, dotOS bool) {
+	checkWritten := func(e ast.Expr, isDefine bool) {
+		for cur := ast.Unparen(e); cur != nil; {
+			switch l := cur.(type) {
+			case *ast.Ident:
+				if !isDefine && slices.Contains(k.c.Hooks, l.Name) {
+					k.report(n, rel, "production code assigns the test hook %s", l.Name)
+				}
+				return
+			case *ast.SelectorExpr:
+				if guard && slices.Contains(k.c.OverrideFields, l.Sel.Name) {
+					k.report(n, rel, "production code assigns the sensitive field %s; only the constructor's literal may set it", l.Sel.Name)
+					return
+				}
+				cur = l.X
+			case *ast.ParenExpr:
+				cur = l.X
+			case *ast.StarExpr:
+				cur = l.X
+			case *ast.IndexExpr:
+				cur = l.X
+			case *ast.SliceExpr:
+				cur = l.X
+			case *ast.TypeAssertExpr:
+				cur = l.X
+			default:
+				return
+			}
+		}
+	}
 	switch n := n.(type) {
 	case *ast.BasicLit:
 		if n.Kind == token.STRING {
@@ -278,29 +338,40 @@ func (k *checker) walk(n ast.Node, rel string, guard, constructor bool) {
 			}
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "os" && envCalls[n.Sel.Name] && !slices.Contains(k.c.EnvAllowed, rel) {
+		if pkg, ok := ast.Unparen(n.X).(*ast.Ident); ok && osNames[pkg.Name] && envCalls[n.Sel.Name] && !slices.Contains(k.c.EnvAllowed, rel) {
 			k.report(n, rel, "environment read os.%s outside the approved files", n.Sel.Name)
+		}
+	case *ast.Ident:
+		if dotOS && envCalls[n.Name] && !slices.Contains(k.c.EnvAllowed, rel) {
+			k.report(n, rel, "environment read os.%s outside the approved files", n.Name)
 		}
 	case *ast.AssignStmt:
 		for _, l := range n.Lhs {
-			switch l := l.(type) {
-			case *ast.Ident:
-				if n.Tok != token.DEFINE && slices.Contains(k.c.Hooks, l.Name) {
-					k.report(n, rel, "production code assigns the test hook %s", l.Name)
-				}
-			case *ast.SelectorExpr:
-				if guard && slices.Contains(k.c.OverrideFields, l.Sel.Name) {
-					k.report(n, rel, "production code assigns the sensitive field %s; only the constructor's literal may set it", l.Sel.Name)
-				}
-			}
+			checkWritten(l, n.Tok == token.DEFINE)
+		}
+	case *ast.RangeStmt:
+		if n.Tok == token.ASSIGN {
+			checkWritten(n.Key, false)
+			checkWritten(n.Value, false)
+		}
+	case *ast.IncDecStmt:
+		checkWritten(n.X, false)
+	case *ast.UnaryExpr:
+		if n.Op == token.AND {
+			checkWritten(n.X, false)
 		}
 	case *ast.CompositeLit:
 		if guard && !constructor && k.isGuard(n.Type) {
 			k.report(n, rel, "a %s is built outside the constructor %s", k.c.GuardType, k.c.Constructor)
 		}
 	case *ast.CallExpr:
-		if f, ok := n.Fun.(*ast.Ident); ok && guard && f.Name == "new" && len(n.Args) == 1 && k.isGuard(n.Args[0]) {
-			k.report(n, rel, "a %s is built outside the constructor %s", k.c.GuardType, k.c.Constructor)
+		if f, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+			if guard && !constructor && f.Name == "new" && len(n.Args) == 1 && k.isGuard(n.Args[0]) {
+				k.report(n, rel, "a %s is built outside the constructor %s", k.c.GuardType, k.c.Constructor)
+			}
+			if len(n.Args) > 0 && (f.Name == "copy" || f.Name == "delete" || f.Name == "clear" || f.Name == "append") {
+				checkWritten(n.Args[0], false)
+			}
 		}
 	case *ast.ValueSpec:
 		if guard && n.Type != nil && k.isGuard(n.Type) {
@@ -320,11 +391,27 @@ func (k *checker) constructor(fn *ast.FuncDecl, rel string) {
 	if !run {
 		k.report(fn, rel, "the constructor does not receive the authorised run as %q", k.c.RunParameter)
 	}
+	if fn.Body == nil {
+		return
+	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, name := range n.Names {
+				if name.Name == k.c.RunParameter {
+					k.report(n, rel, "the constructor replaces the authorised run")
+				}
+				if name.Name == k.c.ResolverVar {
+					if i >= len(n.Values) {
+						k.report(n, rel, "the resolver is not initialized from the validated configuration path")
+					} else if got := types.ExprString(n.Values[i]); !slices.Contains(k.c.ResolverSources, got) {
+						k.report(n, rel, "the resolver is taken from %s, not from the validated configuration path", got)
+					}
+				}
+			}
 		case *ast.AssignStmt:
 			for i, l := range n.Lhs {
-				id, ok := l.(*ast.Ident)
+				id, ok := ast.Unparen(l).(*ast.Ident)
 				if !ok {
 					continue
 				}
@@ -335,6 +422,28 @@ func (k *checker) constructor(fn *ast.FuncDecl, rel string) {
 					rhs := n.Rhs[min(i, len(n.Rhs)-1)]
 					if got := types.ExprString(rhs); !slices.Contains(k.c.ResolverSources, got) {
 						k.report(n, rel, "the resolver is taken from %s, not from the validated configuration path", got)
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{n.Key, n.Value} {
+				if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+					if id.Name == k.c.RunParameter {
+						k.report(n, rel, "the constructor replaces the authorised run")
+					}
+					if id.Name == k.c.ResolverVar {
+						k.report(n, rel, "the resolver is taken from range, not from the validated configuration path")
+					}
+				}
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				if id, ok := unwrapWritable(n.X).(*ast.Ident); ok {
+					if id.Name == k.c.RunParameter {
+						k.report(n, rel, "the constructor replaces the authorised run")
+					}
+					if id.Name == k.c.ResolverVar {
+						k.report(n, rel, "the resolver may not have its address taken")
 					}
 				}
 			}
@@ -486,19 +595,7 @@ func goSources(root string) (dirs, files []string, err error) {
 // buildFiles returns the non-test files of dir that the pinned toolchain builds
 // for a target.
 func buildFiles(dir string, t target, cgo bool, tag string) ([]string, error) {
-	ctx := build.Default // keeps the toolchain's release tags
-	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = t.goos, t.goarch, cgo, nil
-	if tag != "" {
-		ctx.BuildTags = []string{tag}
-	}
-	// tool tags are per architecture: its default feature level and the experiments
-	tools := map[string]string{"amd64": "amd64.v1", "arm64": "arm64.v8.0"}
-	ctx.ToolTags = []string{tools[t.goarch]}
-	for _, x := range build.Default.ToolTags {
-		if strings.HasPrefix(x, "goexperiment.") {
-			ctx.ToolTags = append(ctx.ToolTags, x)
-		}
-	}
+	ctx := targetContext(t, cgo, tag)
 	p, err := ctx.ImportDir(dir, 0)
 	var none *build.NoGoError
 	if err != nil && !errors.As(err, &none) {

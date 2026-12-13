@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/token"
 	"go/types"
 	"path"
 	"slices"
@@ -31,16 +32,24 @@ func (b *boundary) placement() error {
 		if err != nil {
 			return err
 		}
-		contractName := ""
+		contractNames := map[string]bool{}
+		dotEngine := false
 		for _, im := range f.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
 			if !inside && (p == namespace || strings.HasPrefix(p, namespace+"/")) {
 				b.k.out = append(b.k.out, fmt.Sprintf("%s: links the check package %q; no build may yet", rel, p))
 			}
 			if p == contract {
-				contractName = path.Base(p)
+				name := path.Base(p)
 				if im.Name != nil {
-					contractName = im.Name.Name
+					name = im.Name.Name
+				}
+				switch name {
+				case ".":
+					dotEngine = true
+				case "_":
+				default:
+					contractNames[name] = true
 				}
 			}
 		}
@@ -48,11 +57,15 @@ func (b *boundary) placement() error {
 		// the package that embeds it.
 		embeds := func(fields *ast.FieldList) {
 			for _, field := range fields.List {
-				s, ok := field.Type.(*ast.SelectorExpr)
-				if len(field.Names) != 0 || !ok || s.Sel.Name != "Check" {
+				if len(field.Names) != 0 {
 					continue
 				}
-				if id, ok := s.X.(*ast.Ident); ok && contractName != "" && id.Name == contractName {
+				ft := ast.Unparen(field.Type)
+				if s, ok := ft.(*ast.SelectorExpr); ok && s.Sel.Name == "Check" {
+					if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && contractNames[id.Name] {
+						b.k.out = append(b.k.out, rel+": embeds the check contract")
+					}
+				} else if id, ok := ft.(*ast.Ident); ok && dotEngine && id.Name == "Check" {
 					b.k.out = append(b.k.out, rel+": embeds the check contract")
 				}
 			}
@@ -67,8 +80,8 @@ func (b *boundary) placement() error {
 			return true
 		})
 		fixture := slices.Contains(b.k.c.ApprovedFixtures, rel)
-		if contractName != "" && dir != c.ContractDir && !fixture {
-			b.suppliesChecks(f, rel, contractName)
+		if (len(contractNames) > 0 || dotEngine) && dir != c.ContractDir && !fixture {
+			b.suppliesChecks(f, rel, contractNames, dotEngine)
 		}
 		if inside || fixture {
 			continue
@@ -82,6 +95,9 @@ func (b *boundary) placement() error {
 			for {
 				switch x := t.(type) {
 				case *ast.StarExpr:
+					t = x.X
+					continue
+				case *ast.ParenExpr:
 					t = x.X
 					continue
 				case *ast.IndexExpr:
@@ -115,24 +131,78 @@ func (b *boundary) placement() error {
 // other than through the validated registry (IG-M2-F0-M02): a Supervisor literal
 // with a Checks key, or any assignment to a field called Checks. Fixtures set it
 // from their own approved file; reads are free.
-func (b *boundary) suppliesChecks(f *ast.File, rel, engine string) {
+func (b *boundary) suppliesChecks(f *ast.File, rel string, contractNames map[string]bool, dotEngine bool) {
+	isSupervisorType := func(t ast.Expr) bool {
+		t = ast.Unparen(t)
+		if s, ok := t.(*ast.SelectorExpr); ok && s.Sel.Name == "Supervisor" {
+			if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && contractNames[id.Name] {
+				return true
+			}
+		}
+		if id, ok := t.(*ast.Ident); ok && dotEngine && id.Name == "Supervisor" {
+			return true
+		}
+		return false
+	}
+	checkChecksWrite := func(e ast.Expr) {
+		for cur := ast.Unparen(e); cur != nil; {
+			switch x := cur.(type) {
+			case *ast.SelectorExpr:
+				if x.Sel.Name == "Checks" {
+					b.k.pendingChecksWrites = append(b.k.pendingChecksWrites, pendingViolation{
+						rel: rel,
+						msg: rel + ": assigns Checks: the Supervisor takes checks only through the validated registry",
+					})
+					return
+				}
+				cur = x.X
+			case *ast.ParenExpr:
+				cur = x.X
+			case *ast.StarExpr:
+				cur = x.X
+			case *ast.IndexExpr:
+				cur = x.X
+			case *ast.SliceExpr:
+				cur = x.X
+			case *ast.TypeAssertExpr:
+				cur = x.X
+			default:
+				return
+			}
+		}
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CompositeLit:
-			if s, ok := n.Type.(*ast.SelectorExpr); ok && s.Sel.Name == "Supervisor" {
-				if id, ok := s.X.(*ast.Ident); ok && id.Name == engine {
-					for _, e := range n.Elts {
-						if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == "Checks" {
+			if isSupervisorType(n.Type) {
+				for _, e := range n.Elts {
+					if kv, ok := e.(*ast.KeyValueExpr); ok {
+						if types.ExprString(kv.Key) == "Checks" {
 							b.k.out = append(b.k.out, rel+": gives the Supervisor checks other than through the validated registry")
 						}
+					} else {
+						b.k.out = append(b.k.out, rel+": gives the Supervisor checks other than through the validated registry")
 					}
 				}
 			}
 		case *ast.AssignStmt:
 			for _, l := range n.Lhs {
-				if s, ok := l.(*ast.SelectorExpr); ok && s.Sel.Name == "Checks" {
-					b.k.out = append(b.k.out, rel+": assigns Checks: the Supervisor takes checks only through the validated registry")
-				}
+				checkChecksWrite(l)
+			}
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				checkChecksWrite(n.Key)
+				checkChecksWrite(n.Value)
+			}
+		case *ast.IncDecStmt:
+			checkChecksWrite(n.X)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				checkChecksWrite(n.X)
+			}
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) > 0 && (id.Name == "copy" || id.Name == "delete" || id.Name == "clear" || id.Name == "append") {
+				checkChecksWrite(n.Args[0])
 			}
 		}
 		return true
