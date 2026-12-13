@@ -89,8 +89,8 @@ func TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline(t *testing.T) 
 		if ch.State != c.state || len(got.Findings) != c.kept || got.Omitted.Findings != c.omitted {
 			t.Errorf("%s: %+v findings=%d omitted=%+v", name, ch, len(got.Findings), got.Omitted)
 		}
-		if c.state == findings.Fail && (ch.Completeness != "partial" || ch.Reason != "timeout") {
-			t.Errorf("%s: a window result is partial: %+v", name, ch)
+		if ch.Reason != "timeout" || c.state == findings.Fail && ch.Completeness != "partial" {
+			t.Errorf("%s: a window result is a partial timeout: %+v", name, ch)
 		}
 	}
 }

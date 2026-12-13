@@ -179,8 +179,10 @@ func TestTheDeadlinesAreNotLaterThanTheHandles(t *testing.T) {
 // By the clock, once the handle's own deadline has passed no result is accepted,
 // however long the handle took to issue.
 func TestNoResultIsAcceptedPastTheHandlesDeadline(t *testing.T) {
-	fail := Result{State: findings.Fail, Findings: []findings.Finding{found(t, id, "app.example.com", "k")}, Observations: seen("a")}
+	one := found(t, id, "app.example.com", "k")
+	fail := Result{State: findings.Fail, Findings: []findings.Finding{one}, Observations: seen("a"), Support: map[string][]string{one.Fingerprint: {"a"}}}
 	s, g := supervisor(map[string]Check{id: fake(func(context.Context, string) (Result, error) { return fail, nil })})
+	s.observedAt = func(netguard.Handle, string) (time.Time, bool) { return time.Now().Add(-time.Hour), true } // supported, so only the deadline can refuse
 	g.slowIssue = true
 	s.CheckTimeout = time.Second
 	s.Expect = func(planner.Check) *Scope { return &Scope{Expected: []string{"a"}} }

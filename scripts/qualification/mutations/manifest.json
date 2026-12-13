@@ -3935,7 +3935,7 @@
       "invariant": "evidence the guard never saw supports nothing",
       "file": "internal/engine/supervisor.go",
       "original": "if !ok || at.After(deadline) {",
-      "mutated": "if at.After(deadline) {",
+      "mutated": "if (!ok && false) || at.After(deadline) {",
       "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: evidence the guard never saw supports nothing"
@@ -3946,7 +3946,7 @@
       "invariant": "evidence established after the soft deadline supports nothing",
       "file": "internal/engine/supervisor.go",
       "original": "if !ok || at.After(deadline) {",
-      "mutated": "if !ok {",
+      "mutated": "if !ok || (at.After(deadline) && false) {",
       "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: evidence established after the soft deadline supports nothing"
@@ -3957,7 +3957,7 @@
       "invariant": "only supported findings are kept",
       "file": "internal/engine/supervisor.go",
       "original": "\t\t\tif s.supported(h, r.result.Support[f.Fingerprint], softAt) {",
-      "mutated": "\t\t\tif true {",
+      "mutated": "\t\t\tif true || s.supported(h, r.result.Support[f.Fingerprint], softAt) {",
       "detecting_test": "TestWindowFindingsNeedGuardEvidenceFromBeforeTheSoftDeadline",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: only supported findings are kept"

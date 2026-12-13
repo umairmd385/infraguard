@@ -286,7 +286,11 @@ func TestEvidenceIsStampedByTheGuardWhenItCompletes(t *testing.T) {
 	if _, ok := (Handle{}).ObservedAt(askA); ok {
 		t.Error("the zero handle")
 	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := query(g, h); err != nil { // answered again, from what the run kept
+		t.Fatal(err)
+	}
 	if again, _ := h.ObservedAt(askA); !again.Equal(at) {
-		t.Error("the time moved")
+		t.Error("the time moved when the member completed again")
 	}
 }
