@@ -102,14 +102,20 @@ timeout, at most 2 s), its **soft** deadline. Four things are kept apart:
 |---|---|
 | a finding **accepted** before termination | committed at the acceptance point; stays |
 | a result **returned during the finalization window** (after the soft deadline, before the hard) | at the acceptance point, only a FAIL or WARNING with valid findings is kept, as a **partial** result with reason `timeout`; any other verdict is `ERROR timeout` |
-| a finding **shown to come from evidence gathered before the deadline** | **not implemented.** Nothing records when a finding was established, so the window does not prove it and no text says it does |
+| a finding **shown to come from evidence the guard recorded before the soft deadline** (F1) | in the window a finding is kept only if the result's `Support` names, for its fingerprint, members the guard recorded complete under the handle no later than the soft deadline (`Handle.ObservedAt`, the guard's own clock). A finding with no support, with a member the guard never saw, or with one recorded later, is **left out and counted as omitted** (if none remains the check is `ERROR timeout`). Timestamps inside a finding, or any time a check states, are never read |
 | a result **after the hard deadline**, or after the run ended | `ERROR timeout` or `ERROR cancelled`; nothing kept |
 
-A finding returned in the window is a valid finding from a check whose handle was still
-valid; it is **not** thereby a confirmed one. Soft-deadline results stay partial,
-hard-deadline results stay rejected, and the end of the run takes precedence over all of
-it. IG-M2-P9-M01 therefore stays open: the stronger guarantee needs findings that carry
-the time or the evidence they rest on. No callback or background submission exists.
+What F1 establishes, and what it does not. Established, by the guard: each named member
+completed, without error and on record, under this handle, no later than the soft
+deadline; the time is the guard's. **Not established:** that the named evidence actually
+supports the finding. The association is the check's claim; whether it is true is part of
+that check's implementation review. A window finding is therefore never promoted to
+confirmed by arriving; a finding with unknown provenance stays out. Soft-deadline results
+stay partial and hard-deadline results rejected, the end of the run takes precedence, and
+earlier commits are untouched. A result in time needs no support (it is judged as
+before). No callback or background submission exists. IG-M2-P9-M01 is proposed as
+CONDITIONALLY_ACCEPTED, not closed: the reviewer decides whether guard-timed evidence with
+a claimed association suffices, or whether each finding must carry its own evidence.
 
 ## What wiring must still supply (before any native check is registered)
 `Expect` must build `Expected` from guard evidence members, `PopulationKnown` from

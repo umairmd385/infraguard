@@ -11,7 +11,7 @@ reclassified by an implementation that has not been reviewed.
 | ID | Invariant required | Status | Evidence | Remaining limitation | Acceptance criteria | Review | Owner |
 |---|---|---|---|---|---|---|---|
 | IG-M2-P9-H01 | A check cannot certify its own completeness | CONDITIONALLY_ACCEPTED | guard-recorded evidence (`Handle.Observed`); a claim without it is `reported`; local validation cannot support `dns:`, `tls:` or `http:` members (F0) | the wiring that will build scopes does not exist; the supervisor cannot check that it uses guard evidence | wiring reviewed: every network member of `Expected` is a guard member name and nothing else is | yes | no |
-| IG-M2-P9-M01 | Findings confirmed before a deadline are not lost; nothing arrives after authority ends | OPEN_BLOCKING | F0 and F0-R1 mechanism: a check's own deadline is soft; the supervisor waits to the hard one, which is reckoned from before the handle exists and so is not later than it; a returned FAIL or WARNING with valid findings is kept as a partial result; results are accepted only at one point that reads termination again, and a rejected result commits nothing; synthetic tests, 5 repetitions | the window does not show when a finding was established, so the stronger guarantee (findings carrying their time or evidence) is not implemented; a check that ignores its context still loses everything | reviewer accepts the acceptance point and the deadline contract (`docs/RESULT-CONTRACT.md`), or requires findings to carry their evidence; each check's implementation review shows it honours its context | yes | no |
+| IG-M2-P9-M01 | Findings confirmed before a deadline are not lost; nothing arrives after authority ends; a late finding is not promoted | CONDITIONALLY_ACCEPTED (proposed; was OPEN_BLOCKING) | F0, F0-R1 and F1: one acceptance point; hard deadline not later than the handle's; in the finalization window a finding is kept only if it names guard evidence recorded before the soft deadline (`Handle.ObservedAt`), else it is left out and counted; synthetic tests, 5 repetitions, 44 mutations | the association between a finding and its evidence is the check's claim, so its truth is an implementation-review matter; a check that ignores its context still loses its findings | reviewer accepts guard-timed evidence with a claimed association, or requires per-finding evidence; each check's review shows its association is true | yes | no |
 | IG-M2-P9-M02 | Unknown population stays unknown; sampled is not complete | CONDITIONALLY_ACCEPTED | `all` needs `PopulationKnown` **and** the guard's `Population` listing exactly the endpoints the members name (F0); `sampled` and `unverified` otherwise | `PopulationKnown` is still set by wiring; a matching population does not show the procedure scope is complete (`docs/RESULT-CONTRACT.md`, four things that are not one) | wiring and each check's scope reviewed as for H01 | yes | no |
 | IG-M2-P8-L02 | Production checks reach the supervisor only through the validated registry | CONDITIONALLY_ACCEPTED | `Supervisor.Registry`; both sources refused; the checker refuses production code that sets `Checks` by literal or assignment (F0) | `Checks` remains an exported field for fixtures; the rule is syntactic | reviewer accepts the rule; no production file other than the approved fixture file mentions `Checks` as a supervisor input | yes | no |
 | IG-M2-P8-L03 | A check cannot delegate security-sensitive behaviour across the capability boundary | OPEN_BLOCKING | capability and placement rules (P7, P8); `docs/CHECK-BOUNDARY.md` | package names, concrete types and imports cannot show delegation through values and callbacks | for each check, an independent implementation review of every function value, interface value and goroutine that crosses into or out of it | yes, per check | no |
@@ -47,3 +47,17 @@ statement:
 
 ## 3. Still outside this gate
 Everything in `docs/M1-Q-QUALIFICATION-CHECKLIST.md`.
+
+## 4. Not a foundation defect (implementation-specific, kept visible)
+IG-M2-P8-L03 (delegation review per check), P11-E1 (review of scope construction),
+IG-M2-P9-H01 and IG-M2-P9-M02 (final verification of each implementation's evidence and
+scope), IG-M2-P8-L02 (final production registration review) and D-1 (separate written
+owner authorisation) belong to the first implementation that uses the foundation. They
+are not reasons to extend it.
+
+## 5. Concurrent workspace changes
+Uncommitted changes by another session exist in the shared checkout and are **outside**
+this gate, the freeze and every review package: `docs/M2-FOUNDATION-FREEZE.md`,
+section "Concurrent workspace reconciliation". Status: NOT_VERIFIED; they need their own
+review before integration, and those touching `internal/engine/supervisor.go` and
+`tools/boundarycheck` will have to be reconciled with the F1 commits.
