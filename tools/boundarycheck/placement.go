@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/types"
 	"path"
 	"slices"
 	"strconv"
@@ -65,7 +66,11 @@ func (b *boundary) placement() error {
 			}
 			return true
 		})
-		if inside || slices.Contains(b.k.c.ApprovedFixtures, rel) {
+		fixture := slices.Contains(b.k.c.ApprovedFixtures, rel)
+		if contractName != "" && dir != c.ContractDir && !fixture {
+			b.suppliesChecks(f, rel, contractName)
+		}
+		if inside || fixture {
 			continue
 		}
 		for _, d := range f.Decls {
@@ -104,4 +109,32 @@ func (b *boundary) placement() error {
 		}
 	}
 	return nil
+}
+
+// suppliesChecks refuses production code that gives the supervisor its checks
+// other than through the validated registry (IG-M2-F0-M02): a Supervisor literal
+// with a Checks key, or any assignment to a field called Checks. Fixtures set it
+// from their own approved file; reads are free.
+func (b *boundary) suppliesChecks(f *ast.File, rel, engine string) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CompositeLit:
+			if s, ok := n.Type.(*ast.SelectorExpr); ok && s.Sel.Name == "Supervisor" {
+				if id, ok := s.X.(*ast.Ident); ok && id.Name == engine {
+					for _, e := range n.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == "Checks" {
+							b.k.out = append(b.k.out, rel+": gives the Supervisor checks other than through the validated registry")
+						}
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if s, ok := l.(*ast.SelectorExpr); ok && s.Sel.Name == "Checks" {
+					b.k.out = append(b.k.out, rel+": assigns Checks: the Supervisor takes checks only through the validated registry")
+				}
+			}
+		}
+		return true
+	})
 }

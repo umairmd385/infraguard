@@ -52,12 +52,11 @@ func init() {
 		return &engine.Scope{Expected: []string{"fixture"}, Verified: func(string) bool { return true }}
 	}
 	mode := os.Getenv("INFRAGUARD_TEST_CHECK")
-	checksFor = func(plan []planner.Check) map[string]engine.Check {
-		out := map[string]engine.Check{}
+	checksFor = func(s *engine.Supervisor, plan []planner.Check) {
+		s.Checks = map[string]engine.Check{}
 		for _, c := range plan {
-			out[c.ID] = testCheck{c.ID, mode}
+			s.Checks[c.ID] = testCheck{c.ID, mode}
 		}
-		return out
 	}
 	if mode == "slow-publish" {
 		during = func(stage string, _ *authz.Run) {

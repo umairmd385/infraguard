@@ -75,8 +75,10 @@ func (a action) end(outcome string, fields ...string) error {
 // interrupted names the ending of an action that failed because its context
 // ended, or gives otherwise.
 func interrupted(ctx context.Context, err error, otherwise string) string {
+	// perform passes a caller's deadline on as the cause of a cancellation, so
+	// it is told from a cancellation that was one.
 	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), context.DeadlineExceeded):
 		return "cancelled"
 	case ctx.Err() != nil, errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return "timeout"

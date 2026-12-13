@@ -3631,6 +3631,182 @@
       "detecting_test": "TestOnlyAnObservedAbsenceNeedsEvidenceToBeNotApplicable",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "no longer holds: an observed absence needs evidence"
+    },
+    {
+      "id": "F0-POP-GUARD",
+      "milestone": "M2-F0",
+      "invariant": "a population claim is checked against the guard",
+      "file": "internal/engine/supervisor.go",
+      "original": " && s.listsEndpoints(h, scope.Expected) {",
+      "mutated": " {",
+      "detecting_test": "TestAPopulationClaimIsCheckedAgainstTheGuard",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a population claim is checked against the guard"
+    },
+    {
+      "id": "F0-POP-MEMBERS",
+      "milestone": "M2-F0",
+      "invariant": "every member must be an endpoint the guard lists",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !ok || !slices.Contains(known, a) {",
+      "mutated": "if !ok {",
+      "detecting_test": "TestAPopulationClaimIsCheckedAgainstTheGuard",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: every member must be an endpoint the guard lists"
+    },
+    {
+      "id": "F0-POP-ALL",
+      "milestone": "M2-F0",
+      "invariant": "the members name every endpoint the guard lists",
+      "file": "internal/engine/supervisor.go",
+      "original": "return len(named) == len(known)",
+      "mutated": "return len(named) > 0",
+      "detecting_test": "TestAPopulationClaimIsCheckedAgainstTheGuard",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the members name every endpoint the guard lists"
+    },
+    {
+      "id": "F0-POP-UNKNOWN",
+      "milestone": "M2-F0",
+      "invariant": "an unknown population is not a population",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !ok || len(known) == 0 {",
+      "mutated": "if len(known) == 0 {",
+      "detecting_test": "TestAPopulationClaimIsCheckedAgainstTheGuard",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an unknown population is not a population"
+    },
+    {
+      "id": "F0-LOCAL",
+      "milestone": "M2-F0",
+      "invariant": "local validation cannot support a network member",
+      "file": "internal/engine/supervisor.go",
+      "original": "return !networkMember(member) && scope.Verified != nil && scope.Verified(member)",
+      "mutated": "return scope.Verified != nil && scope.Verified(member)",
+      "detecting_test": "TestLocalVerificationCannotSupportANetworkMember",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: local validation cannot support a network member"
+    },
+    {
+      "id": "F0-SOFT",
+      "milestone": "M2-F0",
+      "invariant": "a verdict without a finding is not believed after the soft deadline",
+      "file": "internal/engine/supervisor.go",
+      "original": "if late && !(len(r.result.Findings) > 0 &&",
+      "mutated": "if false && !(len(r.result.Findings) > 0 &&",
+      "detecting_test": "TestResultsAroundTheCheckDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a verdict without a finding is not believed after the soft deadline"
+    },
+    {
+      "id": "F0-HARD",
+      "milestone": "M2-F0",
+      "invariant": "nothing is accepted after the hard deadline",
+      "file": "internal/engine/supervisor.go",
+      "original": "case hard.Err() != nil || s.expired(hard):",
+      "mutated": "case false:",
+      "detecting_test": "TestResultsAroundTheCheckDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: nothing is accepted after the hard deadline"
+    },
+    {
+      "id": "F0-PARTIAL",
+      "milestone": "M2-F0",
+      "invariant": "a result returned after the soft deadline is partial",
+      "file": "internal/engine/supervisor.go",
+      "original": "s.grade(c, r.result, late || r.err != nil || s.handleUnfinished(h), h)",
+      "mutated": "s.grade(c, r.result, r.err != nil || s.handleUnfinished(h), h)",
+      "detecting_test": "TestResultsAroundTheCheckDeadline",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a result returned after the soft deadline is partial"
+    },
+    {
+      "id": "F0-RUN-PRECEDENCE",
+      "milestone": "M2-F0",
+      "invariant": "the end of the run beats a late result",
+      "file": "internal/engine/supervisor.go",
+      "original": "case ctx.Err() != nil || s.guardEnded(): //",
+      "mutated": "case ctx.Err() != nil: //",
+      "detecting_test": "TestTheEndOfTheRunStillTakesPrecedenceOverALateResult",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the end of the run beats a late result"
+    },
+    {
+      "id": "F0-ONE-SOURCE",
+      "milestone": "M2-F0",
+      "invariant": "checks come from one source",
+      "file": "internal/engine/supervisor.go",
+      "original": "if len(s.Registry.checks) > 0 && s.Checks != nil {",
+      "mutated": "if false {",
+      "detecting_test": "TestTheSupervisorTakesChecksFromOneSourceOnly",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: checks come from one source"
+    },
+    {
+      "id": "F0-REGISTRY",
+      "milestone": "M2-F0",
+      "invariant": "the registry is used",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\ts.active = s.Registry.checks\n",
+      "mutated": "",
+      "detecting_test": "TestTheSupervisorTakesChecksFromOneSourceOnly",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the registry is used"
+    },
+    {
+      "id": "F0-RULE-LITERAL",
+      "milestone": "M2-F0",
+      "invariant": "production gives the supervisor no checks by literal",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == \"Checks\" {",
+      "mutated": "if kv, ok := e.(*ast.KeyValueExpr); ok && false {",
+      "detecting_test": "TestProductionSuppliesChecksOnlyThroughTheRegistry",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: production gives the supervisor no checks by literal"
+    },
+    {
+      "id": "F0-RULE-ASSIGN",
+      "milestone": "M2-F0",
+      "invariant": "production assigns no checks",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "if s, ok := l.(*ast.SelectorExpr); ok && s.Sel.Name == \"Checks\" {",
+      "mutated": "if s, ok := l.(*ast.SelectorExpr); ok && false && s.Sel.Name == \"Checks\" {",
+      "detecting_test": "TestProductionSuppliesChecksOnlyThroughTheRegistry",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: production assigns no checks"
+    },
+    {
+      "id": "F0-RULE-FIXTURE",
+      "milestone": "M2-F0",
+      "invariant": "the approved fixture file is the one place",
+      "file": "tools/boundarycheck/placement.go",
+      "original": "if contractName != \"\" && dir != c.ContractDir && !fixture {",
+      "mutated": "if contractName != \"\" && dir != c.ContractDir {",
+      "detecting_test": "TestProductionSuppliesChecksOnlyThroughTheRegistry",
+      "detecting_package": "./tools/boundarycheck/...",
+      "expected_failure_mode": "no longer holds: the approved fixture file is the one place"
+    },
+    {
+      "id": "F0-CAUSE",
+      "milestone": "M2-F0",
+      "invariant": "a caller's deadline is the cause of the operation's end",
+      "file": "internal/netguard/guard.go",
+      "original": "defer context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })()",
+      "mutated": "defer context.AfterFunc(ctx, func() { end(nil) })()",
+      "detecting_test": "TestSilenceAndCancellationAreInconclusive",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a caller's deadline is the cause of the operation's end"
+    },
+    {
+      "id": "F0-CLASSIFY",
+      "milestone": "M2-F0",
+      "invariant": "a deadline is a timeout, not a cancellation",
+      "file": "internal/netguard/action.go",
+      "original": " && !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {",
+      "mutated": " {",
+      "detecting_test": "TestSilenceAndCancellationAreInconclusive",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "no longer holds: a deadline is a timeout, not a cancellation"
     }
   ]
 }

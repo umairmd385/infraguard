@@ -404,9 +404,12 @@ func perform[T any](ctx context.Context, g *Guard, h Handle, op string, action f
 		return zero, err
 	}
 
-	actx, stop := context.WithTimeout(h.h.ctx, timeout)
-	defer stop()
-	defer context.AfterFunc(ctx, stop)()
+	// The operation ends with the handle, its own timeout, or the caller; when the
+	// caller's context ends, its reason is the cause of the operation's.
+	base, end := context.WithCancelCause(h.h.ctx)
+	actx, stop := context.WithTimeout(base, timeout)
+	defer func() { stop(); end(nil) }()
+	defer context.AfterFunc(ctx, func() { end(context.Cause(ctx)) })()
 	// Contexts first, the handle's expiry decision last (see mayAct).
 	if err := errors.Join(ctx.Err(), actx.Err(), g.authority(h.h)); err != nil {
 		return zero, err

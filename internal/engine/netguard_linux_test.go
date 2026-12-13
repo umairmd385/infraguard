@@ -455,7 +455,7 @@ func TestTheGuardsEvidenceDecidesWhetherARealCheckIsComplete(t *testing.T) {
 		completeness string
 		endpoints    string
 	}{
-		"resolved and said so":   {resolves{claim: []string{"dns:NAME:A", "dns:NAME:AAAA"}, ask: true}, findings.Pass, "complete", "all"},
+		"resolved and said so":   {resolves{claim: []string{"dns:NAME:A", "dns:NAME:AAAA"}, ask: true}, findings.Pass, "complete", "unverified"}, // queries are not endpoints (F0)
 		"said so without asking": {resolves{claim: []string{"dns:NAME:A", "dns:NAME:AAAA"}}, findings.Unknown, "partial", "unverified"},
 		"asked, said nothing":    {resolves{ask: true}, findings.Error, "", ""},
 	} {

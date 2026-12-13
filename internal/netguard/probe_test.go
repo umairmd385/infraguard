@@ -295,15 +295,16 @@ func TestSilenceAndCancellationAreInconclusive(t *testing.T) {
 	for name, c := range map[string]struct {
 		ctx  func() (context.Context, context.CancelFunc)
 		want error
+		ends string // how the ledger says the handshake ended
 	}{
 		"deadline": {func() (context.Context, context.CancelFunc) {
 			return context.WithTimeout(context.Background(), 300*time.Millisecond)
-		}, context.DeadlineExceeded},
+		}, context.DeadlineExceeded, "timeout"},
 		"cancelled": {func() (context.Context, context.CancelFunc) {
 			ctx, cancel := context.WithCancel(context.Background())
 			time.AfterFunc(300*time.Millisecond, cancel)
 			return ctx, cancel
-		}, context.Canceled},
+		}, context.Canceled, "cancelled"},
 	} {
 		s := answering(t, nil) // reads the hello, says nothing
 		g, fs, h := reaching(t, &s.target)
@@ -314,7 +315,7 @@ func TestSilenceAndCancellationAreInconclusive(t *testing.T) {
 			t.Errorf("%s: %+v %v", name, got, err)
 		}
 		time.Sleep(100 * time.Millisecond)
-		if steps, _ := actions(fs); len(steps) != 4 || steps[3] != "tls:cancelled" {
+		if steps, _ := actions(fs); len(steps) != 4 || steps[3] != "tls:"+c.ends {
 			t.Errorf("%s: %v", name, steps)
 		}
 		if s.closed.Load() != 1 {

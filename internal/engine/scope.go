@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"net/netip"
 	"slices"
+	"strings"
 
 	"example.invalid/infraguard/internal/findings"
 )
@@ -39,4 +41,27 @@ func (s *Scope) consistent(checkID string) bool {
 	return len(s.Expected) > 0 && len(members) <= findings.MaxObservations &&
 		len(slices.Compact(members)) == len(s.Expected)+len(s.Untested) && !slices.Contains(members, "") &&
 		(s.Sampling == "" && len(s.Untested) == 0 || findings.SamplingApplies(s.Sampling, checkID))
+}
+
+// networkMember: what only the guard can have seen.
+func networkMember(member string) bool {
+	return strings.HasPrefix(member, "dns:") || strings.HasPrefix(member, "tls:") || strings.HasPrefix(member, "http:")
+}
+
+// memberAddr is the endpoint a member names: "tls:ADDR", "http:ADDR" or
+// "tls:ADDR:VERSION".
+func memberAddr(member string) (netip.Addr, bool) {
+	_, rest, ok := strings.Cut(member, ":")
+	if !ok || !networkMember(member) {
+		return netip.Addr{}, false
+	}
+	if a, err := netip.ParseAddr(rest); err == nil {
+		return a.Unmap(), true
+	}
+	if i := strings.LastIndex(rest, ":"); i > 0 {
+		if a, err := netip.ParseAddr(rest[:i]); err == nil {
+			return a.Unmap(), true
+		}
+	}
+	return netip.Addr{}, false
 }

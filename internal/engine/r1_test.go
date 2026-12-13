@@ -118,6 +118,7 @@ func TestOnlyAResultReturnedInTimeIsAccepted(t *testing.T) {
 		s, _ := supervisor(map[string]Check{id: fake(func(ctx context.Context, _ string) (Result, error) {
 			if c.late {
 				<-ctx.Done()
+				time.Sleep(300 * time.Millisecond) // past the hard deadline (F0)
 			}
 			return good, nil
 		})})

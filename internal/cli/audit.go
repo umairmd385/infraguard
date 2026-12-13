@@ -24,7 +24,7 @@ import (
 // checksFor supplies the checks of a plan. This build has none (D-1): every
 // planned check is reported SKIPPED not_implemented and nothing is sent. Only
 // the infraguard_testchecks build replaces it.
-var checksFor = func([]planner.Check) map[string]engine.Check { return nil }
+var checksFor = func(*engine.Supervisor, []planner.Check) {}
 
 // expectFor supplies the scope of a planned check. This build knows none, so
 // nothing can be complete.
@@ -45,10 +45,6 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	if err != nil {
 		diag.Line("internal error: %s", err)
 		return ExitInternal
-	}
-	checks := registry.Checks()
-	if fixtures := checksFor(plan); fixtures != nil {
-		checks = fixtures // only the fixture build has any
 	}
 
 	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
@@ -80,8 +76,9 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	defer guard.Close()
 	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
 
-	supervisor := &engine.Supervisor{Guard: guard, Checks: checks, Expect: expectFor,
+	supervisor := &engine.Supervisor{Guard: guard, Registry: registry, Expect: expectFor,
 		Concurrency: settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
+	checksFor(supervisor, plan) // only the fixture build does anything
 	got, err := supervisor.Run(ctx, plan)
 	if err != nil {
 		say("internal error: %s", err)

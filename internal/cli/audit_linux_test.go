@@ -38,12 +38,11 @@ func useChecks(t *testing.T, f stub) {
 	expectFor = func(planner.Check) *engine.Scope {
 		return &engine.Scope{Expected: []string{"one"}, Verified: func(string) bool { return true }}
 	}
-	checksFor = func(plan []planner.Check) map[string]engine.Check {
-		out := map[string]engine.Check{}
+	checksFor = func(s *engine.Supervisor, plan []planner.Check) {
+		s.Checks = map[string]engine.Check{}
 		for _, c := range plan {
-			out[c.ID] = f
+			s.Checks[c.ID] = f
 		}
-		return out
 	}
 }
 

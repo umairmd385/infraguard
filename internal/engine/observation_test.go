@@ -161,6 +161,9 @@ func TestLateResultsAreNotBelieved(t *testing.T) {
 				close(ended)
 			}
 			<-ctx.Done()
+			if !c.end {
+				time.Sleep(300 * time.Millisecond) // past the hard deadline too (F0: a check that returns in between is kept)
+			}
 			return good, nil
 		})}
 		got, err := s.Run(context.Background(), planned(id))

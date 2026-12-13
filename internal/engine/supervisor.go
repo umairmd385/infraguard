@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -43,6 +44,13 @@ type Supervisor struct {
 	handleErr  func(netguard.Handle) error                  // nil: Handle.Err; replaced only by tests
 	unfinished func(netguard.Handle) bool                   // nil: Handle.Unfinished; replaced only by tests
 	observed   func(netguard.Handle, string) (string, bool) // nil: Handle.Observed; replaced only by tests
+	population func(netguard.Handle) ([]netip.Addr, bool)   // nil: the guard's; replaced only by tests
+
+	active map[string]Check // the source in use for this run
+
+	// Registry holds the validated checks. It is the only way production code
+	// supplies any; Checks is for fixtures (docs/CHECK-REGISTRY.md).
+	Registry Registry
 
 	// Expect gives the scope of a planned check. Without it, or where it gives
 	// nil, nothing is complete.
@@ -61,6 +69,14 @@ type Supervisor struct {
 func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, error) {
 	if len(plan) > MaxChecks || s.Concurrency < 1 || s.Concurrency > maxConcurrency || s.CheckTimeout <= 0 {
 		return Results{}, ErrPlan
+	}
+	// Checks come from the validated registry or, in fixtures, from Checks; never both.
+	if len(s.Registry.checks) > 0 && s.Checks != nil {
+		return Results{}, ErrPlan
+	}
+	s.active = s.Checks
+	if len(s.Registry.checks) > 0 {
+		s.active = s.Registry.checks
 	}
 	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
 	// Live check executions. A slot is held until the check returns, and belongs
@@ -127,7 +143,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	if ctx.Err() != nil {
 		return end(findings.Skipped, "cancelled")
 	}
-	check, ok := s.Checks[p.ID]
+	check, ok := s.active[p.ID]
 	if !ok {
 		return end(findings.Skipped, "not_implemented")
 	}
@@ -159,7 +175,12 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	}
 	defer s.Guard.Release(h) // also stops whatever the check left in flight
 
-	cctx, cancel := context.WithTimeout(ctx, s.CheckTimeout)
+	// A check has until CheckTimeout; its own context ends a little sooner, so
+	// that one that honours it can return what it confirmed while its authority
+	// still holds. Nothing is accepted after the hard deadline.
+	hard, hardCancel := context.WithTimeout(ctx, s.CheckTimeout)
+	defer hardCancel()
+	cctx, cancel := context.WithTimeout(hard, s.CheckTimeout-min(s.CheckTimeout/5, 2*time.Second))
 	defer cancel()
 	// A goroutine of its own, so that a check that ignores its context cannot
 	// hold the run. Releasing its handle leaves it no way to the network.
@@ -179,7 +200,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	var r returned
 	select {
 	case r = <-done:
-	case <-cctx.Done():
+	case <-hard.Done():
 	}
 	switch {
 	case r.panicked:
@@ -188,7 +209,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 		return end(findings.Error, "panic")
 	case ctx.Err() != nil || s.guardEnded(): // the watcher may not have acted yet
 		return end(findings.Error, "cancelled")
-	case cctx.Err() != nil || s.expired(cctx):
+	case hard.Err() != nil || s.expired(hard):
 		return end(findings.Error, "timeout")
 	case s.handleFailed(h):
 		// ADR-0011: a refusal fails the check, even if the check ignored it.
@@ -196,9 +217,18 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 	case r.err != nil && len(r.result.Findings) == 0:
 		return end(findings.Error, "failed")
 	}
-	graded, ok := s.grade(c, r.result, r.err != nil || s.handleUnfinished(h), h)
+	// Returned between its own deadline and the hard one: what it confirmed is
+	// kept, as a partial result; no verdict without a finding is believed.
+	late := cctx.Err() != nil || s.expired(cctx)
+	if late && !(len(r.result.Findings) > 0 && (r.result.State == findings.Fail || r.result.State == findings.Warning)) {
+		return end(findings.Error, "timeout")
+	}
+	graded, ok := s.grade(c, r.result, late || r.err != nil || s.handleUnfinished(h), h)
 	if !ok || !s.accept(p, r.result) {
 		return end(findings.Error, "invalid_result")
+	}
+	if late {
+		graded.Reason = "timeout"
 	}
 	return graded
 }
@@ -305,7 +335,7 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool, h netguard.Hand
 	case gaps == 0 && !cut && unverified == 0:
 		c.Completeness = findings.Complete
 		// Every endpoint was covered only if the guard's evidence lists them all.
-		if scope.PopulationKnown && scope.Sampling == "" && len(scope.Untested) == 0 {
+		if scope.PopulationKnown && scope.Sampling == "" && len(scope.Untested) == 0 && s.listsEndpoints(h, scope.Expected) {
 			c.EndpointCoverage = findings.AllEndpoints
 		}
 	case gaps == 0 && !cut && c.State == findings.Pass:
@@ -329,7 +359,39 @@ func (s *Supervisor) verified(scope *Scope, h netguard.Handle, member string) bo
 	if _, ok := s.evidence(h, member); ok {
 		return true
 	}
-	return scope.Verified != nil && scope.Verified(member)
+	// Local validation cannot stand in for something the guard has to have seen.
+	return !networkMember(member) && scope.Verified != nil && scope.Verified(member)
+}
+
+// listsEndpoints holds a population claim to the guard's evidence: the guard must
+// know the whole population, and the members must name exactly its endpoints.
+func (s *Supervisor) listsEndpoints(h netguard.Handle, members []string) bool {
+	known, ok := s.populationOf(h)
+	if !ok || len(known) == 0 {
+		return false
+	}
+	named := map[netip.Addr]bool{}
+	for _, m := range members {
+		a, ok := memberAddr(m)
+		if !ok || !slices.Contains(known, a) {
+			return false
+		}
+		named[a] = true
+	}
+	return len(named) == len(known)
+}
+
+// populationOf is the guard's own list of the asset's endpoints.
+func (s *Supervisor) populationOf(h netguard.Handle) ([]netip.Addr, bool) {
+	if s.population != nil {
+		return s.population(h)
+	}
+	if g, ok := s.Guard.(interface {
+		Population(netguard.Handle) ([]netip.Addr, bool)
+	}); ok {
+		return g.Population(h)
+	}
+	return nil, false
 }
 
 // expired reads the deadline against the clock.

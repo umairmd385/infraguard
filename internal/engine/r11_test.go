@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 
 	"example.invalid/infraguard/internal/findings"
@@ -18,11 +19,12 @@ func (e evidence) of(_ netguard.Handle, member string) (string, bool) {
 }
 
 // run grades one check against a scope, with the guard's evidence given.
-func run(t *testing.T, checkID string, scope *Scope, seen evidence, c saysExactly) findings.Check {
+func run(t *testing.T, checkID string, scope *Scope, seen evidence, c saysExactly, population ...netip.Addr) findings.Check {
 	t.Helper()
 	s, _ := supervisor(map[string]Check{checkID: c})
 	s.Expect = func(planner.Check) *Scope { return scope }
 	s.observed = seen.of
+	s.population = func(netguard.Handle) ([]netip.Addr, bool) { return population, len(population) > 0 }
 	got, err := s.Run(context.Background(), planned(checkID))
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +43,13 @@ func TestOnlyTheGuardsEvidenceVerifiesAClaim(t *testing.T) {
 		completeness string
 		status       string
 	}{
-		"both completed":             {evidence{two[0]: "answer", two[1]: "nodata"}, nil, findings.Pass, "complete", "observed"},
-		"absence completed":          {evidence{two[0]: "nxdomain", two[1]: "nxdomain"}, nil, findings.Pass, "complete", "observed"},
-		"one completed":              {evidence{two[0]: "answer"}, nil, findings.Unknown, "partial", "reported"},
-		"none completed":             {evidence{}, nil, findings.Unknown, "partial", "reported"},
-		"another member":             {evidence{"dns:other.example.com:A": "answer", "dns:other.example.com:AAAA": "answer"}, nil, findings.Unknown, "partial", "reported"},
-		"local inputs, nothing seen": {evidence{}, func(string) bool { return true }, findings.Pass, "complete", "observed"},
+		"both completed":    {evidence{two[0]: "answer", two[1]: "nodata"}, nil, findings.Pass, "complete", "observed"},
+		"absence completed": {evidence{two[0]: "nxdomain", two[1]: "nxdomain"}, nil, findings.Pass, "complete", "observed"},
+		"one completed":     {evidence{two[0]: "answer"}, nil, findings.Unknown, "partial", "reported"},
+		"none completed":    {evidence{}, nil, findings.Unknown, "partial", "reported"},
+		"another member":    {evidence{"dns:other.example.com:A": "answer", "dns:other.example.com:AAAA": "answer"}, nil, findings.Unknown, "partial", "reported"},
+		// F0: local validation cannot stand in for what only the guard can have seen
+		"local inputs, nothing seen": {evidence{}, func(string) bool { return true }, findings.Unknown, "partial", "reported"},
 	} {
 		got := run(t, "dns.resolution", &Scope{Expected: two, Verified: c.verified}, c.seen, saysExactly{r: pass})
 		if got.State != c.state || got.Completeness != c.completeness || got.Observations[0].Status != c.status && got.Observations[1].Status != c.status {
@@ -69,7 +72,7 @@ func TestEndpointCoverageNeedsAKnownPopulation(t *testing.T) {
 		"known, sampling with none left": {&Scope{Expected: []string{"tls:192.0.2.1"}, Sampling: "first-four-addresses", PopulationKnown: true}, all, "sampled"},
 		"known, not completed":           {&Scope{Expected: []string{"tls:192.0.2.1"}, PopulationKnown: true}, evidence{}, "unverified"},
 	} {
-		got := run(t, "tls.certificate", c.scope, c.seen, saysExactly{r: claim})
+		got := run(t, "tls.certificate", c.scope, c.seen, saysExactly{r: claim}, netip.MustParseAddr("192.0.2.1"))
 		if got.EndpointCoverage != c.want {
 			t.Errorf("%s: %+v", name, got)
 		}
