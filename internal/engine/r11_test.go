@@ -108,3 +108,5 @@ func TestNonApplicabilityThatRestsOnAnObservation(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func netip4(s string) netip.Addr { return netip.MustParseAddr(s) }

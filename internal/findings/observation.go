@@ -41,6 +41,15 @@ func NotApplicableFor(checkID, reason string) bool {
 // and so on the guard's evidence, not on validated local input.
 func NeedsObservation(reason string) bool { return slices.Contains(observedReasons, reason) }
 
+// NABasis is the exact set of observations a reason that rests on one needs, for
+// the check'"'"'s target; nil for a reason that rests on local input.
+func NABasis(reason, target string) []string {
+	if reason == "no_zone_data_at_name" {
+		return []string{"dns:" + target + ":NS", "dns:" + target + ":SOA"}
+	}
+	return nil
+}
+
 // ValidReason reports whether a check's own reason is a code and not text.
 func ValidReason(reason string) bool { return reasonCode.MatchString(reason) }
 

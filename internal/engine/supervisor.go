@@ -39,12 +39,13 @@ type Supervisor struct {
 	Concurrency  int
 	CheckTimeout time.Duration
 
-	now        func() time.Time                             // nil: the clock; replaced only by tests
-	watchHook  func()                                       // nil; tests hold the guard watcher here before it aborts
-	handleErr  func(netguard.Handle) error                  // nil: Handle.Err; replaced only by tests
-	unfinished func(netguard.Handle) bool                   // nil: Handle.Unfinished; replaced only by tests
-	observed   func(netguard.Handle, string) (string, bool) // nil: Handle.Observed; replaced only by tests
-	population func(netguard.Handle) ([]netip.Addr, bool)   // nil: the guard's; replaced only by tests
+	now          func() time.Time                             // nil: the clock; replaced only by tests
+	watchHook    func()                                       // nil; tests hold the guard watcher here before it aborts
+	handleErr    func(netguard.Handle) error                  // nil: Handle.Err; replaced only by tests
+	unfinished   func(netguard.Handle) bool                   // nil: Handle.Unfinished; replaced only by tests
+	observed     func(netguard.Handle, string) (string, bool) // nil: Handle.Observed; replaced only by tests
+	beforeCommit func()                                       // test only: runs between grading and the acceptance point
+	population   func(netguard.Handle) ([]netip.Addr, bool)   // nil: the guard's; replaced only by tests
 
 	active map[string]Check // the source in use for this run
 
@@ -224,8 +225,20 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 		return end(findings.Error, "timeout")
 	}
 	graded, ok := s.grade(c, r.result, late || r.err != nil || s.handleUnfinished(h), h)
-	if !ok || !s.accept(p, r.result) {
+	if !ok {
 		return end(findings.Error, "invalid_result")
+	}
+	trial, ok := s.validate(p, r.result)
+	if !ok {
+		return end(findings.Error, "invalid_result")
+	}
+	if s.beforeCommit != nil {
+		s.beforeCommit()
+	}
+	// The acceptance point: termination is read once more, in the same critical
+	// section as the commit. A result it rejects commits nothing.
+	if reason := s.commit(trial, func() string { return s.terminated(ctx, h, hard) }); reason != "" {
+		return end(findings.Error, reason)
 	}
 	if late {
 		graded.Reason = "timeout"
@@ -283,7 +296,16 @@ func (s *Supervisor) grade(c findings.Check, r Result, cut bool, h netguard.Hand
 		}
 		// An absence seen on the wire needs the guard to have seen it complete:
 		// failure and missing evidence are not absence.
+		required := findings.NABasis(r.Reason, c.Target)
+		named := slices.Clone(scope.NotApplicableBasis)
+		slices.Sort(named)
+		if len(named) != len(required) || len(slices.Compact(named)) != len(required) {
+			return c, false
+		}
 		for _, member := range scope.NotApplicableBasis {
+			if !slices.Contains(required, member) { // another observation is not this one's evidence
+				return c, false
+			}
 			if outcome, ok := s.evidence(h, member); !ok || outcome != "nodata" && outcome != "nxdomain" {
 				return c, false
 			}
@@ -410,35 +432,61 @@ func (s *Supervisor) failed() {
 	s.internal = true
 }
 
-// accept checks what a check claims and, only if all of it holds, keeps its
-// findings.
-func (s *Supervisor) accept(p planner.Check, r Result) bool {
+// validate checks what a check claims of its findings, without keeping any of it.
+// The collector it returns holds what would be kept.
+func (s *Supervisor) validate(p planner.Check, r Result) (*findings.Collector, bool) {
+	var trial findings.Collector // validity, duplicates and the per-check limit
 	switch r.State {
 	case findings.Pass, findings.Unknown:
-		return len(r.Findings) == 0
+		return &trial, len(r.Findings) == 0
 	case findings.NotApplicable:
-		return len(r.Findings) == 0 // the reason is judged by grade
+		return &trial, len(r.Findings) == 0 // the reason is judged by grade
 	case findings.Fail, findings.Warning:
 	default:
-		return false
+		return nil, false
 	}
 	if len(r.Findings) == 0 {
-		return false
+		return nil, false
 	}
-	var trial findings.Collector // validity, duplicates and the per-check limit
 	for _, f := range r.Findings {
 		if f.CheckID != p.ID || f.Asset.Name != p.Target {
-			return false
+			return nil, false
 		}
 		if err := trial.Add(f); err != nil && !errors.Is(err, findings.ErrOmitted) {
-			return false
+			return nil, false
 		}
 	}
+	return &trial, true
+}
+
+// terminated is why a result may no longer be accepted, or "". The order is that
+// of the checks made when the result arrived.
+func (s *Supervisor) terminated(ctx context.Context, h netguard.Handle, hard context.Context) string {
+	switch {
+	case ctx.Err() != nil || s.guardEnded():
+		return "cancelled"
+	case hard.Err() != nil || s.expired(hard):
+		return "timeout"
+	case s.handleFailed(h):
+		return "refused"
+	}
+	return ""
+}
+
+// commit is the acceptance point of a result: under the run's lock it asks
+// terminated and, only if the answer is empty, adds the findings and the omission
+// count. It returns the reason when it rejects. Termination that comes after it
+// does not undo what it committed, and nothing here is atomic with the world
+// outside the supervisor.
+func (s *Supervisor) commit(trial *findings.Collector, terminated func() string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if reason := terminated(); reason != "" {
+		return reason
+	}
 	s.omitted += trial.Omitted().Findings
 	for _, f := range trial.Findings() {
 		_ = s.collector.Add(f) // over a run limit: counted by the collector
 	}
-	return true
+	return ""
 }

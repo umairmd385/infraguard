@@ -865,9 +865,9 @@
       "milestone": "M1-D",
       "invariant": "a result after the check deadline is not believed",
       "file": "internal/engine/supervisor.go",
-      "original": "case hard.Err() != nil || s.expired(hard):",
-      "mutated": "case hard.Err() != nil:",
-      "detecting_test": "TestAResultPastTheHardDeadlineByTheClockIsNotKept",
+      "original": "case hard.Err() != nil || s.expired(hard):\n\t\treturn \"timeout\"",
+      "mutated": "case hard.Err() != nil:\n\t\treturn \"timeout\"",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a result past the deadline is believed"
     },
@@ -964,9 +964,9 @@
       "milestone": "M1-D",
       "invariant": "a check whose handle was refused cannot report a result",
       "file": "internal/engine/supervisor.go",
-      "original": "case s.handleFailed(h):",
-      "mutated": "case s.handleFailed(h) && r.err != nil:",
-      "detecting_test": "TestRefusedUseOfAHandleFailsTheCheck",
+      "original": "case s.handleFailed(h):\n\t\treturn \"refused\"",
+      "mutated": "case s.handleFailed(h) && false:\n\t\treturn \"refused\"",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "a refused check is reported as PASS"
     },
@@ -3703,9 +3703,9 @@
       "milestone": "M2-F0",
       "invariant": "nothing is accepted after the hard deadline",
       "file": "internal/engine/supervisor.go",
-      "original": "case hard.Err() != nil || s.expired(hard):",
-      "mutated": "case false:",
-      "detecting_test": "TestAResultPastTheHardDeadlineByTheClockIsNotKept",
+      "original": "case hard.Err() != nil || s.expired(hard):\n\t\treturn \"timeout\"",
+      "mutated": "case false:\n\t\treturn \"timeout\"",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: nothing is accepted after the hard deadline"
     },
@@ -3807,6 +3807,94 @@
       "detecting_test": "TestSilenceAndCancellationAreInconclusive",
       "detecting_package": "./internal/netguard/...",
       "expected_failure_mode": "no longer holds: a deadline is a timeout, not a cancellation"
+    },
+    {
+      "id": "R1F0-ACCEPT-POINT",
+      "milestone": "M2-F0-R1",
+      "invariant": "termination is read at the acceptance point",
+      "file": "internal/engine/supervisor.go",
+      "original": "\tif reason := terminated(); reason != \"\" {\n\t\treturn reason\n\t}",
+      "mutated": "\t_ = terminated",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: termination is read at the acceptance point"
+    },
+    {
+      "id": "R1F0-CANCEL",
+      "milestone": "M2-F0-R1",
+      "invariant": "the end of the run rejects a result at the point",
+      "file": "internal/engine/supervisor.go",
+      "original": "case ctx.Err() != nil || s.guardEnded():\n\t\treturn \"cancelled\"\n\tcase hard.Err()",
+      "mutated": "case false:\n\t\treturn \"cancelled\"\n\tcase hard.Err()",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the end of the run rejects a result at the point"
+    },
+    {
+      "id": "R1F0-HARD",
+      "milestone": "M2-F0-R1",
+      "invariant": "the hard deadline rejects a result at the point",
+      "file": "internal/engine/supervisor.go",
+      "original": "\tcase hard.Err() != nil || s.expired(hard):\n\t\treturn \"timeout\"\n\tcase s.handleFailed(h):",
+      "mutated": "\tcase hard.Err() != nil:\n\t\treturn \"timeout\"\n\tcase s.handleFailed(h):",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the hard deadline rejects a result at the point"
+    },
+    {
+      "id": "R1F0-REFUSED",
+      "milestone": "M2-F0-R1",
+      "invariant": "a refused handle rejects a result at the point",
+      "file": "internal/engine/supervisor.go",
+      "original": "\tcase s.handleFailed(h):\n\t\treturn \"refused\"\n\t}\n\treturn \"\"",
+      "mutated": "\t}\n\treturn \"\"",
+      "detecting_test": "TestTerminationBeforeTheAcceptancePointCommitsNothing",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: a refused handle rejects a result at the point"
+    },
+    {
+      "id": "R1F0-OMITTED",
+      "milestone": "M2-F0-R1",
+      "invariant": "omissions are committed only with the findings",
+      "file": "internal/engine/supervisor.go",
+      "original": "\ts.omitted += trial.Omitted().Findings\n\tfor _, f := range trial.Findings() {",
+      "mutated": "\tfor _, f := range trial.Findings() {",
+      "detecting_test": "TestAResultAcceptedAtThePointIsCommittedWhole",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: omissions are committed only with the findings"
+    },
+    {
+      "id": "R1F0-COMMIT",
+      "milestone": "M2-F0-R1",
+      "invariant": "an accepted result is committed",
+      "file": "internal/engine/supervisor.go",
+      "original": "\t\t_ = s.collector.Add(f) // over a run limit: counted by the collector\n",
+      "mutated": "",
+      "detecting_test": "TestAResultAcceptedAtThePointIsCommittedWhole",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: an accepted result is committed"
+    },
+    {
+      "id": "R1F0-BASIS-SET",
+      "milestone": "M2-F0-R1",
+      "invariant": "the basis is exactly the required observations",
+      "file": "internal/engine/supervisor.go",
+      "original": "if len(named) != len(required) || len(slices.Compact(named)) != len(required) {",
+      "mutated": "if len(named) > len(required) {",
+      "detecting_test": "TestNonApplicabilityIsJustifiedByItsOwnEvidenceOnly",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: the basis is exactly the required observations"
+    },
+    {
+      "id": "R1F0-BASIS-MEMBER",
+      "milestone": "M2-F0-R1",
+      "invariant": "another observation is not this one's evidence",
+      "file": "internal/engine/supervisor.go",
+      "original": "if !slices.Contains(required, member) {",
+      "mutated": "if false {",
+      "detecting_test": "TestNonApplicabilityIsJustifiedByItsOwnEvidenceOnly",
+      "detecting_package": "./internal/engine/...",
+      "expected_failure_mode": "no longer holds: another observation is not this one's evidence"
     }
   ]
 }
