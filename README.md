@@ -296,68 +296,66 @@ content and secret detection are.
 
 ## Installation and requirements
 
-- Go **1.27.4**, the approved toolchain pinned in `go.mod` and built against exactly by CI —
-  not "any later version."
-- Linux with `openat2` and `renameat2` support (kernel 5.6+); the secure storage layer refuses
-  to run without them rather than falling back to a weaker filesystem check.
-- CI, and a separate manually-triggered qualification workflow (full fuzz campaigns across
-  all six fuzz targets, the real-filesystem/process-kill/cross-process opt-in suite, pinned
-  `govulncheck`), both pass on the current remediation candidate (`b0975b6`) on both **amd64**
-  and **arm64** (`ubuntu-24.04` and `ubuntu-24.04-arm` runners) — verified against the actual
-  workflow run logs, not assumed. This is CI/workflow success on this candidate, not a claim
-  that every M1-E-R1 finding has completed independent review and acceptance; see
-  [Development roadmap](#development-roadmap).
+InfraGuard enforces OS-level file security controls (`openat2` + `renameat2`, Linux kernel 5.6+, and `ext2`/`ext3`/`ext4` for durable `audit` report storage; see [ADR-0009](docs/ADR/0009-platform-support.md)). Pick the path that fits your device:
+
+### Linux (`amd64` / `arm64`, Go 1.27.4)
+
+Install directly with Go (puts `infraguard` in `$(go env GOPATH)/bin`):
 
 ```bash
-make build
-./bin/infraguard doctor
+go install github.com/umairmd385/infraguard/cmd/infraguard@latest
+infraguard doctor
 ```
 
-## Quick start (current capabilities)
+Or from a local clone (`make install` / `scripts/install.sh` puts `infraguard` in `~/.local/bin` and creates `~/.config/infraguard/example.yaml` with `0700`/`0600` permissions):
 
-1. Write what you want checked (`configs/example.yaml` is a real starting point):
+```bash
+git clone https://github.com/umairmd385/infraguard.git
+cd infraguard
+bash scripts/install.sh
+```
 
-   ```yaml
-   version: 1
-   project:
-     name: example-audit
-     environment: production
-   scope:
-     domains:
-       - example.com
-   assessment:
-     activity: baseline
-     network: public
-     modules: [dns, email, tls, http]
-   ```
+### macOS, Windows (WSL2 / Docker), or Linux without Go
 
-2. Put the config somewhere InfraGuard will actually trust — a regular file owned by you or
-   root, not group- or world-writable, with no symlink or `..` in its path. Every directory
-   above it must be owned by you or root and not writable by others, with one exception: an
-   *intermediate* directory (not the final directory holding the file) may be sticky and
-   writable, since the sticky bit stops others from renaming or removing the next entry on the
-   path — whose own owner and mode are then checked as usual
-   ([ADR-0012](docs/ADR/0012-trusted-input-directories.md)). A `0775` checkout, or the final
-   directory itself being group/world-writable even with the sticky bit set, is refused.
+- **Windows:** install Ubuntu in **WSL2** (Linux kernel 5.6+ on ext4) and run the Linux Go command above.
+- **macOS / any Docker or Podman host:** build and run inside the included container (Go `1.27.4` is bundled inside):
+
+  ```bash
+  docker build -t infraguard .
+  docker run --rm infraguard doctor
+  docker run --rm infraguard validate --config /home/infraguard/.config/infraguard/example.yaml
+  ```
+
+  > **Note on `audit` inside containers:** `doctor`, `validate`, and `plan` work on any Linux container host; `audit` requires mounting an `ext4` output directory (on macOS/Windows container overlayfs/tmpfs, `audit` refuses rather than writing reports on an unverified filesystem).
+
+- CI verification status: `ci.yml` and `qualify.yml` run on `ubuntu-24.04` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) with pinned toolchain Go `1.27.4`; local `M1-Q` on the wired M2 candidate remains open.
+
+## Quick start
+
+1. Create a private config directory and copy the starter config (owned by you, `0700` directory, `0600` file, no group/world write bits or symlinks; see [ADR-0012](docs/ADR/0012-trusted-input-directories.md)):
 
    ```bash
-   install -D -m 600 configs/example.yaml "$HOME/infraguard-config/example.yaml"
-   ./bin/infraguard validate --config "$HOME/infraguard-config/example.yaml"
-   ./bin/infraguard plan --config "$HOME/infraguard-config/example.yaml"
+   mkdir -p -m 0700 "$HOME/.config/infraguard"
+   install -m 0600 configs/example.yaml "$HOME/.config/infraguard/example.yaml"
    ```
 
-   `plan` prints the modules and checks this configuration would run, and why any are
-   excluded — a dry run you can read before anything actually touches `example.com`, which
-   nothing in this build can do yet.
+2. Check your host, validate the config, and preview the assessment plan:
 
-3. For a private network, add an explicit grant rather than a flag — see
-   [configs/private-baseline](configs/private-baseline/) (example values only) and
-   [AUTHORIZATION-MODEL](docs/AUTHORIZATION-MODEL.md). Today only `activity: baseline` can be
-   authorized at all; `active`, `passive`, `repository`, cloud and Kubernetes activities are not
-   yet implemented.
+   ```bash
+   infraguard doctor
+   infraguard validate --config "$HOME/.config/infraguard/example.yaml"
+   infraguard plan --config "$HOME/.config/infraguard/example.yaml"
+   ```
 
-Exit codes in this build: `0` ok, `1` internal error, `2` invalid configuration or usage,
-`3` authorization not established, `6` host requirement unmet.
+3. Run an authorized assessment (`audit` writes tamper-evident reports to `reporting.output_directory` on an `ext4` filesystem):
+
+   ```bash
+   infraguard audit --config "$HOME/.config/infraguard/example.yaml"
+   ```
+
+4. For a private network, add an explicit grant rather than a flag — see [configs/private-baseline](configs/private-baseline/) (example values only) and [AUTHORIZATION-MODEL](docs/AUTHORIZATION-MODEL.md). Today only `activity: baseline` can be authorized; `active`, `passive`, `repository`, cloud and Kubernetes activities are planned.
+
+Exit codes: `0` ok, `1` internal error, `2` invalid configuration or usage, `3` authorization not established, `4` incomplete assessment, `5` policy threshold failed (`audit`), `6` host requirement unmet.
 
 ## Real-world use case (planned workflow)
 

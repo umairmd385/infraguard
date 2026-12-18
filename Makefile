@@ -1,7 +1,10 @@
-.PHONY: build test verify release-boundary
+.PHONY: build install test verify release-boundary
 
 build:
 	go build -o bin/infraguard ./cmd/infraguard
+
+install:
+	CGO_ENABLED=0 go install -trimpath ./cmd/infraguard
 
 # The one test entrypoint, shared with CI. Prerequisites: docs/DEVELOPING.md.
 test:
