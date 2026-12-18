@@ -40,6 +40,7 @@ type capability struct {
 
 	ContractDir       string   // the package a check implements
 	ContractUsers     []string // who else may import it
+	CheckLinkAllowed  []string // authorized wiring files allowed to import CheckDir
 	CheckGuardMethods []string // guard methods a check may call
 	PrivilegedMethods []string // methods no check interface may declare
 }
@@ -62,7 +63,8 @@ func capabilities() capability {
 			"internal/netguard": {"Handle", "Answer", "Record", "TLSInfo", "Response", "Probe", "Negotiation", "Verification",
 				"Accepted", "RejectedByServer", "Inconclusive", "ClientCannotTest", "Verified", "Untrusted", "Expired",
 				"HostnameMismatch", "VerificationError", "NotEvaluated", "ErrConnect", "ErrTLS", "ErrUntrusted", "ErrHTTP",
-				"ErrTargetBudget", "ErrRefused", "ErrVersion", "Resolution", "Family"},
+				"ErrTargetBudget", "ErrRefused", "ErrVersion", "ErrDNS", "ErrQueryBudget", "ErrBlocked", "ErrResolver",
+				"Resolution", "Family"},
 			"internal/engine":   {"Check", "Result"},
 			"internal/findings": nil,
 		},
@@ -75,6 +77,7 @@ func capabilities() capability {
 		},
 		ContractDir:       "internal/engine",
 		ContractUsers:     []string{"internal/cli", "internal/engine"},
+		CheckLinkAllowed:  []string{"internal/cli/wire.go"},
 		CheckGuardMethods: []string{"Query", "Addresses", "Resolve", "Handshake", "HandshakeAt", "Get"},
 		PrivilegedMethods: []string{"AddEvidence", "Close", "Ended", "Issue", "Population", "Publish", "Release", "Resolver"},
 	}

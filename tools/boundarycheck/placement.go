@@ -36,8 +36,8 @@ func (b *boundary) placement() error {
 		dotEngine := false
 		for _, im := range f.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
-			if !inside && (p == namespace || strings.HasPrefix(p, namespace+"/")) {
-				b.k.out = append(b.k.out, fmt.Sprintf("%s: links the check package %q; no build may yet", rel, p))
+			if !inside && !slices.Contains(c.CheckLinkAllowed, rel) && (p == namespace || strings.HasPrefix(p, namespace+"/")) {
+				b.k.out = append(b.k.out, fmt.Sprintf("%s: links the check package %q outside authorized wiring", rel, p))
 			}
 			if p == contract {
 				name := path.Base(p)

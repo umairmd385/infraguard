@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/output"
 )
 
 const minimal = `version: 1

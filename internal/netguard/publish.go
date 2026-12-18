@@ -1,6 +1,6 @@
 package netguard
 
-import "example.invalid/infraguard/internal/findings"
+import "github.com/umairmd385/infraguard/internal/findings"
 
 // The guard creates the run's storage and keeps it (ADR-0013). These are the
 // only two things a supervisor may add to it.

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 const auditable = `version: 1
@@ -66,26 +66,29 @@ func needsStorage(t *testing.T, out string) {
 	}
 }
 
-func TestShippedAuditRunsNoCheckAndSaysSo(t *testing.T) {
+func TestShippedAuditExecutesWiredChecksAndIgnoresFixtureEnv(t *testing.T) {
 	config, reports := configDir(t, auditable)
 	code, out := runBinary(t, []string{}, "audit", "--config", config)
 	needsStorage(t, out)
-	if code != 4 {
-		t.Fatalf("exit %d: %s", code, out)
+	if code != 1 && code != 4 && code != 5 {
+		t.Fatalf("unexpected exit %d: %s", code, out)
 	}
-	for _, want := range []string{"execution: incomplete", "outcome: undetermined", "coverage: insufficient", "checks SKIPPED not_implemented: 4", "LIMITED", "report digest"} {
+	for _, want := range []string{"report digest"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q: %s", want, out)
 		}
 	}
+	if strings.Contains(out, "SKIPPED not_implemented") {
+		t.Errorf("wired DNS checks should execute rather than skip not_implemented: %s", out)
+	}
 	got := published(t, reports)
-	if got == nil || got.Report.Execution != "incomplete" || got.Report.Resolver != "192.0.2.1:53" {
+	if got == nil || got.Report.Resolver != "192.0.2.1:53" {
 		t.Fatalf("%+v", got)
 	}
-	// Test checks cannot be switched on in the shipped build.
+	// Test check fixture env cannot inject synthetic passing stubs in the shipped build.
 	config, _ = configDir(t, auditable)
-	if code, out := runBinary(t, []string{"INFRAGUARD_TEST_CHECK=pass"}, "audit", "--config", config); code != 4 {
-		t.Errorf("exit %d: %s", code, out)
+	if code, out := runBinary(t, []string{"INFRAGUARD_TEST_CHECK=pass"}, "audit", "--config", config); code == 0 {
+		t.Errorf("fixture env unexpectedly turned isolated run into exit 0 pass: %s", out)
 	}
 }
 

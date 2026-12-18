@@ -3,9 +3,9 @@ package engine
 import (
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/planner"
 )
 
 // Assemble builds the report of a run and the summary it states. The coverage

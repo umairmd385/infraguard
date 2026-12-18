@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 type fakeStore struct {

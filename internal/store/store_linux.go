@@ -20,10 +20,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/output"
-	"example.invalid/infraguard/internal/safefile"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 // extMagic is shared by ext2, ext3 and ext4: the qualified family.
@@ -349,7 +349,7 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		}
 		return ErrEvidenceLimit
 	}
-	if r.diskUsed()+size > r.limits.disk {
+	if r.diskUsed()+size+audit.MaxLine > r.limits.disk {
 		return r.fail(ErrBudget)
 	}
 	name := fmt.Sprintf("evidence-%06d.json", r.count+1)

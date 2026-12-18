@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
-	"example.invalid/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/planner"
 )
 
 func all(string) bool { return true }

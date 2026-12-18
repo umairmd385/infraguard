@@ -18,7 +18,7 @@ import (
 
 	"github.com/miekg/dns"
 
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // server is a loopback resolver on one port, UDP and TCP.

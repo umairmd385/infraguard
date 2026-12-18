@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"example.invalid/infraguard/internal/config"
-	"example.invalid/infraguard/internal/hostname"
-	"example.invalid/infraguard/internal/netaddr"
+	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/hostname"
+	"github.com/umairmd385/infraguard/internal/netaddr"
 )
 
 // watched is a file whose content the snapshot depends on.

@@ -24,4 +24,10 @@ netguard FuzzJudge
 netguard FuzzReadHead
 netaddr FuzzSpecialUseAgreesWithTheAddressPolicy
 netaddr FuzzSpecialUseISATAPIdentifier
+checks/dns FuzzParseCAA
+checks/email FuzzParseSPF
+checks/email FuzzParseDMARC
+checks/email FuzzParseDKIM
+checks/tls FuzzInspectCertificate
+checks/http FuzzParseHTTPHeaders
 TARGETS

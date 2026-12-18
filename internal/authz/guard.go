@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"example.invalid/infraguard/internal/config"
-	"example.invalid/infraguard/internal/safefile"
+	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 // Causes of cancellation, available from context.Cause.

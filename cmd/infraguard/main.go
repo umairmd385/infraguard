@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/cli"
-	"example.invalid/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/cli"
+	"github.com/umairmd385/infraguard/internal/platform"
 )
 
 func main() {

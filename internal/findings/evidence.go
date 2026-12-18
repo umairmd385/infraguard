@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"example.invalid/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/output"
 )
 
 // Limits of RESOURCE-LIMITS.

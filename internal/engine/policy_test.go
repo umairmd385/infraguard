@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 func check(id string, s findings.State, mandatory bool) findings.Check {

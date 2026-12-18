@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/engine"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
-	"example.invalid/infraguard/internal/output"
-	"example.invalid/infraguard/internal/planner"
-	"example.invalid/infraguard/internal/platform"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/engine"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // checksFor supplies the checks of a plan. This build has none (D-1): every
@@ -39,13 +39,6 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	if len(plan) > engine.MaxChecks {
 		diag.Line("refusing to audit: the plan exceeds %d checks", engine.MaxChecks)
 		return ExitUnmet
-	}
-
-	// No check is registered: wiring one in needs the owner's authorisation (D-1).
-	registry, err := engine.NewRegistry()
-	if err != nil {
-		diag.Line("internal error: %s", err)
-		return ExitInternal
 	}
 
 	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
@@ -69,11 +62,21 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		return openFailureCode(run, err)
 	}
 	defer guard.Close()
+	registry, err := registerChecks(guard, settings.Scope.DKIMSelectors)
+	if err != nil {
+		say("internal error: %s", err)
+		return ExitInternal
+	}
 	say("audit started: run %s, %d planned checks", run.RunID(), len(plan))
 
 	supervisor := &engine.Supervisor{Guard: guard, Registry: registry, Expect: expectFor,
-		Concurrency: settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
-	checksFor(supervisor, plan) // only the fixture build does anything
+		ExpectWithGuard: expectWithGuard(guard, settings.Scope.DKIMSelectors),
+		Concurrency:     settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
+	checksFor(supervisor, plan) // fixture builds inject test stubs here
+	if len(supervisor.Checks) > 0 {
+		supervisor.Registry = engine.Registry{}
+		supervisor.ExpectWithGuard = nil
+	}
 	got, err := supervisor.Run(ctx, plan)
 	if err != nil {
 		say("internal error: %s", err)
@@ -111,11 +114,11 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	policy := report.Policy
 	code := engine.ExitCode(summary, got.Findings, policy, got.Internal)
 
-	printSummary(out, run, summary, summaryResults(got, err, published))
 	if err != nil {
 		say("no verified report was written: %s", err)
 		return ExitInternal
 	}
+	printSummary(out, run, summary, summaryResults(got, err, published))
 	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
 	out.Line("report digest sha256 %s", published.Digest)
 	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")

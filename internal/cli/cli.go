@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/config"
-	"example.invalid/infraguard/internal/output"
-	"example.invalid/infraguard/internal/planner"
-	"example.invalid/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/platform"
 )
 
 // Exit codes used by this build.

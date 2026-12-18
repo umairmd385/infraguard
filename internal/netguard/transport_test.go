@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 )
 
 // P3-R1 M01: a response that was never fully received is not a malformed one.

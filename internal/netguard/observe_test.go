@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 
 	"github.com/miekg/dns"
 )

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/config"
 )
 
 // M1B-B01. A compile-time invariant: authorization values cannot be handed to

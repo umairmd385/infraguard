@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/findings"
 
 	"github.com/miekg/dns"
 )

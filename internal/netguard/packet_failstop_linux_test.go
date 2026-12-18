@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // unrecorded refuses chosen records of the real ledger with an error that does

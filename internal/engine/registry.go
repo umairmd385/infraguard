@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.invalid/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/planner"
 )
 
 // ErrRegistration reports a registration that is refused.

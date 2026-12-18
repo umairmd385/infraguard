@@ -22,8 +22,8 @@ import (
 	"github.com/miekg/dns"
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 type packet struct {

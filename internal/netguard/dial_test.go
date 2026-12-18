@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 var loopback = netip.MustParseAddr("127.0.0.1")

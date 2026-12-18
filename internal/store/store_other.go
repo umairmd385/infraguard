@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 // Run is unavailable on this platform (ADR-0009).

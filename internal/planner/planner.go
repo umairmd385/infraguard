@@ -5,8 +5,8 @@ package planner
 import (
 	"slices"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/netaddr"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/netaddr"
 )
 
 // Check is one planned check. Planning one says nothing about whether it is
@@ -63,11 +63,10 @@ func Build(run *authz.Run) Plan {
 	ranges := run.CIDRs()
 	if len(domains)+len(ranges) == 0 || run.Check() != nil {
 		return Plan{Blockers: []string{
-			"this build cannot execute checks (they arrive at M2)",
 			"no authorized run: nothing is planned",
 		}}
 	}
-	p := Plan{Blockers: []string{"this build cannot execute checks (they arrive at M2)"}}
+	var p Plan
 	modules := run.Modules()
 	for _, domain := range domains {
 		for _, check := range catalogue {

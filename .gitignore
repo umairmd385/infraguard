@@ -2,9 +2,19 @@
 .claude-flow/
 .swarm/
 .claude/
+.impeccable/
+.github/hooks/impeccable.json
 ruvector.db
 ruvector.db-*
 agentdb.rvf*
+
+# OS and editor noise
+.DS_Store
+**/.DS_Store
+._*
+*.swp
+*.swo
+*~
 
 # Build output
 /bin/

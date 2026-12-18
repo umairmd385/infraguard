@@ -101,7 +101,7 @@ func TestShippedBinaryNetworksOnlyThroughNetguard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const module = "example.invalid/infraguard/"
+	const module = "github.com/umairmd385/infraguard/"
 	var seen []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		pkg, imports, _ := strings.Cut(line, " ")

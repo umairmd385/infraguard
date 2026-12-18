@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 )
 
 // P3: an HTTPS request is three audited actions (TCP connection, TLS handshake,

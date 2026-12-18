@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 )
 
 // P4: one handshake pinned to one TLS version. Negotiation and certificate

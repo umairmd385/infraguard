@@ -119,6 +119,22 @@ func (h Handle) Observed(member string) (string, bool) {
 	return outcome, ok
 }
 
+// ObservedMembers returns a sorted copy of member names completed under this
+// handle. Only the guard writes them (via complete).
+func (h Handle) ObservedMembers() []string {
+	if h.h == nil {
+		return nil
+	}
+	h.h.guard.mu.Lock()
+	defer h.h.guard.mu.Unlock()
+	out := make([]string, 0, len(h.h.done))
+	for m := range h.h.done {
+		out = append(out, m)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Population is the asset's addresses, if the guard's own evidence lists all of
 // them: both families answered, the handle could have asked both, there is at
 // least one address and every one is permitted. Otherwise it is not known, and

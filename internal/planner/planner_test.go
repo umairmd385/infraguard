@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"example.invalid/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/authz"
 )
 
 func load(t *testing.T, body string) *authz.Run {
@@ -85,7 +85,7 @@ func TestPlanBlockers(t *testing.T) {
 	s := load(t, body)
 	all := strings.Join(Build(s).Blockers, "\n")
 	for _, want := range []string{
-		"cannot execute", "10.0.0.0/30", "no checks are defined for address ranges", "resolver",
+		"10.0.0.0/30", "no checks are defined for address ranges", "resolver",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("blockers lack %q:\n%s", want, all)

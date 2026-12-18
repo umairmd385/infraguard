@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // No guard, and so no way to the network, without the report directory's lock.

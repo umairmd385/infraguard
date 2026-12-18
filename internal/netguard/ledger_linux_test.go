@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // The real ledger failing at every record boundary: nothing may leave that has

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"regexp"
 
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 // Limits of RESOURCE-LIMITS.

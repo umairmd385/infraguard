@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // P3-R1 H01 over the real ledger and report store: after a ledger failure that

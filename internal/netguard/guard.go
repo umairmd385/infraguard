@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/planner"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // Errors.
@@ -280,13 +280,13 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 	if err := g.healthy(); err != nil {
 		return Handle{}, err
 	}
-	checks := planner.Build(g.run).Checks
-	i := slices.IndexFunc(checks, func(c planner.Check) bool { return c.ID == check && c.Target == asset })
-	if i < 0 || len(ops) == 0 {
+	catalogue := planner.Catalogue()
+	i := slices.IndexFunc(catalogue, func(c planner.Check) bool { return c.ID == check })
+	if i < 0 || !slices.Contains(g.run.Modules(), catalogue[i].Module) || !slices.Contains(g.run.Domains(), asset) || len(ops) == 0 {
 		return Handle{}, g.refuse(check, asset, "")
 	}
 	settings := g.run.Settings()
-	allowed := permitted(checks[i].Module, asset, settings.Scope.DKIMSelectors[asset])
+	allowed := permitted(catalogue[i].Module, asset, settings.Scope.DKIMSelectors[asset])
 	for _, op := range ops {
 		if !allowed(op) {
 			return Handle{}, g.refuse(check, asset, op)

@@ -18,7 +18,7 @@ func TestModuleDirectoriesAgreeWithTheGoCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := externalDirsOf(root, "example.invalid/infraguard", data, moduleCache())
+	got, err := externalDirsOf(root, "github.com/umairmd385/infraguard", data, moduleCache())
 	if err != nil || len(got) == 0 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -30,7 +30,7 @@ func TestModuleDirectoriesAgreeWithTheGoCommand(t *testing.T) {
 	}
 	want := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if p, d, ok := strings.Cut(line, "="); ok && d != "" && p != "example.invalid/infraguard" {
+		if p, d, ok := strings.Cut(line, "="); ok && d != "" && p != "github.com/umairmd385/infraguard" {
 			want[p] = d
 		}
 	}

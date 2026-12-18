@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
 // Check is one kind of check. None ships before M2 (D-1).

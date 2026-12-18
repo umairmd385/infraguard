@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
-	"example.invalid/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/planner"
 )
 
 // RESOURCE-LIMITS.
@@ -56,6 +56,9 @@ type Supervisor struct {
 	// Expect gives the scope of a planned check. Without it, or where it gives
 	// nil, nothing is complete.
 	Expect func(planner.Check) *Scope
+	// ExpectWithGuard builds Scope from guard-side evidence (Handle.Observed and
+	// Guard.Population) for wired checks; when non-nil it takes precedence over Expect.
+	ExpectWithGuard func(planner.Check, netguard.Handle) *Scope
 
 	mu        sync.Mutex
 	collector findings.Collector
@@ -291,8 +294,11 @@ func (s *Supervisor) handleUnfinished(h netguard.Handle) bool {
 // the scope; none of its findings are then kept.
 func (s *Supervisor) grade(c findings.Check, r Result, cut bool, h netguard.Handle) (findings.Check, bool) {
 	var scope *Scope
-	if s.Expect != nil {
-		scope = s.Expect(planner.Check{ID: c.ID, Target: c.Target, Mandatory: c.Mandatory})
+	pc := planner.Check{ID: c.ID, Target: c.Target, Mandatory: c.Mandatory}
+	if s.ExpectWithGuard != nil {
+		scope = s.ExpectWithGuard(pc, h)
+	} else if s.Expect != nil {
+		scope = s.Expect(pc)
 	}
 	c.State, c.Reason = r.State, r.Reason
 	if !findings.ValidReason(r.Reason) {

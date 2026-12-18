@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/config"
-	"example.invalid/infraguard/internal/hostname"
+	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/hostname"
 )
 
 var start = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)

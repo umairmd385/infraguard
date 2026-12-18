@@ -3917,6 +3917,61 @@
       "detecting_test": "TestNoResultIsAcceptedPastTheHandlesDeadline",
       "detecting_package": "./internal/engine/...",
       "expected_failure_mode": "no longer holds: the hard deadline is reckoned from before the handle exists"
+    },
+    {
+      "id": "M2A-CAA-IODEF-ONLY",
+      "milestone": "M2-A",
+      "invariant": "a CAA set holding only iodef imposes no ordinary issuance restriction",
+      "file": "internal/checks/dns/caa.go",
+      "original": "\t\tcase \"iodef\":\n\t\t\t// Reporting property only; imposes no issuance restriction.\n\t\t\tsummaryParts = append(summaryParts, fmt.Sprintf(\"%d iodef\", flags))",
+      "mutated": "\t\tcase \"iodef\":\n\t\t\thasIssue = true\n\t\t\tsummaryParts = append(summaryParts, fmt.Sprintf(\"%d iodef\", flags))",
+      "detecting_test": "TestCAAStatesAndDiscovery",
+      "detecting_package": "./internal/checks/dns/...",
+      "expected_failure_mode": "iodef-only CAA set is mistakenly treated as restricting ordinary issuance"
+    },
+    {
+      "id": "M2B-SPF-ALLOW-ALL",
+      "milestone": "M2-B",
+      "invariant": "+all or bare all produces spf-allow-all failure",
+      "file": "internal/checks/email/spf.go",
+      "original": "\tswitch parsed.allQual {\n\tcase \"+\":\n\t\tif err := add(\"spf-allow-all\", findings.Fail, \"high\", \"high\",",
+      "mutated": "\tswitch parsed.allQual {\n\tcase \"invalid\":\n\t\tif err := add(\"spf-allow-all\", findings.Fail, \"high\", \"high\",",
+      "detecting_test": "TestSPFStates",
+      "detecting_package": "./internal/checks/email/...",
+      "expected_failure_mode": "+all SPF policy silently escapes failure"
+    },
+    {
+      "id": "M2C-PROTO-LEGACY-INDEPENDENT-OF-TRUST",
+      "milestone": "M2-C",
+      "invariant": "accepted TLS 1.0/1.1 is reported even when certificate verification is not verified (IG-M2P-R2-01)",
+      "file": "internal/checks/tls/protocols.go",
+      "original": "\t\tp, ok := results[legacy.id]\n\t\tif ok && p.Negotiation == netguard.Accepted {",
+      "mutated": "\t\tp, ok := results[legacy.id]\n\t\tif ok && p.Negotiation == netguard.Accepted && p.Verification == netguard.Verified {",
+      "detecting_test": "TestProtocolStates",
+      "detecting_package": "./internal/checks/tls/...",
+      "expected_failure_mode": "legacy TLS 1.0/1.1 on an untrusted certificate is hidden"
+    },
+    {
+      "id": "M2D-HTTP-STRICT-DYNAMIC-INLINE",
+      "milestone": "M2-D",
+      "invariant": "CSP 'strict-dynamic' alone does not suppress 'unsafe-inline' findings (IG-M2P-R2-04)",
+      "file": "internal/checks/http/response.go",
+      "original": "\t\t\tcase \"'unsafe-inline'\":\n\t\t\t\t// IG-M2P-R2-04: 'strict-dynamic' alone never suppresses 'unsafe-inline'; only nonce/hash does.\n\t\t\t\tif !nonceOrHash {",
+      "mutated": "\t\t\tcase \"'unsafe-inline'\":\n\t\t\t\tif !nonceOrHash && !strings.Contains(strings.Join(tokens, \" \"), \"'strict-dynamic'\") {",
+      "detecting_test": "TestHTTPResponseStates",
+      "detecting_package": "./internal/checks/http/...",
+      "expected_failure_mode": "'strict-dynamic' without nonce or hash suppresses unsafe-inline finding"
+    },
+    {
+      "id": "M2E-CLI-ALL-CHECKS-REGISTERED",
+      "milestone": "M2-E",
+      "invariant": "all 11 catalogued checks are registered by M2-E wiring",
+      "file": "internal/cli/wire.go",
+      "original": "\treturn engine.NewRegistry(\n\t\tengine.Registration{ID: \"dns.resolution\", Check: checkdns.NewResolution(client)},",
+      "mutated": "\t_ = checkdns.NewResolution(client)\n\treturn engine.NewRegistry(",
+      "detecting_test": "TestRegisterChecksCoversCatalogue",
+      "detecting_package": "./internal/cli/...",
+      "expected_failure_mode": "dns.resolution is omitted from wired check registry"
     }
   ]
 }

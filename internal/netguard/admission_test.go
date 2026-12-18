@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 )
 
 // P3-R1 H02: from the moment an append has failed, nothing is admitted, even

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 // Scope is what a check is expected to observe on one target. It comes from the

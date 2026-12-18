@@ -22,9 +22,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/safefile"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 func now() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) }
@@ -520,6 +520,18 @@ func TestBudgetsStopOrMarkTheRun(t *testing.T) { // RESOURCE-LIMITS
 	r.limits.disk = r.written + 100
 	if err := r.AddEvidence(evidence(t, "x")); !errors.Is(err, ErrBudget) || r.Err() == nil {
 		t.Fatalf("disk budget: %v", err)
+	}
+	must(t, r.Close())
+	// Leave enough room for the evidence file itself, but not its ledger record.
+	r = create(t, root, id('d'))
+	ev := evidence(t, "x")
+	evBody, _ := json.Marshal(ev)
+	r.limits.disk = r.diskUsed() + int64(len(evBody)) + audit.MaxLine - 1
+	if err := r.AddEvidence(ev); !errors.Is(err, ErrBudget) || r.Err() == nil {
+		t.Fatalf("evidence ledger budget: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, id('d'), "evidence-000001.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphaned evidence file created on ErrBudget: %v", err)
 	}
 
 	// Too large for the report limit: a summary that says it is incomplete.

@@ -23,7 +23,7 @@ func TestChecksAreImplementedAndLinkedOnlyWhereAllowed(t *testing.T) {
 			"internal/checks/web/bad.go": pkg("web", `type W struct{ engine.Check }`, q("fx/internal/engine")),
 		},
 		"the command links a check": {"cmd/infraguard/wire.go": pkg("main", "", "_ "+q("fx/internal/checks/web"))},
-		"cli links a check":         {"internal/cli/wire.go": pkg("cli", "", "_ "+q("fx/internal/checks/web"))},
+		"cli links outside wire.go": {"internal/cli/other.go": pkg("cli", "", "_ "+q("fx/internal/checks/web"))},
 		"a fixture file links one":  {"internal/cli/checks_testhook.go": "//go:build infraguard_testchecks\n\n" + pkg("cli", "", "_ "+q("fx/internal/checks/web"))},
 	} {
 		if _, ok := edits["internal/engine/engine.go"]; !ok {

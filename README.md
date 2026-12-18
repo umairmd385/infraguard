@@ -32,22 +32,18 @@ Discover. Assess. Understand. Remediate.
 
 ## Development status
 
-**Pre-release — under active development.** Current milestone: **M1-E-R1**, remediation and
-qualification of the secure storage and audit layer.
+**Pre-release — under active development.** Current state: **M0 and M1 (A–E) accepted; M2-0 foundation implemented** (see [M2-FOUNDATION-STATUS](docs/M2-FOUNDATION-STATUS.md)), **M2-A–E implemented and wired** (`audit` registers all 11 native checks across DNS, email, TLS, and HTTP; independent review and Linux `M1-Q` qualification still required before release).
 
 What exists today:
 
-- Strict configuration validation and the `validate`, `plan`, `doctor`, `version` commands.
+- Strict configuration validation and the `validate`, `plan`, `audit`, `doctor`, `version` commands (`audit` executes the 11 registered native checks across `dns`, `email`, `tls`, and `http` through `netguard` and `engine`).
 - Scope and authorization: canonicalisation, grants, and an immutable per-run authorization
   snapshot.
-- Secure storage and a hash-chained, tamper-evident audit ledger (library only — no command
-  wires it up yet).
-- Structured findings, evidence and report-schema validation (library only).
+- Guarded native network layer (`netguard`: DNS pinning, single-flight, `Resolve`, destination policy, TLS/HTTP action auditing, version-pinned `HandshakeAt`, trust snapshot, rate budgets).
+- Execution supervisor with deadlines, observation-scope grading (`ExpectWithGuard` backed by `Handle.Observed` and `Guard.Population`), coverage accounting, exit codes, and signal handling.
+- Secure storage and a hash-chained, tamper-evident audit ledger, plus structured findings, evidence and report-schema v1.2 validation.
 
-What does **not** exist yet: InfraGuard performs **no network assessment**, executes **no
-external scanner**, and accesses **no cloud or Kubernetes infrastructure**. The capability
-sections below describe the intended product; anything not listed above as "exists today" is
-planned, not implemented. See [Development roadmap](#development-roadmap) for what gates what.
+What does **not** exist yet: external-scanner execution (M3/M4), cloud/Kubernetes assessment (M7/M8), and completed Linux runtime `M1-Q` qualification of the wired candidate. The capability sections below describe the intended product; anything not listed above as "exists today" is planned, not implemented. See [Development roadmap](#development-roadmap) for what gates what.
 
 ## What InfraGuard is
 
@@ -87,8 +83,8 @@ privileged — and what should get fixed first.
 
 > These are intended benefits of the finished product, not current behavior. The current
 > pre-release implementation provides configuration validation, authorization, offline
-> planning and host compatibility checks, alongside storage, audit and evidence libraries
-> awaiting final M1-E-R1 qualification. See [Development status](#development-status).
+> planning, host compatibility checks, the `audit` supervisor/storage/netguard foundation,
+> and isolated M2-A DNS check development awaiting review and `M1-Q`. See [Development status](#development-status).
 
 - **Understand your external attack surface** — public domains/subdomains, exposed ports and
   services, DNS/email/TLS configuration, public APIs, before they become incidents.
@@ -162,15 +158,16 @@ certification authority.
 - Strict, fail-closed YAML configuration parsing with no silent coercion.
 - Scope canonicalisation and an explicit authorization model separate from configuration — see
   [Security and authorization model](#security-and-authorization-model).
-- Offline assessment planning (`plan`) and host-compatibility checks (`doctor`).
-- A secure storage library with descriptor-relative filesystem operations and a hash-chained,
-  tamper-evident audit ledger, plus structured findings/evidence/report validation — built and
-  tested, not yet wired into any command.
+- Offline assessment planning (`plan`), host-compatibility checks (`doctor`), and the
+  supervised `audit` runner (no checks wired into the shipped command yet).
+- Guarded native network layer (`netguard`), execution supervisor (`engine`), descriptor-relative
+  secure storage with a hash-chained audit ledger (`store`/`audit`), and structured
+  findings/evidence/report validation (`findings`).
 
 ### Planned
 
-- Native security checks: DNS, email (SPF/DKIM/DMARC posture), TLS/certificate, and HTTP
-  security-header assessment (M2).
+- Native security checks: DNS (M2-A in development, not yet wired), email, TLS/certificate, and
+  HTTP security-header assessment (M2-B–E).
 - A guarded native network layer providing destination policy enforcement, DNS pinning and
   resource budgets for InfraGuard's own checks (M1-C), alongside separately qualified
   containment mechanisms for external security tools (M3-S/M4-S) — an external tool does not
@@ -235,9 +232,9 @@ flowchart TD
     D --> F[Authorization Snapshot<br/>immutable per run]
     E --> F
     C -->|validation fails| R[Refuse execution]
-    F --> G[Execution Supervisor<br/>M1-D, planned]
-    G --> H[Guarded Native Network Layer<br/>M1-C, planned]
-    H --> I[Native checks<br/>DNS / email / TLS / HTTP<br/>M2, planned]
+    F --> G[Execution Supervisor<br/>M1-D]
+    G --> H[Guarded Native Network Layer<br/>M1-C &amp; M2-0]
+    H --> I[Native checks<br/>DNS / email / TLS / HTTP<br/>M2, not wired]
     G --> J[External Scanner Sandbox Boundary<br/>M3-S/M4-S, planned<br/>independently qualified, not inherited from H]
     J --> M[External adapters<br/>M3/M4, planned]
     G --> N[Evidence validation]
@@ -249,13 +246,13 @@ flowchart TD
     classDef implemented fill:#1b5e20,color:#fff,stroke:#0d3b10
     classDef planned fill:#424242,color:#eee,stroke:#1a1a1a,stroke-dasharray: 4 3
     classDef refused fill:#7f1d1d,color:#fff,stroke:#450a0a
-    class A,B,D,E,F,K,N implemented
-    class C,G,H,I,J,M,L planned
+    class A,B,D,E,F,G,H,K,N implemented
+    class C,I,J,M,L planned
     class R refused
 ```
 
-Solid-colored boxes exist today as libraries (storage, audit and evidence validation are
-implemented but still awaiting final M1-E-R1 qualification and independent acceptance);
+Solid-colored boxes exist today (storage, audit, netguard, and the supervisor are implemented,
+while native check modules are still not wired into the shipped `audit` command);
 dashed boxes are planned and not yet implemented. The external scanner sandbox is drawn as a
 separate boundary deliberately: an external tool must not be assumed safe merely because the
 native guarded network layer exists — its containment requires its own independent
@@ -456,11 +453,12 @@ Source of truth: [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 | M0 | Architecture and security design | Accepted |
 | M1-A | CLI, config, redaction, `validate`/`doctor` | Accepted |
 | M1-B | Scope, grants, authorization snapshot, `plan` | Accepted |
-| M1-E | Secure storage, audit ledger, evidence, report schema | M1-E-R1 remediation implemented; CI and the separate qualification workflow (full fuzzing, real-filesystem/process-kill/cross-process tests, `govulncheck`) both verified green on Linux amd64/arm64 for candidate `b0975b6`. Not all findings have completed independent review and acceptance yet |
-| M1-C | Guarded network layer (DNS, destination policy, pinning, budgets) | Planned |
-| M1-D | Execution supervisor, deadlines, coverage, exit codes | Planned |
-| M1-Q | Integrated qualification across M1-A, M1-B, M1-E, M1-C, M1-D | Planned |
-| M2 | Native DNS, email, TLS, HTTP checks (first preview release) | Planned |
+| M1-E | Secure storage, audit ledger, evidence, report schema | Accepted |
+| M1-C | Guarded network layer (DNS, destination policy, pinning, budgets) | Accepted |
+| M1-D | Execution supervisor, deadlines, coverage, exit codes, `audit` | Accepted |
+| M2-0 | Foundation prerequisites (P1–P11, M2-F0/F0-R1) | P1–P8 accepted; P9–P11/F0 conditionally/design accepted; F0-R1 &amp; WIP remediation awaiting review |
+| M1-Q | Integrated qualification across M1-A..D + M2-0 | Deferred until before preview release or operational assessment |
+| M2 | Native DNS, email, TLS, HTTP checks (first preview release) | M2-A–E implemented and wired in `internal/cli/wire.go`; awaiting independent review and Linux `M1-Q` |
 | M3-S / M3 | Sandbox qualification; passive discovery adapters | Planned |
 | M4-S / M4 | Active-scan qualification; active and repository adapters | Planned |
 | M5 | Findings correlation, HTML reporting | Planned |
@@ -472,17 +470,13 @@ Every gate requires its own independent review before the next milestone starts.
 
 ## Current limitations
 
-See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the complete, current list. Headlines:
+See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and [docs/M2-FOUNDATION-STATUS.md](docs/M2-FOUNDATION-STATUS.md). Headlines:
 
-- No command uses storage yet; it is a library pending M1-D integration.
+- Native M2-A–D checks are wired in [wire.go](internal/cli/wire.go), while independent implementation review and full Linux `M1-Q` qualification remain pending before release.
 - The audit chain does not stop a rewrite by someone who can already write the run directory —
   external anchoring is deferred.
-- Power loss and real disk exhaustion are not yet qualified. Process-kill qualification exists
-  for ext4 specifically (not the whole ext filesystem family) against the M1-E baseline; the
-  latest M1-E-R1 remediation candidate has passed CI on real Linux hardware, and a separate
-  qualification workflow for fuzzing/real-filesystem/process-kill/`govulncheck` exists, but
-  that candidate has not yet completed independent crash-qualification review.
-- No network or external-scanner execution capability exists in this build.
+- Power loss and real disk exhaustion are not yet qualified; `M1-Q` (full `make test`, full mutation manifest, packet capture, fuzzing, and both Linux architectures) has not run on the current foundation candidate.
+- No external-scanner execution capability exists in this build.
 
 ## Frequently asked questions
 

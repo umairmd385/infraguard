@@ -24,13 +24,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/engine"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
-	"example.invalid/infraguard/internal/planner"
-	"example.invalid/infraguard/internal/store"
 	"github.com/miekg/dns"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/engine"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 type real struct {

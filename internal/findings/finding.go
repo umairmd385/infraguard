@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.invalid/infraguard/internal/hostname"
+	"github.com/umairmd385/infraguard/internal/hostname"
 )
 
 // State is the result of one check.

@@ -19,7 +19,7 @@ import (
 
 	"github.com/miekg/dns"
 
-	"example.invalid/infraguard/internal/netaddr"
+	"github.com/umairmd385/infraguard/internal/netaddr"
 )
 
 // RESOURCE-LIMITS.

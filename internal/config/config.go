@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"example.invalid/infraguard/internal/hostname"
-	"example.invalid/infraguard/internal/netaddr"
-	"example.invalid/infraguard/internal/safefile"
+	"github.com/umairmd385/infraguard/internal/hostname"
+	"github.com/umairmd385/infraguard/internal/netaddr"
+	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 // Config is a validated configuration with defaults applied.

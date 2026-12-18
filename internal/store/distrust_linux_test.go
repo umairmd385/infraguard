@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"example.invalid/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/audit"
 )
 
 // P3-R1 H01/H02: a run whose record was refused is not one whose guarantees held.

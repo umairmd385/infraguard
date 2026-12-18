@@ -15,11 +15,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/engine"
-	"example.invalid/infraguard/internal/findings"
-	"example.invalid/infraguard/internal/netguard"
-	"example.invalid/infraguard/internal/planner"
-	"example.invalid/infraguard/internal/store"
+	"github.com/umairmd385/infraguard/internal/engine"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/netguard"
+	"github.com/umairmd385/infraguard/internal/planner"
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
 // says is a check that sends nothing and claims what the test tells it to.

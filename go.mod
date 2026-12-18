@@ -1,4 +1,4 @@
-module example.invalid/infraguard
+module github.com/umairmd385/infraguard
 
 go 1.27.4
 

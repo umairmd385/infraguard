@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"example.invalid/infraguard/internal/safefile"
+	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 // The trust snapshot of a run (M2-0 P5): the selected bundle is read once, and

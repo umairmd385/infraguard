@@ -5,7 +5,7 @@ package engine
 import (
 	"slices"
 
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 // Results is everything the checks of one run produced.

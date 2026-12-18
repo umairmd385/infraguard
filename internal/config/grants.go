@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"example.invalid/infraguard/internal/netaddr"
+	"github.com/umairmd385/infraguard/internal/netaddr"
 )
 
 // Grant is one schema-valid authorization record. Being listed authorizes

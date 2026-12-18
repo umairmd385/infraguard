@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"example.invalid/infraguard/internal/audit"
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/audit"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 // The writer must not publish what its own reader refuses. Validate does not

@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"example.invalid/infraguard/internal/authz"
-	"example.invalid/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/findings"
 )
 
 func certPEM(der []byte) []byte {

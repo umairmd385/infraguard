@@ -36,9 +36,7 @@ that. No interface in the closure may declare `AddEvidence`, `Close`, `Ended`, `
 if the guard gains a method that is on neither list.
 
 ## Placement (P8)
-- Nothing outside `internal/checks/` imports a package under it, fixture files included.
-  So no build, the shipped command among them, links a check. Authorised wiring must
-  change this rule explicitly.
+- Nothing outside `internal/checks/` imports a package under it **except** the sole authorised wiring file `internal/cli/wire.go` (`D-1`); fixture files, CLI handlers outside `wire.go`, and `cmd/` remain refused.
 - No type outside the namespace has both `Operations` and `Run` methods (the approved
   fixture file excepted), so a check cannot be written in `internal/cli` or elsewhere.
 - `engine.Check` is not embedded anywhere outside `engine`.
