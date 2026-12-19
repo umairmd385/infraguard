@@ -310,6 +310,41 @@ func TestReportInvariants(t *testing.T) { // S20, ADR-0008
 	if err := badDisc.Validate(); !errors.Is(err, ErrReport) {
 		t.Fatalf("invalid discovered status got %v, want ErrReport", err)
 	}
+
+	repoFind, err := New(Input{
+		CheckID: "repo.secrets", CheckVersion: "1", Key: "rule:main.go:1",
+		Asset: Asset{Kind: "repository", Name: "/repo"}, State: Fail, Severity: "high", Confidence: "medium",
+		Title: "Potential secret", Impact: "Exposed key.", Verification: "Inspect and rotate.",
+		Remediation: Remediation{General: "Rotate key."},
+	})
+	if err != nil {
+		t.Fatalf("repository finding refused: %v", err)
+	}
+	repoRep := Report{
+		SchemaVersion: SchemaVersion, ToolVersion: "dev", RunID: strings.Repeat("ef", 16),
+		Activity: "repository", Network: "offline",
+		TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("3", 64),
+		Modules: []string{"repo-secrets"}, NotAssessed: nil,
+		Digests: map[string]string{"config": strings.Repeat("0", 64)},
+		Policy:  Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
+		Start:   at, End: at.Add(time.Second),
+		Execution: "complete", Outcome: "findings",
+		Coverage: Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
+		Checks: []Check{{ID: "repo.secrets", Version: "1", Target: "/repo", State: Fail,
+			Completeness: Complete, EndpointCoverage: Unverified,
+			Observations: []Observation{{ID: "sandbox:gitleaks", Status: Observed}}}},
+		Findings: []Finding{repoFind},
+	}
+	if err := repoRep.Validate(); err != nil {
+		t.Fatalf("valid repository report failed: %v", err)
+	}
+	if _, err := New(Input{
+		CheckID: "repo.secrets", CheckVersion: "1", Key: "k",
+		Asset: Asset{Kind: "repository", Name: "bad\nrepo"}, State: Fail, Severity: "high", Confidence: "medium",
+		Title: "t", Impact: "i", Verification: "v", Remediation: Remediation{General: "g"},
+	}); !errors.Is(err, ErrFinding) {
+		t.Fatalf("newline repository name accepted, got %v", err)
+	}
 	for name, mutate := range map[string]func(*Report){
 		"complete with error":     func(r *Report) { r.Checks[0].State = Error },
 		"complete with skipped":   func(r *Report) { r.Checks[0].State, r.Checks[0].Reason = Skipped, "cancelled" },

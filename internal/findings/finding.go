@@ -120,6 +120,8 @@ func canonicalAsset(a Asset) (string, bool) {
 	case "cidr":
 		p, err := netip.ParsePrefix(a.Name)
 		return p.String(), err == nil && p == p.Masked()
+	case "repository":
+		return a.Name, a.Name != "" && len(a.Name) <= maxText && !strings.ContainsAny(a.Name, "\x00\r\n")
 	}
 	return "", false
 }

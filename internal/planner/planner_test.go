@@ -1,11 +1,14 @@
 package planner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
 )
@@ -235,5 +238,89 @@ passive: {providers: [shodan, subfinder]}
 	}
 	if len(PassiveCatalogue()) != 4 {
 		t.Fatalf("unexpected passive catalogue len %d", len(PassiveCatalogue()))
+	}
+}
+
+func TestActiveAndRepoPlanAndCatalogues(t *testing.T) {
+	if len(ActiveCatalogue()) != 4 || len(RepoCatalogue()) != 1 {
+		t.Fatalf("unexpected M4 catalogue sizes: active=%d repo=%d", len(ActiveCatalogue()), len(RepoCatalogue()))
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	docBytes := []byte("approval doc")
+	sum := sha256.Sum256(docBytes)
+	if err := os.WriteFile(filepath.Join(dir, "doc.pdf"), docBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repoDir := filepath.Join(dir, "src")
+	if err := os.Mkdir(repoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repoCfg := filepath.Join(dir, "repo.yaml")
+	if err := os.WriteFile(repoCfg, []byte(`version: 1
+project: {name: r, environment: e}
+scope: {repositories: [./src]}
+assessment: {activity: repository, network: offline, modules: [repo-secrets]}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rRun, err := authz.Open(t.Context(), repoCfg, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rRun.Cancel)
+	rPlan := Build(rRun)
+	if len(rPlan.Checks) != 1 || rPlan.Checks[0].ID != "repo.secrets" || rPlan.Checks[0].Target != repoDir {
+		t.Fatalf("unexpected repo plan: %+v", rPlan)
+	}
+
+	grants := `version: 1
+grants:
+  - id: G-ACT
+    activity: active
+    network: public
+    assets: [api.example.com]
+    cidrs: [93.184.216.0/24]
+    ports: [443]
+    activities: [port-scan-tcp-connect]
+    verification_token: tokentokentokentoken123
+    not_before: ` + now.Add(-time.Hour).Format("2006-01-02T15:04:05Z") + `
+    not_after: ` + now.Add(24*time.Hour).Format("2006-01-02T15:04:05Z") + `
+    approved_by: "secops"
+    reference: "T-1"
+    document: doc.pdf
+    document_sha256: ` + hex.EncodeToString(sum[:]) + `
+    provider_terms_acknowledged: true
+`
+	if err := os.WriteFile(filepath.Join(dir, "grants.yaml"), []byte(grants), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	actCfg := filepath.Join(dir, "act.yaml")
+	if err := os.WriteFile(actCfg, []byte(`version: 1
+project: {name: a, environment: e}
+scope: {domains: [api.example.com]}
+assessment: {activity: active, network: public, modules: [port-scan]}
+authorization: {grants_file: grants.yaml, grant_id: G-ACT}
+dns: {resolver: "192.0.2.1:53"}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aRun, err := authz.Open(t.Context(), actCfg, authz.SystemClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(aRun.Cancel)
+	aPlan := Build(aRun)
+	if len(aPlan.Checks) != 1 || aPlan.Checks[0].ID != "active.port-scan" || len(aPlan.Blockers) != 1 {
+		t.Fatalf("unexpected active plan: %+v", aPlan)
+	}
+	if len(Unselected(aRun)) != 3 {
+		t.Fatalf("unexpected active unselected count %d: %v", len(Unselected(aRun)), Unselected(aRun))
 	}
 }

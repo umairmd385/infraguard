@@ -253,6 +253,38 @@ func (r *Run) Modules() []string { return slices.Clone(r.get().modules) }
 // Providers lists the consented passive providers (M3).
 func (r *Run) Providers() []string { return slices.Clone(r.get().settings.Passive.Providers) }
 
+// Repositories lists authorized offline repository paths (M4).
+func (r *Run) Repositories() []string {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.repositories)
+}
+
+// GrantPorts lists authorized ports from an active grant (M4).
+func (r *Run) GrantPorts() []uint16 {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.grantPorts)
+}
+
+// GrantCIDRs lists authorized target CIDRs from a grant (M2/M4).
+func (r *Run) GrantCIDRs() []netip.Prefix {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.grantCIDRs)
+}
+
+// VerificationToken returns the DNS control-proof token for active public runs (M4).
+func (r *Run) VerificationToken() string {
+	if !r.live() {
+		return ""
+	}
+	return r.s.verificationToken
+}
+
 // ExcludedDomains lists excluded names.
 func (r *Run) ExcludedDomains() []string { return slices.Clone(r.get().excludedDomains) }
 

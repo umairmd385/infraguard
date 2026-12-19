@@ -203,8 +203,15 @@ func coverage(out *output.Sink, run *authz.Run) {
 			strings.Join(run.Modules(), ","), strings.Join(missing, ","))
 		return
 	}
-	if run.Activity() == "passive" {
+	switch run.Activity() {
+	case "passive":
 		out.Line("coverage: passive discovery modules; this is not comprehensive infrastructure coverage")
+		return
+	case "active":
+		out.Line("coverage: all four active modules; this is not comprehensive infrastructure coverage")
+		return
+	case "repository":
+		out.Line("coverage: offline repository scanning module; this is not comprehensive infrastructure coverage")
 		return
 	}
 	out.Line("coverage: all four baseline modules; this is not comprehensive infrastructure coverage")
@@ -239,6 +246,9 @@ func plan(out *output.Sink, s *authz.Run) {
 	}
 	for _, r := range s.CIDRs() {
 		out.Line("target range %s", r)
+	}
+	for _, rp := range s.Repositories() {
+		out.Line("target repository %s", rp)
 	}
 	for _, d := range s.ExcludedDomains() {
 		out.Line("excluded domain %s", d)

@@ -25,8 +25,11 @@ type watched struct {
 type snapshot struct {
 	runID, activity, network, grantID string
 	activities, modules               []string
+	repositories                      []string
 	domains, excludedDomains          []string
 	cidrs, excluded, grantCIDRs       []netip.Prefix
+	grantPorts                        []uint16
+	verificationToken                 string
 	digests                           map[string]string
 	files                             []watched
 	settings                          config.Config
@@ -61,7 +64,13 @@ func (s *snapshot) permitsDestination(a netip.Addr) bool {
 	case "private":
 		return netaddr.PrivateDestination(a, s.grantCIDRs)
 	case "public", "provider":
-		return netaddr.PublicDestination(a)
+		if !netaddr.PublicDestination(a) {
+			return false
+		}
+		if s.activity == "active" {
+			return within(s.grantCIDRs, a)
+		}
+		return true
 	}
 	return false
 }

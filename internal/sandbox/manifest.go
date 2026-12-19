@@ -55,7 +55,7 @@ type Manifest struct {
 type Entry struct {
 	Name               string `json:"name"`
 	Version            string `json:"version"`
-	Class              string `json:"class"` // offline or passive in M3-S
+	Class              string `json:"class"` // offline, passive, or active (M4-S)
 	Platform           string `json:"platform"`
 	SHA256             string `json:"sha256"`
 	SourceURL          string `json:"source_url"`
@@ -104,8 +104,8 @@ func validateEntry(e Entry) error {
 		return fmt.Errorf("%w: invalid entry name %q", ErrManifest, e.Name)
 	case strings.TrimSpace(e.Version) == "" || len(e.Version) > 64:
 		return fmt.Errorf("%w: invalid version for %s", ErrManifest, e.Name)
-	case e.Class != "offline" && e.Class != "passive":
-		return fmt.Errorf("%w: class %q is not permitted in M3-S", ErrManifest, e.Class)
+	case e.Class != "offline" && e.Class != "passive" && e.Class != "active":
+		return fmt.Errorf("%w: class %q is not permitted", ErrManifest, e.Class)
 	case !platformRe.MatchString(e.Platform):
 		return fmt.Errorf("%w: unsupported platform %q", ErrManifest, e.Platform)
 	case !sha256HexRe.MatchString(e.SHA256):

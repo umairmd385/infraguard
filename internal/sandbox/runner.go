@@ -16,7 +16,9 @@ type Spec struct {
 	Flags        []string // fixed planner-derived flags only; never user free-form
 	DataArgs     []string // validated via ValidateDataArg (must not start with '-')
 	Env          map[string]string
-	InputDir     string // optional read-only bind directory
+	InputDir     string // optional read-only bind directory (/input)
+	RepoDir      string // optional read-only noexec repository tree (/repo, M4-S)
+	EgressSocket string // optional host active-egress Unix socket (/run/egress.sock, M4-S)
 	Limits       Limits
 	Timeout      time.Duration
 	HelperBinary string // path to binary exposing EnterInit (defaults to os.Executable in Linux runner)
@@ -78,6 +80,26 @@ func (Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 		}
 	}
 
+	if spec.RepoDir != "" {
+		cleanRepo := filepath.Clean(spec.RepoDir)
+		if !filepath.IsAbs(cleanRepo) || cleanRepo != spec.RepoDir {
+			return Result{}, fmt.Errorf("%w: repo_dir must be clean absolute path", ErrTampered)
+		}
+		if err := checkNoSymlinks(cleanRepo, true); err != nil {
+			return Result{}, err
+		}
+	}
+	if spec.EgressSocket != "" {
+		cleanSock := filepath.Clean(spec.EgressSocket)
+		if !filepath.IsAbs(cleanSock) || cleanSock != spec.EgressSocket {
+			return Result{}, fmt.Errorf("%w: egress_socket must be clean absolute path", ErrTampered)
+		}
+		if err := checkSafeSocket(cleanSock); err != nil {
+			return Result{}, err
+		}
+		env = append(env, "SANDBOX_EGRESS_SOCKET=/run/egress.sock")
+	}
+
 	binFile, err := VerifyBinary(spec.Entry, spec.HostPath)
 	if err != nil {
 		return Result{}, err
@@ -93,14 +115,14 @@ func (Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	return runSandboxed(rctx, spec, binFile, argv, env, limits)
 }
 
-func checkNoSymlinks(p string, wantDir bool) error {
+func checkAncestorSymlinks(p string) (os.FileInfo, error) {
 	for cur := p; ; {
 		st, err := os.Lstat(cur)
 		if err != nil {
-			return fmt.Errorf("%w: %s: %v", ErrTampered, cur, err)
+			return nil, fmt.Errorf("%w: %s: %v", ErrTampered, cur, err)
 		}
 		if st.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: symlink not allowed at %s", ErrTampered, cur)
+			return nil, fmt.Errorf("%w: symlink not allowed at %s", ErrTampered, cur)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -110,13 +132,32 @@ func checkNoSymlinks(p string, wantDir bool) error {
 	}
 	st, err := os.Lstat(p)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrTampered, err)
+		return nil, fmt.Errorf("%w: %v", ErrTampered, err)
+	}
+	return st, nil
+}
+
+func checkNoSymlinks(p string, wantDir bool) error {
+	st, err := checkAncestorSymlinks(p)
+	if err != nil {
+		return err
 	}
 	if wantDir && !st.IsDir() {
 		return fmt.Errorf("%w: expected directory %s", ErrTampered, p)
 	}
 	if !wantDir && !st.Mode().IsRegular() {
 		return fmt.Errorf("%w: expected regular file %s", ErrTampered, p)
+	}
+	return nil
+}
+
+func checkSafeSocket(p string) error {
+	st, err := checkAncestorSymlinks(p)
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSocket == 0 || st.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%w: unsafe egress socket %s", ErrTampered, p)
 	}
 	return nil
 }

@@ -255,12 +255,21 @@ func TestOnlyBaselineAndPassiveCanBeAuthorized(t *testing.T) {
 	f := newFixture(t)
 	cfg, err := config.Load(f.config)
 	must(t, err)
-	for _, activity := range []string{"active", "repository", "cloud", ""} {
+	for _, activity := range []string{"cloud", "internal", ""} {
 		c := *cfg
 		c.Assessment.Activity = activity
 		if _, err := authorize(&c, start); kind(t, err) != config.Unauthorized {
 			t.Errorf("%q: %v", activity, err)
 		}
+	}
+	// Active without grant, or requesting ungranted activity, is unauthorized (M4 grant activity tests).
+	activeNoGrant := *cfg
+	activeNoGrant.Assessment.Activity = "active"
+	activeNoGrant.Assessment.Network = "public"
+	activeNoGrant.Assessment.Modules = []string{"port-scan"}
+	activeNoGrant.Authorization = config.Authorization{}
+	if _, err := authorize(&activeNoGrant, start); kind(t, err) != config.Unauthorized {
+		t.Errorf("active without grant: %v", err)
 	}
 	// Passive without provider consent is unauthorized (H03).
 	passiveNoProv := *cfg

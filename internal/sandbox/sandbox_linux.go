@@ -20,13 +20,17 @@ import (
 const initArg = "--infraguard-sandbox-init"
 
 type initPayload struct {
-	Argv       []string `json:"argv"`
-	Env        []string `json:"env"`
-	InputDir   string   `json:"input_dir,omitempty"`
-	HasInput   bool     `json:"has_input"`
-	Limits     Limits   `json:"limits"`
-	CPUSeconds uint64   `json:"cpu_seconds"`
-	BinaryMode uint32   `json:"binary_mode"`
+	Argv         []string `json:"argv"`
+	Env          []string `json:"env"`
+	InputDir     string   `json:"input_dir,omitempty"`
+	HasInput     bool     `json:"has_input"`
+	RepoDir      string   `json:"repo_dir,omitempty"`
+	HasRepo      bool     `json:"has_repo"`
+	EgressSocket string   `json:"egress_socket,omitempty"`
+	HasEgress    bool     `json:"has_egress"`
+	Limits       Limits   `json:"limits"`
+	CPUSeconds   uint64   `json:"cpu_seconds"`
+	BinaryMode   uint32   `json:"binary_mode"`
 }
 
 // openSafeBinary verifies symlink-free ancestor directories, regular file ownership
@@ -88,13 +92,17 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 		}
 	}
 	payload := initPayload{
-		Argv:       argv,
-		Env:        env,
-		InputDir:   spec.InputDir,
-		HasInput:   spec.InputDir != "",
-		Limits:     limits,
-		CPUSeconds: cpuSec,
-		BinaryMode: 0o500,
+		Argv:         argv,
+		Env:          env,
+		InputDir:     spec.InputDir,
+		HasInput:     spec.InputDir != "",
+		RepoDir:      spec.RepoDir,
+		HasRepo:      spec.RepoDir != "",
+		EgressSocket: spec.EgressSocket,
+		HasEgress:    spec.EgressSocket != "",
+		Limits:       limits,
+		CPUSeconds:   cpuSec,
+		BinaryMode:   0o500,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -242,6 +250,8 @@ func runInitChild() error {
 		{"bin", 0o555},
 		{"scratch", 0o700},
 		{"input", 0o555},
+		{"repo", 0o555},
+		{"run", 0o555},
 		{".oldroot", 0o700},
 	} {
 		if err := os.Mkdir(filepath.Join(newRoot, sub.rel), sub.mode); err != nil {
@@ -272,12 +282,24 @@ func runInitChild() error {
 	}
 
 	if cfg.HasInput {
-		inMount := filepath.Join(newRoot, "input")
-		if err := unix.Mount(cfg.InputDir, inMount, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			return fmt.Errorf("bind input: %w", err)
+		if err := bindReadOnlyDir(cfg.InputDir, filepath.Join(newRoot, "input")); err != nil {
+			return fmt.Errorf("input mount: %w", err)
 		}
-		if err := unix.Mount("", inMount, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
-			return fmt.Errorf("remount input ro: %w", err)
+	}
+	if cfg.HasRepo {
+		if err := bindReadOnlyDir(cfg.RepoDir, filepath.Join(newRoot, "repo")); err != nil {
+			return fmt.Errorf("repo mount: %w", err)
+		}
+	}
+	if cfg.HasEgress {
+		dstSock := filepath.Join(newRoot, "run", "egress.sock")
+		sf, err := os.OpenFile(dstSock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_ = sf.Close()
+		if err := unix.Mount(cfg.EgressSocket, dstSock, "", unix.MS_BIND, ""); err != nil {
+			return fmt.Errorf("bind egress socket: %w", err)
 		}
 	}
 
@@ -312,6 +334,13 @@ func runInitChild() error {
 	}
 
 	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
+}
+
+func bindReadOnlyDir(src, dst string) error {
+	if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		return err
+	}
+	return unix.Mount("", dst, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
 }
 
 func setRLimits(l Limits, cpuSec uint64) error {

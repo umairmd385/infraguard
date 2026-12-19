@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -53,8 +54,13 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		if len(c.Passive.Providers) == 0 {
 			return nil, refuse("passive.providers", "passive activity requires explicit provider consent")
 		}
+	case a.Activity == "active" && (a.Network == "public" || a.Network == "private"):
+	case a.Activity == "repository" && a.Network == "offline":
+		if len(c.Scope.Repositories) == 0 {
+			return nil, refuse("scope.repositories", "repository activity requires at least one path")
+		}
 	default:
-		return nil, refuse("authorization", "this build can authorize only baseline or passive activity")
+		return nil, refuse("authorization", "this build cannot authorize this activity and network")
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -63,12 +69,23 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 	s := &snapshot{
 		runID: hex.EncodeToString(id[:]), activity: a.Activity, network: a.Network,
 		modules:         slices.Clone(a.Modules),
+		repositories:    slices.Clone(c.Scope.Repositories),
 		excludedDomains: slices.Clone(c.Scope.ExcludeDomains),
 		excluded:        slices.Clone(c.Scope.ExcludeCIDRs),
 		digests:         map[string]string{"config": c.Source.Digest},
 		files:           []watched{{c.Source.Path, config.MaxBytes, c.Source.Digest}},
 		wall0:           now,
 		settings:        c.Clone(),
+	}
+	if a.Activity == "repository" {
+		for _, repoPath := range s.repositories {
+			fd, err := safefile.OpenDir(repoPath)
+			if err != nil {
+				return nil, fileError("scope.repositories", err)
+			}
+			_ = os.NewFile(uintptr(fd), repoPath).Close()
+		}
+		return s, nil
 	}
 	// Exclusions win: an excluded name, or a range wholly excluded, is no target.
 	for _, name := range c.Scope.Domains {
@@ -94,7 +111,7 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		return nil, refuse("scope.domains", "passive activity requires at least one non-excluded domain")
 	}
 
-	if a.Network == "private" {
+	if a.Network == "private" || a.Activity == "active" {
 		if err := s.applyGrant(c); err != nil {
 			return nil, err
 		}
@@ -149,8 +166,18 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 		return refuse("grant", "is not yet valid")
 	case !now.Before(g.NotAfter):
 		return refuse("grant", "has expired")
-	case !slices.Contains(g.Activities, "private-baseline"):
+	case s.activity == "baseline" && !slices.Contains(g.Activities, "private-baseline"):
 		return refuse("grant", "does not allow private-baseline")
+	case s.activity == "active":
+		if len(g.Ports) == 0 || len(g.Ports) > 1024 {
+			return refuse("grant", "active grant requires 1 to 1024 ports")
+		}
+		for _, mod := range s.modules {
+			need := activeModuleActivity[mod]
+			if need == "" || !slices.Contains(g.Activities, need) {
+				return refuse("grant", "does not permit requested active module "+mod)
+			}
+		}
 	}
 	for _, name := range s.domains {
 		if !slices.Contains(g.Assets, name) {
@@ -175,8 +202,21 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 	}
 
 	s.grantID = g.ID
-	s.activities = []string{"private-baseline"}
+	if s.activity == "baseline" {
+		s.activities = []string{"private-baseline"}
+	} else {
+		s.activities = slices.Clone(g.Activities)
+	}
+	s.grantPorts = slices.Clone(g.Ports)
+	s.verificationToken = g.VerificationToken
 	s.grantCIDRs = slices.Clone(g.CIDRs)
 	s.notBefore, s.notAfter = g.NotBefore.In(time.UTC), g.NotAfter.In(time.UTC)
 	return nil
+}
+
+var activeModuleActivity = map[string]string{
+	"port-scan":         "port-scan-tcp-connect",
+	"service-detection": "service-detection",
+	"vuln-check":        "vuln-check-reviewed",
+	"web-passive":       "web-passive-scan",
 }

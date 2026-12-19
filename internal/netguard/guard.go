@@ -281,11 +281,21 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 		return Handle{}, err
 	}
 	catalogue := planner.Catalogue()
-	if g.run.Activity() == "passive" {
+	targetAllowed := slices.Contains(g.run.Domains(), asset)
+	switch g.run.Activity() {
+	case "passive":
 		catalogue = planner.PassiveCatalogue()
+	case "active":
+		catalogue = planner.ActiveCatalogue()
+		if !targetAllowed {
+			targetAllowed = slices.ContainsFunc(g.run.CIDRs(), func(p netip.Prefix) bool { return p.String() == asset })
+		}
+	case "repository":
+		catalogue = planner.RepoCatalogue()
+		targetAllowed = slices.Contains(g.run.Repositories(), asset)
 	}
 	i := slices.IndexFunc(catalogue, func(c planner.Check) bool { return c.ID == check })
-	if i < 0 || !slices.Contains(g.run.Modules(), catalogue[i].Module) || !slices.Contains(g.run.Domains(), asset) || len(ops) == 0 {
+	if i < 0 || !slices.Contains(g.run.Modules(), catalogue[i].Module) || !targetAllowed || len(ops) == 0 {
 		return Handle{}, g.refuse(check, asset, "")
 	}
 	settings := g.run.Settings()

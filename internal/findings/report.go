@@ -41,6 +41,8 @@ var (
 	runID          = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	modules        = []string{"dns", "email", "tls", "http"}
 	passiveModules = []string{"discovery"}
+	activeModules  = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
+	repoModules    = []string{"repo-secrets"}
 	notApplicable  = []string{"no_mx", "no_https_listener_declared", "asset_kind"} // 1.0 and 1.1
 	sha256Hex      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -197,8 +199,13 @@ func (r Report) consistent(observed bool) error {
 	}
 	// Every module for the run's activity is accounted for, assessed or not.
 	expectedMods := modules
-	if r.Activity == "passive" {
+	switch r.Activity {
+	case "passive":
 		expectedMods = passiveModules
+	case "active":
+		expectedMods = activeModules
+	case "repository":
+		expectedMods = repoModules
 	}
 	if len(r.Modules) == 0 || len(r.Modules)+len(r.NotAssessed) != len(expectedMods) {
 		return ErrReport

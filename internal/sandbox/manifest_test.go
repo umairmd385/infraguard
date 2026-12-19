@@ -82,6 +82,9 @@ func TestParseManifestValidation(t *testing.T) {
 	if _, err := ParseManifest([]byte(validJSON)); err != nil {
 		t.Fatalf("valid manifest rejected: %v", err)
 	}
+	if _, err := ParseManifest([]byte(strings.Replace(validJSON, `"offline"`, `"active"`, 1))); err != nil {
+		t.Fatalf("active class rejected in M4-S: %v", err)
+	}
 
 	cases := []struct {
 		name string
@@ -90,7 +93,7 @@ func TestParseManifestValidation(t *testing.T) {
 		{"wrong schema", `{"schema":2,"entries":[]}`},
 		{"unknown field", `{"schema":1,"extra":true,"entries":[]}`},
 		{"trailing json", `{"schema":1,"entries":[]}{}`},
-		{"active class rejected in M3-S", strings.Replace(validJSON, `"offline"`, `"active"`, 1)},
+		{"unknown class", strings.Replace(validJSON, `"offline"`, `"kernel"`, 1)},
 		{"bad platform", strings.Replace(validJSON, `"linux/amd64"`, `"darwin/arm64"`, 1)},
 		{"bad sha256", strings.Replace(validJSON, strings.Repeat("a", 64), `"not-hex"`, 1)},
 		{"http source url", strings.Replace(validJSON, "https://", "http://", 1)},

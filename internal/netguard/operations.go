@@ -20,6 +20,20 @@ func permitted(module, asset string, selectors, providers []string) func(string)
 			}
 			return false
 		}
+		if module == "repo-secrets" {
+			return op == "sandbox:offline"
+		}
+		if module == "port-scan" || module == "service-detection" || module == "vuln-check" || module == "web-passive" {
+			switch op {
+			case "active:egress", "control:verify":
+				return true
+			}
+			if rest, ok := strings.CutPrefix(op, "dns:"); ok {
+				name, typ, _ := strings.Cut(rest, ":")
+				return (name == asset && (typ == "A" || typ == "AAAA")) || (name == "_infraguard."+asset && typ == "TXT")
+			}
+			return false
+		}
 		if rest, ok := strings.CutPrefix(op, "dns:"); ok {
 			name, typ, _ := strings.Cut(rest, ":")
 			switch module {

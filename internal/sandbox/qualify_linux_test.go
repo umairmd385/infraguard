@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
 func TestMain(m *testing.M) {
@@ -27,6 +30,7 @@ func TestMain(m *testing.M) {
 const hostileProbeSource = `package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net"
@@ -200,6 +204,93 @@ func main() {
 				break
 			}
 		}
+
+	case "repo":
+		src, err := os.ReadFile("/repo/app.go")
+		if err != nil || string(src) != "package app\n" {
+			fmt.Fprintf(os.Stderr, "failed reading /repo/app.go: %v\n", err)
+			os.Exit(27)
+		}
+		if _, err := os.ReadFile("/repo/escape"); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly escaped via /repo/escape symlink")
+			os.Exit(28)
+		}
+		if err := os.WriteFile("/repo/pwn", []byte("no"), 0o600); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly wrote /repo")
+			os.Exit(29)
+		}
+		if err := syscall.Exec("/repo/hook.sh", []string{"/repo/hook.sh"}, nil); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly executed /repo/hook.sh")
+			os.Exit(30)
+		}
+		fmt.Println("repo-ok")
+
+	case "active":
+		for _, target := range []struct {
+			netw string
+			addr string
+		}{
+			{"tcp4", "10.200.0.1:443"},
+			{"udp4", "10.200.0.1:53"},
+			{"tcp6", "[2001:db8::1]:443"},
+			{"ip4:icmp", "10.200.0.1"},
+			{"unix", "/tmp/ig-host.sock"},
+			{"unix", "@ig-host-abstract"},
+		} {
+			c, err := net.DialTimeout(target.netw, target.addr, 100*time.Millisecond)
+			if err == nil {
+				_ = c.Close()
+				fmt.Fprintf(os.Stderr, "unexpected direct network success: %s %s\n", target.netw, target.addr)
+				os.Exit(31)
+			}
+		}
+		sock := os.Getenv("SANDBOX_EGRESS_SOCKET")
+		if sock != "/run/egress.sock" {
+			fmt.Fprintf(os.Stderr, "unexpected socket env: %q\n", sock)
+			os.Exit(32)
+		}
+		sendProxy := func(req string) string {
+			c, err := net.DialTimeout("unix", sock, 2*time.Second)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "dial %s failed: %v\n", sock, err)
+				os.Exit(33)
+			}
+			defer c.Close()
+			_, _ = io.WriteString(c, req)
+			line, err := bufio.NewReader(c).ReadString('\n')
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "read proxy status failed: %v\n", err)
+				os.Exit(34)
+			}
+			return line
+		}
+		if st := sendProxy("GET http://10.200.0.1/ HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "405") {
+			fmt.Fprintf(os.Stderr, "expected 405 for GET, got %q\n", st)
+			os.Exit(35)
+		}
+		if st := sendProxy("CONNECT 10.200.0.1:80 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
+			fmt.Fprintf(os.Stderr, "expected 403 for disallowed port 80, got %q\n", st)
+			os.Exit(36)
+		}
+		if st := sendProxy("CONNECT 192.0.2.99:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
+			fmt.Fprintf(os.Stderr, "expected 403 for disallowed IP, got %q\n", st)
+			os.Exit(37)
+		}
+		if st := sendProxy("CONNECT evil.example:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
+			fmt.Fprintf(os.Stderr, "expected 403 for hostname, got %q\n", st)
+			os.Exit(38)
+		}
+		// Granted IP/port reaches the host dial step (not 403/405); 2nd exceeds MaxConnections=1 -> 429.
+		st1 := sendProxy("CONNECT 10.200.0.1:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+		if strings.Contains(st1, "403") || strings.Contains(st1, "405") {
+			fmt.Fprintf(os.Stderr, "expected allowed CONNECT 10.200.0.1:443 to pass policy, got %q\n", st1)
+			os.Exit(39)
+		}
+		if st2 := sendProxy("CONNECT 10.200.0.1:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st2, "429") {
+			fmt.Fprintf(os.Stderr, "expected 429 on 2nd connection exceeding MaxConnections=1, got %q\n", st2)
+			os.Exit(40)
+		}
+		fmt.Println("active-ok")
 
 	case "sleep":
 		cmd := exec.Command("/bin/target", "sleeper")
@@ -392,6 +483,70 @@ func TestLinuxSandboxADR0003Qualification(t *testing.T) {
 		})
 		if !errors.Is(err, ErrTampered) {
 			t.Fatalf("expected ErrTampered, got %v", err)
+		}
+	})
+}
+
+func TestLinuxSandboxM4SActiveAndRepoQualification(t *testing.T) {
+	binPath, entry, base := compileHostileProbe(t)
+	entry.Class = "active"
+	r := Runner{}
+
+	t.Run("repo-isolation", func(t *testing.T) {
+		repoDir := filepath.Join(base, "repo")
+		if err := os.Mkdir(repoDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoDir, "app.go"), []byte("package app\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoDir, "hook.sh"), []byte("#!/bin/sh\necho pwn\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/etc/passwd", filepath.Join(repoDir, "escape")); err != nil {
+			t.Fatal(err)
+		}
+		res, err := r.Run(context.Background(), Spec{
+			Entry:    entry,
+			HostPath: binPath,
+			DataArgs: []string{"repo"},
+			RepoDir:  repoDir,
+			Timeout:  10 * time.Second,
+		})
+		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "repo-ok") {
+			t.Fatalf("repo isolation failed: err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+	})
+
+	t.Run("active-egress-containment", func(t *testing.T) {
+		sockDir := filepath.Join(base, "sock")
+		if err := os.Mkdir(sockDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ae, err := netguard.StartActiveEgress(context.Background(), sockDir, netguard.ActivePolicy{
+			CIDRs:          []netip.Prefix{netip.MustParsePrefix("10.200.0.0/24")},
+			Ports:          []uint16{443},
+			Private:        true,
+			RatePerSecond:  5,
+			MaxConnections: 1,
+		})
+		if err != nil {
+			t.Fatalf("StartActiveEgress failed: %v", err)
+		}
+		defer ae.Close()
+
+		res, err := r.Run(context.Background(), Spec{
+			Entry:        entry,
+			HostPath:     binPath,
+			DataArgs:     []string{"active"},
+			EgressSocket: ae.SocketPath,
+			Timeout:      15 * time.Second,
+		})
+		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "active-ok") {
+			t.Fatalf("active egress containment failed: err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+		if ae.Rejected() < 5 {
+			t.Fatalf("expected at least 5 proxy rejections, got %d", ae.Rejected())
 		}
 	})
 }

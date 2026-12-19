@@ -11,14 +11,14 @@ import (
 
 // Fixed and configurable bounds from docs/RESOURCE-LIMITS.md (M3+).
 const (
-	MaxStdoutBytes = 32 << 20 // 32 MiB fixed
-	MaxStderrBytes = 1 << 20  // 1 MiB fixed
+	MaxStdoutBytes int64 = 32 << 20 // 32 MiB fixed
+	MaxStderrBytes int64 = 1 << 20  // 1 MiB fixed
 
-	DefaultScratchBytes = 256 << 20 // 256 MiB
-	MaxScratchBytes     = 1 << 30   // 1 GiB
+	DefaultScratchBytes int64 = 256 << 20 // 256 MiB
+	MaxScratchBytes     int64 = 1 << 30   // 1 GiB
 
-	DefaultMemoryBytes = 512 << 20 // 512 MiB
-	MaxMemoryBytes     = 2 << 30   // 2 GiB
+	DefaultMemoryBytes int64 = 512 << 20 // 512 MiB
+	MaxMemoryBytes     int64 = 2 << 30   // 2 GiB
 
 	DefaultProcs = 64
 	MaxProcs     = 256

@@ -41,6 +41,7 @@ func (c *Config) Clone() Config {
 	out := *c
 	out.Scope.Domains = slices.Clone(c.Scope.Domains)
 	out.Scope.ExcludeDomains = slices.Clone(c.Scope.ExcludeDomains)
+	out.Scope.Repositories = slices.Clone(c.Scope.Repositories)
 	out.Scope.CIDRs = slices.Clone(c.Scope.CIDRs)
 	out.Scope.ExcludeCIDRs = slices.Clone(c.Scope.ExcludeCIDRs)
 	if c.Scope.DKIMSelectors != nil {
@@ -63,9 +64,9 @@ type Project struct{ Name, Environment string }
 
 // Scope is the declared scope in canonical form.
 type Scope struct {
-	Domains, ExcludeDomains []string
-	CIDRs, ExcludeCIDRs     []netip.Prefix
-	DKIMSelectors           map[string][]string
+	Domains, ExcludeDomains, Repositories []string
+	CIDRs, ExcludeCIDRs                   []netip.Prefix
+	DKIMSelectors                         map[string][]string
 }
 
 // Assessment selects the activity and its limits.
@@ -113,6 +114,8 @@ var (
 	}
 	baselineModules  = []string{"dns", "email", "tls", "http"}
 	passiveModules   = []string{"discovery"}
+	activeModules    = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
+	repoModules      = []string{"repo-secrets"}
 	passiveProviders = []string{"subfinder", "amass", "shodan", "censys"}
 )
 
@@ -150,6 +153,13 @@ func Load(path string) (*Config, error) {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
 	c.Reporting.OutputDirectory = out
+	for i, rp := range c.Scope.Repositories {
+		resolved, err := outputDirectory(path, rp)
+		if err != nil {
+			return nil, invalid("scope.repositories", 0, err.Error())
+		}
+		c.Scope.Repositories[i] = resolved
+	}
 	abs, err := safefile.Absolute(path)
 	if err != nil {
 		return nil, &Error{Kind: Invalid, Field: "config file", Msg: err.Error()}
@@ -228,12 +238,15 @@ func (c *Config) assessment(d *decoder, root object) {
 		d.fail("assessment.activity", o.m["activity"], "is not an accepted value")
 	case !slices.Contains(networks, a.Network):
 		d.fail("assessment.network", o.m["network"], "is not valid for this activity")
-	case a.Activity != "baseline" && a.Activity != "passive":
-		d.fail("assessment.activity", o.m["activity"], "is not available in this build")
 	}
 	allowedMods := baselineModules
-	if a.Activity == "passive" {
+	switch a.Activity {
+	case "passive":
 		allowedMods = passiveModules
+	case "active":
+		allowedMods = activeModules
+	case "repository":
+		allowedMods = repoModules
 	}
 	if len(a.Modules) == 0 {
 		d.fail("assessment.modules", o.m["modules"], "must list at least one module")
@@ -312,8 +325,25 @@ func (c *Config) scope(d *decoder, root object) {
 	s.ExcludeDomains = canonicalNames(d, "scope.exclude_domains", o.list("exclude_domains"))
 	s.CIDRs = prefixes(d, "scope.cidrs", o.list("cidrs"))
 	s.ExcludeCIDRs = prefixes(d, "scope.exclude_cidrs", o.list("exclude_cidrs"))
-	if len(o.list("repositories")) > 0 {
-		d.fail("scope.repositories", o.m["repositories"], "is not available in this build")
+	repos := o.list("repositories")
+	if len(repos) > 0 && c.Assessment.Activity != "repository" {
+		d.fail("scope.repositories", o.m["repositories"], "is only allowed for repository activity")
+	} else if c.Assessment.Activity == "repository" {
+		if len(repos) == 0 {
+			d.fail("scope.repositories", o.m["repositories"], "repository activity requires at least one path")
+		}
+		seenRepo := map[string]bool{}
+		for _, r := range repos {
+			if r == "" || strings.ContainsRune(r, 0) || slices.Contains(strings.Split(r, "/"), "..") || seenRepo[r] {
+				d.fail("scope.repositories", o.m["repositories"], "contains an invalid or duplicate repository path")
+				break
+			}
+			seenRepo[r] = true
+			s.Repositories = append(s.Repositories, r)
+		}
+		if len(s.Domains)+len(s.CIDRs) > 0 {
+			d.fail("scope", o.m["domains"], "repository activity accepts only scope.repositories")
+		}
 	}
 	for _, name := range s.ExcludeDomains {
 		if slices.Contains(s.Domains, name) {
@@ -325,8 +355,8 @@ func (c *Config) scope(d *decoder, root object) {
 			d.fail("scope.exclude_cidrs", nil, "an item is both included and excluded")
 		}
 	}
-	if len(s.Domains)+len(s.CIDRs) == 0 {
-		d.fail("scope", o.m["domains"], "needs at least one domain or CIDR")
+	if len(s.Domains)+len(s.CIDRs)+len(s.Repositories) == 0 {
+		d.fail("scope", o.m["domains"], "needs at least one domain, CIDR, or repository")
 	}
 	if c.Assessment.Activity == "passive" {
 		if len(s.Domains) == 0 {
@@ -343,7 +373,7 @@ func (c *Config) scope(d *decoder, root object) {
 	// Targets are names plus the addresses covered by CIDRs (design gap G5).
 	// Each step is bounded, so the sum cannot overflow.
 	limit := c.Assessment.MaxTargets
-	targets := len(s.Domains)
+	targets := len(s.Domains) + len(s.Repositories)
 	for _, p := range s.CIDRs {
 		hostBits := p.Addr().BitLen() - p.Bits()
 		private := netaddr.InPrivateRanges(p)
@@ -470,7 +500,7 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 	if a.GrantsFile != "" && !isLocalFilePath(a.GrantsFile) {
 		d.fail("authorization.grants_file", o.m["grants_file"], "must be inside the configuration directory")
 	}
-	needsGrant := c.Assessment.Network == "private"
+	needsGrant := c.Assessment.Network == "private" || c.Assessment.Activity == "active"
 	switch {
 	case !needsGrant && a.GrantsFile != "":
 		d.fail("authorization", nil, "must be empty for this activity and network")

@@ -80,21 +80,34 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	}
 	var got engine.Results
 	var discovered []findings.DiscoveredAsset
-	if run.Activity() == "passive" && len(supervisor.Checks) == 0 {
-		var dropped int
-		got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings)
-		say("passive discovery completed: %d discovered, %d out-of-scope dropped", len(discovered), dropped)
-		if len(discovered) > 0 {
-			if _, _, ierr := inventory.Append(root, discovered); ierr != nil {
-				say("inventory persistence failed: %s", ierr)
-				got.Internal = true
+	if len(supervisor.Checks) == 0 {
+		switch run.Activity() {
+		case "passive":
+			var dropped int
+			got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings)
+			say("passive discovery completed: %d discovered, %d out-of-scope dropped", len(discovered), dropped)
+			if len(discovered) > 0 {
+				if _, _, ierr := inventory.Append(root, discovered); ierr != nil {
+					say("inventory persistence failed: %s", ierr)
+					got.Internal = true
+				}
 			}
-		}
-		var merr error
-		discovered, _, merr = inventory.Merge(nil, discovered)
-		if merr != nil {
-			got.Internal = true
-			discovered = nil
+			var merr error
+			discovered, _, merr = inventory.Merge(nil, discovered)
+			if merr != nil {
+				got.Internal = true
+				discovered = nil
+			}
+		case "active":
+			got = runActiveChecks(ctx, run, guard, plan, settings)
+		case "repository":
+			got = runRepoChecks(ctx, run, guard, plan, settings)
+		default:
+			got, err = supervisor.Run(ctx, plan)
+			if err != nil {
+				say("internal error: %s", err)
+				return ExitInternal
+			}
 		}
 	} else {
 		got, err = supervisor.Run(ctx, plan)

@@ -231,6 +231,25 @@ func TestModulesActivitiesAndUnavailableFeatures(t *testing.T) { // AT-20
 	if len(cfg.Passive.Providers) != 2 || cfg.Passive.Providers[0] != "shodan" {
 		t.Fatalf("unexpected passive providers: %+v", cfg.Passive.Providers)
 	}
+
+	validActive := with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: active\n  network: public\n  modules: [port-scan, service-detection]") + "authorization: {grants_file: g.yaml, grant_id: G}\n"
+	if acfg, err := Parse([]byte(validActive)); err != nil || len(acfg.Assessment.Modules) != 2 {
+		t.Fatalf("valid active config rejected: %+v err=%v", acfg, err)
+	}
+	noGrantActive := with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: active\n  network: public\n  modules: [port-scan]")
+	expect(t, Unauthorized, map[string]string{"active without grant": noGrantActive})
+
+	validRepo := strings.Replace(with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: repository\n  network: offline\n  modules: [repo-secrets]"),
+		"domains: [example.com]", "repositories: [./app]", 1)
+	if rcfg, err := Parse([]byte(validRepo)); err != nil || len(rcfg.Scope.Repositories) != 1 {
+		t.Fatalf("valid repository config rejected: %+v err=%v", rcfg, err)
+	}
+	expect(t, Invalid, map[string]string{
+		"repo traversal": strings.Replace(validRepo, "./app", "../app", 1),
+	})
 }
 
 func TestScopeRules(t *testing.T) {

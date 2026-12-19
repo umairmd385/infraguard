@@ -41,6 +41,8 @@ var catalogue = []Check{
 var (
 	allModules     = []string{"dns", "email", "tls", "http"}
 	passiveModules = []string{"discovery"}
+	activeModules  = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
+	repoModules    = []string{"repo-secrets"}
 )
 
 var passiveCatalogue = []Check{
@@ -50,14 +52,36 @@ var passiveCatalogue = []Check{
 	{ID: "discovery.amass", Module: "discovery"},
 }
 
+var activeCatalogue = []Check{
+	{ID: "active.port-scan", Module: "port-scan"},
+	{ID: "active.service-detection", Module: "service-detection"},
+	{ID: "active.vuln-check", Module: "vuln-check"},
+	{ID: "active.web-passive", Module: "web-passive"},
+}
+
+var repoCatalogue = []Check{
+	{ID: "repo.secrets", Module: "repo-secrets"},
+}
+
 // PassiveCatalogue is every passive discovery check that can be planned (M3).
 func PassiveCatalogue() []Check { return slices.Clone(passiveCatalogue) }
+
+// ActiveCatalogue is every active scanner check that can be planned (M4).
+func ActiveCatalogue() []Check { return slices.Clone(activeCatalogue) }
+
+// RepoCatalogue is every offline repository check that can be planned (M4).
+func RepoCatalogue() []Check { return slices.Clone(repoCatalogue) }
 
 // Unselected lists the modules a run will not assess.
 func Unselected(run *authz.Run) []string {
 	universe := allModules
-	if run.Activity() == "passive" {
+	switch run.Activity() {
+	case "passive":
 		universe = passiveModules
+	case "active":
+		universe = activeModules
+	case "repository":
+		universe = repoModules
 	}
 	selected := run.Modules()
 	var out []string
@@ -78,13 +102,50 @@ func Build(run *authz.Run) Plan {
 	domains := run.Domains()
 	beforeCIDRs()
 	ranges := run.CIDRs()
-	if len(domains)+len(ranges) == 0 || run.Check() != nil {
+	repos := run.Repositories()
+	if len(domains)+len(ranges)+len(repos) == 0 || run.Check() != nil {
 		return Plan{Blockers: []string{
 			"no authorized run: nothing is planned",
 		}}
 	}
 	var p Plan
 	modules := run.Modules()
+	if run.Activity() == "repository" {
+		for _, repoPath := range repos {
+			for _, check := range repoCatalogue {
+				if slices.Contains(modules, check.Module) {
+					check.Target = repoPath
+					p.Checks = append(p.Checks, check)
+				}
+			}
+		}
+		return p
+	}
+	if run.Activity() == "active" {
+		for _, target := range domains {
+			for _, check := range activeCatalogue {
+				if slices.Contains(modules, check.Module) {
+					check.Target = target
+					p.Checks = append(p.Checks, check)
+				}
+			}
+		}
+		for _, r := range ranges {
+			for _, check := range activeCatalogue {
+				if slices.Contains(modules, check.Module) {
+					check.Target = r.String()
+					p.Checks = append(p.Checks, check)
+				}
+			}
+		}
+		if len(domains) > 0 && run.Network() == "public" {
+			p.Blockers = append(p.Blockers, "active public domains require live DNS TXT control verification before scanning")
+		}
+		if !run.Settings().Resolver.IsValid() {
+			p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
+		}
+		return p
+	}
 	if run.Activity() == "passive" {
 		providers := run.Providers()
 		if slices.Contains(modules, "discovery") {

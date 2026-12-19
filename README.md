@@ -434,7 +434,7 @@ Source of truth: [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 | M1-Q | Integrated qualification across M1-A..D + M2-0 | Deferred until before preview release or operational assessment |
 | M2 | Native DNS, email, TLS, HTTP checks (first preview release) | M2-A–E implemented and wired in `internal/cli/wire.go`; awaiting independent review and Linux `M1-Q` |
 | M3-S / M3 | Sandbox qualification; passive discovery adapters | M3-S (`internal/sandbox`) and M3 passive adapters (`internal/passive`, `internal/inventory`, `netguard.ProviderGet`, `cli` passive wiring) implemented on branch `m3`; awaiting full Linux CI verification & independent review |
-| M4-S / M4 | Active-scan qualification; active and repository adapters | Planned |
+| M4-S / M4 | Active-scan qualification; active and repository adapters | M4-S (`netguard.ActiveEgress`, `sandbox` `/repo` + `/run/egress.sock`) and M4 (`internal/active`, `internal/repo`, control proof, grant activity gating, CLI wiring) implemented on branch `m4-s`; awaiting Linux CI & independent review |
 | M5 | Findings correlation, HTML reporting | Planned |
 | M6 | Historical comparison | Planned |
 | M7 / M8 / M9 | AWS / Kubernetes / Docker and host assessment | Planned |
