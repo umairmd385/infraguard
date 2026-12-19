@@ -5,11 +5,9 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -108,47 +106,79 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 		_ = pw.Close()
 	}()
 
-	cmd := exec.Command(helper, initArg)
-	cmd.Stdin = devNull
-	// Pass binary on FD 3 and sealed init payload on FD 4; host env is never forwarded.
-	cmd.Env = []string{}
-	cmd.ExtraFiles = []*os.File{binFile, pr}
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUSER |
-			syscall.CLONE_NEWNET |
-			syscall.CLONE_NEWNS |
-			syscall.CLONE_NEWPID |
-			syscall.CLONE_NEWIPC |
-			syscall.CLONE_NEWUTS,
-		UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-		GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-		GidMappingsEnableSetgroups: false,
-		Setpgid:                    true,
-		Pdeathsig:                  unix.SIGKILL,
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		_ = pw.Close()
+		return Result{}, err
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		_ = outR.Close()
+		_ = outW.Close()
+		_ = pw.Close()
+		return Result{}, err
 	}
 
 	var killOnce sync.Once
+	var proc *os.Process
 	killGroup := func() {
 		killOnce.Do(func() {
-			if cmd.Process != nil && cmd.Process.Pid > 0 {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			if proc != nil && proc.Pid > 0 {
+				_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
 			}
 		})
 	}
 
-	stdoutW := &boundedWriter{limit: limits.StdoutBytes, onOverflow: killGroup}
-	stderrW := &boundedWriter{limit: limits.StderrBytes, onOverflow: killGroup}
-	cmd.Stdout = stdoutW
-	cmd.Stderr = stderrW
-
-	if err := cmd.Start(); err != nil {
+	// Pass binary on FD 3 and sealed init payload on FD 4; host env is never forwarded.
+	proc, err = os.StartProcess(helper, []string{helper, initArg}, &os.ProcAttr{
+		Env:   []string{},
+		Files: []*os.File{devNull, outW, errW, binFile, pr},
+		Sys: &syscall.SysProcAttr{
+			Cloneflags: syscall.CLONE_NEWUSER |
+				syscall.CLONE_NEWNET |
+				syscall.CLONE_NEWNS |
+				syscall.CLONE_NEWPID |
+				syscall.CLONE_NEWIPC |
+				syscall.CLONE_NEWUTS,
+			UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+			GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+			GidMappingsEnableSetgroups: false,
+			Setpgid:                    true,
+			Pdeathsig:                  unix.SIGKILL,
+		},
+	})
+	_ = outW.Close()
+	_ = errW.Close()
+	_ = pr.Close()
+	_ = devNull.Close()
+	if err != nil {
+		_ = outR.Close()
+		_ = errR.Close()
+		_ = pw.Close()
 		return Result{}, err
 	}
 
+	stdoutW := &boundedWriter{limit: limits.StdoutBytes, onOverflow: killGroup}
+	stderrW := &boundedWriter{limit: limits.StderrBytes, onOverflow: killGroup}
+
+	var ioWG sync.WaitGroup
+	ioWG.Add(2)
+	go func() {
+		defer ioWG.Done()
+		defer func() { _ = outR.Close() }()
+		_, _ = io.Copy(stdoutW, outR)
+	}()
+	go func() {
+		defer ioWG.Done()
+		defer func() { _ = errR.Close() }()
+		_, _ = io.Copy(stderrW, errR)
+	}()
+
 	stopWatch := context.AfterFunc(ctx, killGroup)
-	waitErr := cmd.Wait()
+	ps, waitErr := proc.Wait()
 	stopWatch()
 	killGroup()
+	ioWG.Wait()
 
 	outBytes := stdoutW.Bytes()
 	errBytes := stderrW.Bytes()
@@ -158,17 +188,10 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 	if ctx.Err() != nil {
 		return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes}, ctx.Err()
 	}
-
-	exitCode := 0
 	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes}, waitErr
-		}
+		return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes}, waitErr
 	}
-	return Result{ExitCode: exitCode, Stdout: outBytes, Stderr: errBytes}, nil
+	return Result{ExitCode: ps.ExitCode(), Stdout: outBytes, Stderr: errBytes}, nil
 }
 
 // EnterInit executes inside fresh Linux namespaces before running the verified target.
