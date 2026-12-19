@@ -122,6 +122,14 @@ func main() {
 			fmt.Fprintln(os.Stderr, "unexpectedly wrote /bin")
 			os.Exit(19)
 		}
+		if err := os.WriteFile("/pwn", []byte("no"), 0o600); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly wrote /")
+			os.Exit(19)
+		}
+		if _, err := os.ReadFile("/input/escape"); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly read /input/escape -> /etc/passwd")
+			os.Exit(19)
+		}
 		scratchBin := "/scratch/execprobe"
 		if err := os.WriteFile(scratchBin, []byte("#!/bin/sh\necho pwn\n"), 0o700); err != nil {
 			fmt.Fprintf(os.Stderr, "failed writing /scratch: %v\n", err)
@@ -150,6 +158,47 @@ func main() {
 		chunk := strings.Repeat("A", 4096)
 		for i := 0; i < 64; i++ {
 			fmt.Print(chunk)
+		}
+
+	case "errflood":
+		chunk := strings.Repeat("E", 4096)
+		for i := 0; i < 16; i++ {
+			fmt.Fprint(os.Stderr, chunk)
+		}
+
+	case "diskcap":
+		f, err := os.Create("/scratch/big")
+		if err != nil {
+			os.Exit(24)
+		}
+		buf := make([]byte, 256*1024)
+		var writeErr error
+		for i := 0; i < 16; i++ {
+			if _, writeErr = f.Write(buf); writeErr != nil {
+				break
+			}
+		}
+		_ = f.Close()
+		if writeErr == nil {
+			fmt.Fprintln(os.Stderr, "unexpectedly exceeded 1 MiB scratch limit")
+			os.Exit(25)
+		}
+		fmt.Println("diskcap-ok")
+
+	case "memcap":
+		b, err := syscall.Mmap(-1, 0, 128<<20, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANONYMOUS)
+		if err == nil {
+			_ = syscall.Munmap(b)
+			fmt.Fprintln(os.Stderr, "unexpectedly mapped 128 MiB under 64 MiB RLIMIT_DATA")
+			os.Exit(26)
+		}
+		fmt.Println("memcap-ok")
+
+	case "cpuburn":
+		for i := uint64(0); ; i++ {
+			if i == ^uint64(0) {
+				break
+			}
 		}
 
 	case "sleep":
@@ -223,6 +272,9 @@ func TestLinuxSandboxADR0003Qualification(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(inDir, "secret.txt"), []byte("input-ok"), 0o400); err != nil {
 		t.Fatalf("write input file: %v", err)
 	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(inDir, "escape")); err != nil {
+		t.Fatalf("symlink escape probe: %v", err)
+	}
 
 	t.Setenv("INFRAGUARD_TEST_HOST_SECRET", "top-secret-canary")
 	r := Runner{}
@@ -259,6 +311,57 @@ func TestLinuxSandboxADR0003Qualification(t *testing.T) {
 		})
 		if !errors.Is(err, ErrOutputLimit) || !res.Overflowed {
 			t.Fatalf("expected ErrOutputLimit + Overflowed=true, got err=%v overflowed=%v", err, res.Overflowed)
+		}
+	})
+
+	t.Run("stderr-flood", func(t *testing.T) {
+		res, err := r.Run(context.Background(), Spec{
+			Entry:    entry,
+			HostPath: binPath,
+			DataArgs: []string{"errflood"},
+			Limits:   Limits{StderrBytes: 4096},
+			Timeout:  10 * time.Second,
+		})
+		if !errors.Is(err, ErrOutputLimit) || !res.Overflowed {
+			t.Fatalf("expected ErrOutputLimit + Overflowed=true, got err=%v overflowed=%v", err, res.Overflowed)
+		}
+	})
+
+	t.Run("disk-cap", func(t *testing.T) {
+		res, err := r.Run(context.Background(), Spec{
+			Entry:    entry,
+			HostPath: binPath,
+			DataArgs: []string{"diskcap"},
+			Limits:   Limits{ScratchBytes: 1 << 20},
+			Timeout:  10 * time.Second,
+		})
+		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "diskcap-ok") {
+			t.Fatalf("disk-cap failed: err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+	})
+
+	t.Run("mem-cap", func(t *testing.T) {
+		res, err := r.Run(context.Background(), Spec{
+			Entry:    entry,
+			HostPath: binPath,
+			DataArgs: []string{"memcap"},
+			Limits:   Limits{MemoryBytes: 64 << 20},
+			Timeout:  10 * time.Second,
+		})
+		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "memcap-ok") {
+			t.Fatalf("mem-cap failed: err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+	})
+
+	t.Run("cpu-cap", func(t *testing.T) {
+		res, err := r.Run(context.Background(), Spec{
+			Entry:    entry,
+			HostPath: binPath,
+			DataArgs: []string{"cpuburn"},
+			Timeout:  1 * time.Second,
+		})
+		if err == nil && res.ExitCode == 0 {
+			t.Fatalf("expected cpu-bound loop to be terminated, got exit 0")
 		}
 	})
 

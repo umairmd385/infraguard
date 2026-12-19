@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +27,7 @@ type initPayload struct {
 	InputDir   string   `json:"input_dir,omitempty"`
 	HasInput   bool     `json:"has_input"`
 	Limits     Limits   `json:"limits"`
+	CPUSeconds uint64   `json:"cpu_seconds"`
 	BinaryMode uint32   `json:"binary_mode"`
 }
 
@@ -78,12 +80,22 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 	}
 	defer func() { _ = devNull.Close() }()
 
+	cpuSec := uint64(DefaultTimeout / time.Second)
+	if dl, ok := ctx.Deadline(); ok {
+		rem := time.Until(dl)
+		if rem <= 0 {
+			cpuSec = 1
+		} else {
+			cpuSec = uint64((rem + time.Second - 1) / time.Second)
+		}
+	}
 	payload := initPayload{
 		Argv:       argv,
 		Env:        env,
 		InputDir:   spec.InputDir,
 		HasInput:   spec.InputDir != "",
 		Limits:     limits,
+		CPUSeconds: cpuSec,
 		BinaryMode: 0o500,
 	}
 	encoded, err := json.Marshal(payload)
@@ -271,20 +283,24 @@ func runInitChild() error {
 	for fd := 3; fd < 1024; fd++ {
 		_ = unix.Close(fd)
 	}
-	if err := setRLimits(cfg.Limits); err != nil {
+	if err := setRLimits(cfg.Limits, cfg.CPUSeconds); err != nil {
 		return err
 	}
 
 	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
 }
 
-func setRLimits(l Limits) error {
+func setRLimits(l Limits, cpuSec uint64) error {
+	if cpuSec == 0 {
+		cpuSec = uint64(DefaultTimeout / time.Second)
+	}
 	for _, r := range []struct {
 		res int
 		val uint64
 	}{
 		{unix.RLIMIT_DATA, uint64(l.MemoryBytes)},
 		{unix.RLIMIT_FSIZE, uint64(l.ScratchBytes)},
+		{unix.RLIMIT_CPU, cpuSec},
 		{unix.RLIMIT_NOFILE, MaxFDCount},
 	} {
 		lim := unix.Rlimit{Cur: r.val, Max: r.val}
