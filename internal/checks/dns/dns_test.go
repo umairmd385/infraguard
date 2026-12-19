@@ -182,6 +182,17 @@ func TestZoneStates(t *testing.T) {
 		}
 	})
 
+	t.Run("alias outcome yields UNKNOWN rather than invalid NotApplicable basis", func(t *testing.T) {
+		q := &fakeQuerier{answers: map[string]netguard.Answer{
+			target + " NS":  {Outcome: "alias", Aliases: []string{"cdn.example.net"}},
+			target + " SOA": {Outcome: "alias", Aliases: []string{"cdn.example.net"}},
+		}}
+		res, err := NewZone(q).Run(context.Background(), netguard.Handle{}, target)
+		if err != nil || res.State != findings.Unknown || res.Reason != "cname_at_name" || len(res.Observations) != 2 {
+			t.Fatalf("%+v %v", res, err)
+		}
+	})
+
 	t.Run("pass with two nameservers and valid SOA", func(t *testing.T) {
 		q := &fakeQuerier{answers: map[string]netguard.Answer{
 			target + " NS": {Outcome: "answer", Records: []netguard.Record{

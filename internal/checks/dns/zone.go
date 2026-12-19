@@ -44,9 +44,16 @@ func (c Zone) Run(ctx context.Context, h netguard.Handle, target string) (engine
 		return engine.Result{}, fmt.Errorf("%w: conflicting NS (%s) and SOA (%s) outcomes",
 			netguard.ErrDNS, ns.Outcome, soa.Outcome)
 	}
-	if ns.Outcome != "answer" && soa.Outcome != "answer" {
+	if (ns.Outcome == "nodata" || ns.Outcome == "nxdomain") && (soa.Outcome == "nodata" || soa.Outcome == "nxdomain") {
 		// No NS or SOA at this name; never asserts the name is not an apex.
 		return engine.Result{State: findings.NotApplicable, Reason: "no_zone_data_at_name"}, nil
+	}
+	if ns.Outcome != "answer" && soa.Outcome != "answer" {
+		return engine.Result{
+			State:        findings.Unknown,
+			Reason:       "cname_at_name",
+			Observations: observed("dns:"+target+":NS", "dns:"+target+":SOA"),
+		}, nil
 	}
 	obs := observed("dns:"+target+":NS", "dns:"+target+":SOA")
 	var found []findings.Finding
