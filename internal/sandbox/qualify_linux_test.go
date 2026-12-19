@@ -92,8 +92,12 @@ func main() {
 		ifaces, err := net.Interfaces()
 		if err == nil {
 			for _, ifc := range ifaces {
-				if ifc.Flags&net.FlagLoopback == 0 {
-					fmt.Fprintf(os.Stderr, "unexpected non-loopback interface: %s\n", ifc.Name)
+				if ifc.Flags&net.FlagLoopback != 0 {
+					continue
+				}
+				addrs, _ := ifc.Addrs()
+				if ifc.Flags&net.FlagUp != 0 || len(addrs) > 0 {
+					fmt.Fprintf(os.Stderr, "unexpected active non-loopback interface: %s flags=%v addrs=%v\n", ifc.Name, ifc.Flags, addrs)
 					os.Exit(15)
 				}
 			}

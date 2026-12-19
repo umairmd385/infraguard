@@ -257,6 +257,11 @@ func runInitChild() error {
 		return fmt.Errorf("unmount oldroot: %w", err)
 	}
 	_ = os.Remove("/.oldroot")
+	// Freeze the container rootfs (including /bin) read-only so namespace UID 0
+	// with CAP_DAC_OVERRIDE cannot modify files outside /scratch.
+	if err := unix.Mount("", "/", "", unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
+		return fmt.Errorf("remount root ro: %w", err)
+	}
 
 	// Enforce non-escalating privileges and resource limits before execve.
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
