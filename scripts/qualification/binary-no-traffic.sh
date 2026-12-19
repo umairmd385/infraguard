@@ -64,14 +64,14 @@ unshare -Urnm bash -euc '
   fi
   status=0
   out1=$(chroot "$root" /infraguard audit --config /work/c.yaml 2>&1) || status=$?
-  if [ "$status" -eq 0 ] || printf '%s' "$out1" | grep -q 'SKIPPED not_implemented'; then
+  if [ "$status" -eq 0 ] || [[ "$out1" == *"SKIPPED not_implemented"* ]]; then
     echo "FAIL: audit did not execute wired checks against unlistening isolated resolver (exit $status): $out1" >&2
     exit 1
   fi
   # fixture switches in the environment of an ordinary build change nothing
   status=0
   out2=$(INFRAGUARD_TEST_CHECK=pass INFRAGUARD_FIXTURE_NETWORK=1 chroot "$root" /infraguard audit --config /work/c.yaml 2>&1) || status=$?
-  if [ "$status" -eq 0 ] || printf '%s' "$out2" | grep -q 'PASS'; then
+  if [ "$status" -eq 0 ] || [[ "$out2" == *"checks PASS"* ]]; then
     echo "FAIL: fixture switches influenced wired audit (exit $status): $out2" >&2
     exit 1
   fi

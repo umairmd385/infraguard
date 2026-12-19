@@ -81,10 +81,7 @@ privileged — and what should get fixed first.
 
 ## How InfraGuard helps you
 
-> These are intended benefits of the finished product, not current behavior. The current
-> pre-release implementation provides configuration validation, authorization, offline
-> planning, host compatibility checks, the `audit` supervisor/storage/netguard foundation,
-> and isolated M2-A DNS check development awaiting review and `M1-Q`. See [Development status](#development-status).
+> Pre-release implementation note: baseline native checks (`dns`, `email`, `tls`, `http`) are implemented and wired into `audit`, alongside configuration validation, authorization, offline planning, host probes, guarded networking, and evidence storage; Linux runtime `M1-Q` qualification and independent review remain open. Cloud, Kubernetes, repository, and external-scanner capabilities below are planned. See [Development status](#development-status).
 
 - **Understand your external attack surface** — public domains/subdomains, exposed ports and
   services, DNS/email/TLS configuration, public APIs, before they become incidents.
@@ -132,9 +129,7 @@ privileged — and what should get fixed first.
 | After vulnerability remediation | Repeat relevant checks to verify whether identified weaknesses were resolved |
 | Before an internal security audit | Collect structured assessment evidence, and document assessment coverage and limitations |
 
-These are planned use cases; the current implementation does not execute infrastructure
-security assessments. InfraGuard is intended to complement existing security controls,
-monitoring and engineering processes — **it is not** a WAF, SIEM, EDR, intrusion prevention
+Native baseline checks (`dns`, `email`, `tls`, `http`) are wired for authorized domains; active exposure, external scanner, cloud, Kubernetes, and repository workflows remain planned. InfraGuard complements existing engineering controls — **it is not** a WAF, SIEM, EDR, intrusion prevention
 system, automatic exploitation framework, automatic remediation engine, or compliance
 certification authority.
 
@@ -159,25 +154,21 @@ certification authority.
 - Scope canonicalisation and an explicit authorization model separate from configuration — see
   [Security and authorization model](#security-and-authorization-model).
 - Offline assessment planning (`plan`), host-compatibility checks (`doctor`), and the
-  supervised `audit` runner (no checks wired into the shipped command yet).
+  supervised `audit` runner wired to 11 baseline checks across four modules:
+  - **DNS:** `dns.resolution` (mandatory), `dns.zone`, `dns.caa`, `dns.dnssec`
+  - **Email:** `email.mx`, `email.spf`, `email.dmarc`, `email.dkim`
+  - **TLS:** `tls.certificate` (mandatory), `tls.protocols` (mandatory)
+  - **HTTP:** `http.response` (mandatory)
 - Guarded native network layer (`netguard`), execution supervisor (`engine`), descriptor-relative
   secure storage with a hash-chained audit ledger (`store`/`audit`), and structured
   findings/evidence/report validation (`findings`).
 
 ### Planned
 
-- Native security checks: DNS (M2-A in development, not yet wired), email, TLS/certificate, and
-  HTTP security-header assessment (M2-B–E).
-- A guarded native network layer providing destination policy enforcement, DNS pinning and
-  resource budgets for InfraGuard's own checks (M1-C), alongside separately qualified
-  containment mechanisms for external security tools (M3-S/M4-S) — an external tool does not
-  inherit the native layer's guarantees merely because both exist.
-- An execution supervisor with deadlines, coverage accounting and explicit completion states
-  (M1-D).
-- Orchestration of optional, sandboxed external scanners for capabilities InfraGuard does not
-  implement natively (M3/M4) — see [Candidate external integrations](#candidate-external-integrations).
-- AWS, Kubernetes, and Docker/host security assessment modules (M7-M9).
-- Findings correlation, consolidated reporting, and historical run comparison (M5/M6).
+- Independently qualified containment mechanisms for external security tools (`M3-S`/`M4-S`) — an external tool does not inherit the native layer's guarantees merely because both exist.
+- Orchestration of optional, sandboxed external scanners (`M3`/`M4`) — see [Candidate external integrations](#candidate-external-integrations).
+- AWS, Kubernetes, and Docker/host security assessment modules (`M7`–`M9`).
+- Findings correlation, consolidated reporting, actionable remediation playbooks ([REMEDIATION-PLAN](docs/REMEDIATION-PLAN.md)), and historical run comparison (`M5`/`M6`).
 
 ### Candidate external integrations
 
@@ -234,7 +225,7 @@ flowchart TD
     C -->|validation fails| R[Refuse execution]
     F --> G[Execution Supervisor<br/>M1-D]
     G --> H[Guarded Native Network Layer<br/>M1-C &amp; M2-0]
-    H --> I[Native checks<br/>DNS / email / TLS / HTTP<br/>M2, not wired]
+    H --> I[Native checks<br/>DNS / email / TLS / HTTP<br/>M2-A–E wired]
     G --> J[External Scanner Sandbox Boundary<br/>M3-S/M4-S, planned<br/>independently qualified, not inherited from H]
     J --> M[External adapters<br/>M3/M4, planned]
     G --> N[Evidence validation]
@@ -246,17 +237,12 @@ flowchart TD
     classDef implemented fill:#1b5e20,color:#fff,stroke:#0d3b10
     classDef planned fill:#424242,color:#eee,stroke:#1a1a1a,stroke-dasharray: 4 3
     classDef refused fill:#7f1d1d,color:#fff,stroke:#450a0a
-    class A,B,D,E,F,G,H,K,N implemented
-    class C,I,J,M,L planned
+    class A,B,D,E,F,G,H,I,K,N implemented
+    class C,J,M,L planned
     class R refused
 ```
 
-Solid-colored boxes exist today (storage, audit, netguard, and the supervisor are implemented,
-while native check modules are still not wired into the shipped `audit` command);
-dashed boxes are planned and not yet implemented. The external scanner sandbox is drawn as a
-separate boundary deliberately: an external tool must not be assumed safe merely because the
-native guarded network layer exists — its containment requires its own independent
-qualification.
+Solid-colored boxes exist today (authorization, supervisor, `netguard`, the 11 wired M2 native checks, evidence validation, storage, and audit ledger); dashed boxes are planned and not yet implemented. The external scanner sandbox is drawn as a separate boundary deliberately: an external tool must not be assumed safe merely because the native guarded network layer exists — its containment requires its own independent qualification.
 
 ### Planned assessment coverage
 
@@ -300,17 +286,17 @@ InfraGuard enforces OS-level file security controls (`openat2` + `renameat2`, Li
 
 ### Linux (`amd64` / `arm64`, Go 1.27.4)
 
-Install directly with Go (puts `infraguard` in `$(go env GOPATH)/bin`):
+Install directly with Go (use `@m2/p1-destination-policy` for the M2 build until merged to `main`, or `@latest` after release; puts `infraguard` in `$(go env GOPATH)/bin`):
 
 ```bash
-go install github.com/umairmd385/infraguard/cmd/infraguard@latest
+go install github.com/umairmd385/infraguard/cmd/infraguard@m2/p1-destination-policy
 infraguard doctor
 ```
 
-Or from a local clone (`make install` / `scripts/install.sh` puts `infraguard` in `~/.local/bin` and creates `~/.config/infraguard/example.yaml` with `0700`/`0600` permissions):
+Or from a local clone (`scripts/install.sh` installs into `~/.local/bin` and creates `~/.config/infraguard/example.yaml` with `0700`/`0600` permissions; `make install` installs into `$(go env GOPATH)/bin`):
 
 ```bash
-git clone https://github.com/umairmd385/infraguard.git
+git clone -b m2/p1-destination-policy https://github.com/umairmd385/infraguard.git
 cd infraguard
 bash scripts/install.sh
 ```
@@ -326,7 +312,7 @@ bash scripts/install.sh
   docker run --rm infraguard validate --config /home/infraguard/.config/infraguard/example.yaml
   ```
 
-  > **Note on `audit` inside containers:** `doctor`, `validate`, and `plan` work on any Linux container host; `audit` requires mounting an `ext4` output directory (on macOS/Windows container overlayfs/tmpfs, `audit` refuses rather than writing reports on an unverified filesystem).
+  > **Note on `audit` inside containers:** `doctor`, `validate`, and `plan` work on any Linux container host; `audit` requires mounting an `ext4` output directory (on Linux hosts with `ext4`, bind-mount `-v /path/on/ext4:/reports`; on macOS/Windows container overlayfs/tmpfs, `audit` refuses rather than writing reports on an unverified filesystem).
 
 - CI verification status: `ci.yml` and `qualify.yml` run on `ubuntu-24.04` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) with pinned toolchain Go `1.27.4`; local `M1-Q` on the wired M2 candidate remains open.
 
@@ -382,18 +368,11 @@ correlating their output. InfraGuard's intended workflow is:
 InfraGuard is designed to help engineers identify and understand security weaknesses, not to
 automatically exploit vulnerabilities or modify production infrastructure.
 
-**Development note:** this is the intended product workflow, not current behavior. The current
-pre-release implementation supports configuration validation, authorization and offline
-planning only, alongside storage, audit and evidence libraries awaiting final M1-E-R1
-qualification.
+**Development note:** steps 1–3 (`validate`, `plan`, and baseline native checks inside `audit`) exist in this branch (`M2-A–E`), while steps 6–8 and external/cloud/Kubernetes modules (`M3`–`M9`) are planned and not yet implemented.
 
 ## Illustrative future assessment output
 
-**Hypothetical only — the current build cannot produce this.** The example below spans
-several future milestones, not just M2: HTTP/TLS findings would come from native checks (M2),
-the database-exposure finding from a later active-assessment milestone (M4+), the AWS finding
-from the planned AWS assessment milestone (M7), and the Kubernetes finding from the planned
-Kubernetes assessment milestone (M8). None of these milestones are implemented yet.
+**Partially illustrative — spans implemented M2 and future milestones.** HTTP, TLS, DNS, and email findings come from the wired `M2` baseline checks (`report.json` output), whereas the database-exposure finding (`M4+`), AWS finding (`M7`), and Kubernetes finding (`M8`) come from planned milestones that are not implemented yet.
 
 | Severity | Finding | Confidence | Evidence (illustrative) | Remediation |
 |---|---|---|---|---|
@@ -405,8 +384,8 @@ Kubernetes assessment milestone (M8). None of these milestones are implemented y
 | Low | Server version disclosure | High | Version information present in response headers | Remove unnecessary version disclosure |
 
 Severity, confidence and evidence depend on actual exposure, asset context and verified
-impact — these are illustrative example ratings, not real findings from any system, and no
-InfraGuard command today can generate a report like this.
+impact — these are illustrative example ratings, not real findings from any system; database,
+AWS, and Kubernetes rows illustrate planned post-M2 milestones.
 
 ## Security and authorization model
 
@@ -416,8 +395,8 @@ InfraGuard command today can generate a report like this.
 
   | Assessment activity | Network | Authorization requirement |
   |---|---|---|
-  | Baseline — authorization &amp; offline planning implemented | Public | Declared scope only |
-  | Baseline — authorization &amp; offline planning implemented | Private | Explicit grant |
+  | Baseline (`dns`, `email`, `tls`, `http`) | Public | Declared scope only |
+  | Baseline (`dns`, `email`, `tls`, `http`) | Private | Explicit grant |
   | Passive discovery (planned) | Public | Declared scope and applicable provider consent |
   | Active assessment (planned) | Public | Explicit grant and required authorization proof |
   | Active assessment (planned) | Private | Explicit grant and applicable authorization proof |
@@ -425,10 +404,7 @@ InfraGuard command today can generate a report like this.
   | AWS assessment (planned) | Cloud account | Read-only identity and authorization policy |
   | Kubernetes assessment (planned) | Cluster | Read-only identity and authorization policy |
 
-  Only authorization validation and offline planning for the two baseline rows above are
-  implemented today — not baseline network assessment execution itself, which does not exist
-  yet ([AUTHORIZATION-MODEL](docs/AUTHORIZATION-MODEL.md)). A configuration without the
-  authorization it needs refuses to run.
+  Only the two baseline rows above are implemented today ([AUTHORIZATION-MODEL](docs/AUTHORIZATION-MODEL.md)); passive, active, repository, cloud, and Kubernetes execution are planned. A configuration without the authorization it needs refuses to run.
 - Every run builds an **immutable authorization snapshot**, baseline runs included.
 - The **audit ledger is hash-chained and tamper-evident** within its documented threat model —
   a partial edit after the fact is detectable, and a report only counts as published once its
@@ -495,16 +471,14 @@ Not for external public assessments. Planned internal cloud and Kubernetes asses
 require their own separately authorized, read-only access.
 
 **Does InfraGuard require root access?**
-The current offline CLI is intended to run without root privileges on a supported host.
-Future integrations may have their own documented and qualified requirements.
+No. On Linux 5.6+ with an `ext4` report directory, `validate`, `plan`, `doctor`, and `audit` run as an ordinary unprivileged user. Future integrations may have their own documented and qualified requirements.
 
 **Can InfraGuard guarantee my infrastructure is secure?**
 No. Results are limited to the authorized scope, implemented checks, available evidence and
 actual execution coverage.
 
 **Is InfraGuard ready to perform security assessments today?**
-No. The current milestone provides configuration, authorization, planning and storage/audit
-libraries. Network assessment and scanner execution are planned, not implemented.
+Pre-release baseline checks (`dns`, `email`, `tls`, `http`) are implemented and wired into `audit` for Linux `amd64`/`arm64` hosts, while full Linux `M1-Q` qualification and independent review remain open before production use. External scanner, cloud, and Kubernetes assessments remain planned.
 
 ## Contributing
 
