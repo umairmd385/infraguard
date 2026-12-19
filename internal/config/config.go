@@ -24,6 +24,7 @@ type Config struct {
 	Project       Project
 	Scope         Scope
 	Assessment    Assessment
+	Passive       Passive
 	Resolver      netip.AddrPort // zero: use the system resolver (M1-C)
 	Authorization Authorization
 	Policy        Policy
@@ -49,6 +50,7 @@ func (c *Config) Clone() Config {
 		}
 	}
 	out.Assessment.Modules = slices.Clone(c.Assessment.Modules)
+	out.Passive.Providers = slices.Clone(c.Passive.Providers)
 	out.Reporting.Formats = slices.Clone(c.Reporting.Formats)
 	return out
 }
@@ -79,6 +81,9 @@ type Assessment struct {
 	Retries, DNSRetries, MaxTargets       int
 }
 
+// Passive configures passive discovery providers (M3).
+type Passive struct{ Providers []string }
+
 // Authorization names a grant. Verification arrives at M1-B.
 type Authorization struct{ GrantsFile, GrantID string }
 
@@ -106,8 +111,21 @@ var (
 		"active":     {"public", "private"},
 		"repository": {"offline"},
 	}
-	baselineModules = []string{"dns", "email", "tls", "http"}
+	baselineModules  = []string{"dns", "email", "tls", "http"}
+	passiveModules   = []string{"discovery"}
+	passiveProviders = []string{"subfinder", "amass", "shodan", "censys"}
 )
+
+// SpecialUseSuffix reports whether canonical name uses a special-use internal
+// suffix (.local, .internal, .home.arpa) that must never be disclosed to
+// external passive providers (CAPABILITY-MATRIX, R04).
+func SpecialUseSuffix(name string) bool {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	return name == "local" || name == "internal" || name == "home.arpa" ||
+		strings.HasSuffix(name, ".local") ||
+		strings.HasSuffix(name, ".internal") ||
+		strings.HasSuffix(name, ".home.arpa")
+}
 
 // Load reads path safely, parses it and checks the paths it names.
 func Load(path string) (*Config, error) {
@@ -210,15 +228,19 @@ func (c *Config) assessment(d *decoder, root object) {
 		d.fail("assessment.activity", o.m["activity"], "is not an accepted value")
 	case !slices.Contains(networks, a.Network):
 		d.fail("assessment.network", o.m["network"], "is not valid for this activity")
-	case a.Activity != "baseline":
+	case a.Activity != "baseline" && a.Activity != "passive":
 		d.fail("assessment.activity", o.m["activity"], "is not available in this build")
+	}
+	allowedMods := baselineModules
+	if a.Activity == "passive" {
+		allowedMods = passiveModules
 	}
 	if len(a.Modules) == 0 {
 		d.fail("assessment.modules", o.m["modules"], "must list at least one module")
 	}
 	seen := map[string]bool{}
 	for _, m := range a.Modules {
-		if !slices.Contains(baselineModules, m) {
+		if !slices.Contains(allowedMods, m) {
 			d.fail("assessment.modules", o.m["modules"], "contains an unknown module")
 		} else if seen[m] {
 			d.fail("assessment.modules", o.m["modules"], "contains a duplicate")
@@ -306,6 +328,17 @@ func (c *Config) scope(d *decoder, root object) {
 	if len(s.Domains)+len(s.CIDRs) == 0 {
 		d.fail("scope", o.m["domains"], "needs at least one domain or CIDR")
 	}
+	if c.Assessment.Activity == "passive" {
+		if len(s.Domains) == 0 {
+			d.fail("scope.domains", o.m["domains"], "passive activity requires at least one domain")
+		}
+		for _, dom := range s.Domains {
+			if SpecialUseSuffix(dom) {
+				d.fail("scope.domains", o.m["domains"], "passive activity refuses special-use suffix domains")
+				break
+			}
+		}
+	}
 
 	// Targets are names plus the addresses covered by CIDRs (design gap G5).
 	// Each step is bounded, so the sum cannot overflow.
@@ -371,8 +404,25 @@ func (c *Config) settings(d *decoder, root object) {
 	}
 
 	passive := root.child("passive", "providers")
-	if len(passive.list("providers")) > 0 {
-		d.fail("passive.providers", passive.m["providers"], "must be empty unless the activity is passive")
+	providers := passive.list("providers")
+	if c.Assessment.Activity != "passive" {
+		if len(providers) > 0 {
+			d.fail("passive.providers", passive.m["providers"], "must be empty unless the activity is passive")
+		}
+	} else {
+		if len(providers) == 0 {
+			d.fail("passive.providers", passive.m["providers"], "must list at least one provider for passive activity")
+		}
+		seenProv := map[string]bool{}
+		for _, p := range providers {
+			if !slices.Contains(passiveProviders, p) {
+				d.fail("passive.providers", passive.m["providers"], "contains an unknown provider")
+			} else if seenProv[p] {
+				d.fail("passive.providers", passive.m["providers"], "contains a duplicate provider")
+			}
+			seenProv[p] = true
+		}
+		c.Passive.Providers = providers
 	}
 
 	policy := root.child("policy", "fail_on", "fail_on_min_confidence",

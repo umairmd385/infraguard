@@ -250,6 +250,9 @@ func (r *Run) Activities() []string { return slices.Clone(r.get().activities) }
 // Modules lists the selected modules.
 func (r *Run) Modules() []string { return slices.Clone(r.get().modules) }
 
+// Providers lists the consented passive providers (M3).
+func (r *Run) Providers() []string { return slices.Clone(r.get().settings.Passive.Providers) }
+
 // ExcludedDomains lists excluded names.
 func (r *Run) ExcludedDomains() []string { return slices.Clone(r.get().excludedDomains) }
 

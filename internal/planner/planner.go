@@ -38,13 +38,30 @@ var catalogue = []Check{
 }
 
 // Modules every selection is compared with when stating coverage.
-var allModules = []string{"dns", "email", "tls", "http"}
+var (
+	allModules     = []string{"dns", "email", "tls", "http"}
+	passiveModules = []string{"discovery"}
+)
 
-// Unselected lists the baseline modules a run will not assess.
+var passiveCatalogue = []Check{
+	{ID: "discovery.shodan", Module: "discovery"},
+	{ID: "discovery.censys", Module: "discovery"},
+	{ID: "discovery.subfinder", Module: "discovery"},
+	{ID: "discovery.amass", Module: "discovery"},
+}
+
+// PassiveCatalogue is every passive discovery check that can be planned (M3).
+func PassiveCatalogue() []Check { return slices.Clone(passiveCatalogue) }
+
+// Unselected lists the modules a run will not assess.
 func Unselected(run *authz.Run) []string {
+	universe := allModules
+	if run.Activity() == "passive" {
+		universe = passiveModules
+	}
 	selected := run.Modules()
 	var out []string
-	for _, m := range allModules {
+	for _, m := range universe {
 		if !slices.Contains(selected, m) {
 			out = append(out, m)
 		}
@@ -68,6 +85,27 @@ func Build(run *authz.Run) Plan {
 	}
 	var p Plan
 	modules := run.Modules()
+	if run.Activity() == "passive" {
+		providers := run.Providers()
+		if slices.Contains(modules, "discovery") {
+			for _, domain := range domains {
+				for _, prov := range providers {
+					p.Checks = append(p.Checks, Check{
+						ID:     "discovery." + prov,
+						Module: "discovery",
+						Target: domain,
+					})
+				}
+			}
+		}
+		for _, r := range ranges {
+			p.Blockers = append(p.Blockers, "passive discovery does not scan address ranges: "+r.String())
+		}
+		if !run.Settings().Resolver.IsValid() {
+			p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
+		}
+		return p
+	}
 	for _, domain := range domains {
 		for _, check := range catalogue {
 			if slices.Contains(modules, check.Module) {

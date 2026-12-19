@@ -189,28 +189,48 @@ func TestModulesActivitiesAndUnavailableFeatures(t *testing.T) { // AT-20
 	provider := with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
 		"  activity: passive\n  network: provider\n  modules: [dns]")
 	expect(t, Invalid, map[string]string{
-		"unknown module":     with("[dns, email, tls, http]", "[dns, nmap]"),
-		"duplicate module":   with("[dns, email, tls, http]", "[dns, dns]"),
-		"unknown activity":   with("activity: baseline", "activity: internal"),
-		"cloud":              with("activity: baseline", "activity: cloud"),
-		"unknown network":    with("network: public", "network: lan"),
-		"passive":            provider,
-		"active":             with("activity: baseline", "activity: active"),
-		"repository":         with("  activity: baseline\n  network: public", "  activity: repository\n  network: offline"),
-		"redirects":          assess("follow_redirects: true"),
-		"extra mandatory":    with("", "policy: {additional_mandatory_checks: [x]}"),
-		"html format":        with("", "reporting: {formats: [html]}"),
-		"empty formats":      with("", "reporting: {formats: []}"),
-		"providers":          with("", "passive: {providers: [shodan]}"),
-		"repositories":       with("domains: [example.com]", "domains: [example.com]\n  repositories: [./app]"),
-		"unneeded grant":     with("", "authorization: {grants_file: g.yaml, grant_id: G}"),
-		"half a grant":       with("network: public", "network: private") + "authorization: {grant_id: G}\n",
-		"bad fail_on":        with("", "policy: {fail_on: severe}"),
-		"bad confidence":     with("", "policy: {fail_on_min_confidence: none}"),
-		"ratio above one":    with("", "policy: {min_conclusive_ratio: 1.1}"),
-		"secret value":       with("", `secrets: {shodan_api_key_env: "abc-123"}`),
-		"unknown nested key": with("", "reporting: {upload: true}"),
+		"unknown module":       with("[dns, email, tls, http]", "[dns, nmap]"),
+		"duplicate module":     with("[dns, email, tls, http]", "[dns, dns]"),
+		"unknown activity":     with("activity: baseline", "activity: internal"),
+		"cloud":                with("activity: baseline", "activity: cloud"),
+		"unknown network":      with("network: public", "network: lan"),
+		"passive":              provider,
+		"passive no providers": with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]", "  activity: passive\n  network: provider\n  modules: [discovery]"),
+		"passive unknown prov": with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]", "  activity: passive\n  network: provider\n  modules: [discovery]") + "passive: {providers: [virustotal]}\n",
+		"passive dup prov":     with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]", "  activity: passive\n  network: provider\n  modules: [discovery]") + "passive: {providers: [shodan, shodan]}\n",
+		"active":               with("activity: baseline", "activity: active"),
+		"repository":           with("  activity: baseline\n  network: public", "  activity: repository\n  network: offline"),
+		"redirects":            assess("follow_redirects: true"),
+		"extra mandatory":      with("", "policy: {additional_mandatory_checks: [x]}"),
+		"html format":          with("", "reporting: {formats: [html]}"),
+		"empty formats":        with("", "reporting: {formats: []}"),
+		"providers":            with("", "passive: {providers: [shodan]}"),
+		"repositories":         with("domains: [example.com]", "domains: [example.com]\n  repositories: [./app]"),
+		"unneeded grant":       with("", "authorization: {grants_file: g.yaml, grant_id: G}"),
+		"half a grant":         with("network: public", "network: private") + "authorization: {grant_id: G}\n",
+		"bad fail_on":          with("", "policy: {fail_on: severe}"),
+		"bad confidence":       with("", "policy: {fail_on_min_confidence: none}"),
+		"ratio above one":      with("", "policy: {min_conclusive_ratio: 1.1}"),
+		"secret value":         with("", `secrets: {shodan_api_key_env: "abc-123"}`),
+		"unknown nested key":   with("", "reporting: {upload: true}"),
 	})
+	deleteBadSpecial := strings.Replace(with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: passive\n  network: provider\n  modules: [discovery]")+"passive: {providers: [shodan]}\n",
+		"domains: [example.com]", "domains: [app.local]", 1)
+	expect(t, Invalid, map[string]string{
+		"passive .local":     deleteBadSpecial,
+		"passive .internal":  strings.Replace(deleteBadSpecial, "app.local", "host.internal", 1),
+		"passive .home.arpa": strings.Replace(deleteBadSpecial, "app.local", "nas.home.arpa", 1),
+	})
+	validPassive := with("  activity: baseline\n  network: public\n  modules: [dns, email, tls, http]",
+		"  activity: passive\n  network: provider\n  modules: [discovery]") + "passive: {providers: [shodan, subfinder]}\n"
+	cfg, err := Parse([]byte(validPassive))
+	if err != nil {
+		t.Fatalf("valid passive config rejected: %v", err)
+	}
+	if len(cfg.Passive.Providers) != 2 || cfg.Passive.Providers[0] != "shodan" {
+		t.Fatalf("unexpected passive providers: %+v", cfg.Passive.Providers)
+	}
 }
 
 func TestScopeRules(t *testing.T) {

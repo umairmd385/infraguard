@@ -47,9 +47,14 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		return nil, refuse("authorization", "configuration was not loaded from a file")
 	}
 	a := c.Assessment
-	// Active, passive and repository authorization arrive with their milestones.
-	if a.Activity != "baseline" || (a.Network != "public" && a.Network != "private") {
-		return nil, refuse("authorization", "this build can authorize only baseline activity")
+	switch {
+	case a.Activity == "baseline" && (a.Network == "public" || a.Network == "private"):
+	case a.Activity == "passive" && a.Network == "provider":
+		if len(c.Passive.Providers) == 0 {
+			return nil, refuse("passive.providers", "passive activity requires explicit provider consent")
+		}
+	default:
+		return nil, refuse("authorization", "this build can authorize only baseline or passive activity")
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -68,6 +73,9 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 	// Exclusions win: an excluded name, or a range wholly excluded, is no target.
 	for _, name := range c.Scope.Domains {
 		if !slices.Contains(s.excludedDomains, name) {
+			if a.Activity == "passive" && config.SpecialUseSuffix(name) {
+				return nil, refuse("scope.domains", "passive activity refuses special-use suffix domains")
+			}
 			s.domains = append(s.domains, name)
 		}
 	}
@@ -81,6 +89,9 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 	}
 	if len(s.domains)+len(s.cidrs) == 0 {
 		return nil, refuse("scope", "nothing remains in scope after exclusions")
+	}
+	if a.Activity == "passive" && len(s.domains) == 0 {
+		return nil, refuse("scope.domains", "passive activity requires at least one non-excluded domain")
 	}
 
 	if a.Network == "private" {

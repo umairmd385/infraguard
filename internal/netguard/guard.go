@@ -72,7 +72,7 @@ type Guard struct {
 	roots                       *x509.CertPool // the trust snapshot of this run
 	maxConnections, maxRequests int
 
-	connections, requests map[string]int // per target; guarded by mu
+	connections, requests, providerReqs map[string]int // per target/provider; guarded by mu
 
 	trustSource, trustSHA256 string // identifies roots; fixed at open
 
@@ -199,7 +199,7 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}, flights: map[string]*flight{},
 		permit: run.ScopePermitsAll, port: 443, roots: trust.pool,
 		trustSource: trust.source, trustSHA256: trust.sha256, maxConnections: maxConnections, maxRequests: maxRequests,
-		connections: map[string]int{}, requests: map[string]int{}}
+		connections: map[string]int{}, requests: map[string]int{}, providerReqs: map[string]int{}}
 	a := run.Settings().Assessment
 	g.rates = rates{dns: a.DNSPerSecond, tcp: a.TCPPerSecond, tcpEach: a.PerTargetTCPPerSecond,
 		http: a.HTTPPerSecond, httpEach: a.PerTargetHTTPPerSecond}
@@ -281,12 +281,15 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 		return Handle{}, err
 	}
 	catalogue := planner.Catalogue()
+	if g.run.Activity() == "passive" {
+		catalogue = planner.PassiveCatalogue()
+	}
 	i := slices.IndexFunc(catalogue, func(c planner.Check) bool { return c.ID == check })
 	if i < 0 || !slices.Contains(g.run.Modules(), catalogue[i].Module) || !slices.Contains(g.run.Domains(), asset) || len(ops) == 0 {
 		return Handle{}, g.refuse(check, asset, "")
 	}
 	settings := g.run.Settings()
-	allowed := permitted(catalogue[i].Module, asset, settings.Scope.DKIMSelectors[asset])
+	allowed := permitted(catalogue[i].Module, asset, settings.Scope.DKIMSelectors[asset], g.run.Providers())
 	for _, op := range ops {
 		if !allowed(op) {
 			return Handle{}, g.refuse(check, asset, op)

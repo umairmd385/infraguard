@@ -229,9 +229,13 @@ func (g *Guard) take(counts map[string]int, asset string, limit int) bool {
 // socket is the TCP connection to a pinned address, retried as configured. It
 // is closed by done and when ctx ends.
 func (g *Guard) socket(ctx context.Context, h *handle, addr netip.Addr) (raw net.Conn, done func(), tcp string, err error) {
+	return g.socketFor(ctx, h, addr, h.asset, g.maxConnections)
+}
+
+func (g *Guard) socketFor(ctx context.Context, h *handle, addr netip.Addr, budgetKey string, maxConns int) (raw net.Conn, done func(), tcp string, err error) {
 	to := netip.AddrPortFrom(addr, g.port)
 	for attempt := 0; ; attempt++ {
-		if raw, tcp, err = g.dial(ctx, h, to); err == nil {
+		if raw, tcp, err = g.dialFor(ctx, h, to, budgetKey, maxConns); err == nil {
 			break
 		}
 		if !errors.Is(err, ErrConnect) || attempt >= g.run.Settings().Assessment.Retries || ctx.Err() != nil {
@@ -249,14 +253,18 @@ func (g *Guard) socket(ctx context.Context, h *handle, addr netip.Addr) (raw net
 // verification is left to it, for a connection on which nothing is ever written.
 // done closes the socket; tcp identifies the connection in the ledger.
 func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect func(tls.ConnectionState) bool) (conn *tls.Conn, done func(), tcp string, err error) {
-	raw, done, tcp, err := g.socket(ctx, h, addr)
+	return g.connectHost(ctx, h, addr, h.asset, h.asset, g.maxConnections, inspect)
+}
+
+func (g *Guard) connectHost(ctx context.Context, h *handle, addr netip.Addr, serverName, budgetKey string, maxConns int, inspect func(tls.ConnectionState) bool) (conn *tls.Conn, done func(), tcp string, err error) {
+	raw, done, tcp, err := g.socketFor(ctx, h, addr, budgetKey, maxConns)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	bounded := &boundedConn{Conn: raw, left: maxHandshake}
 	long := false
 	conn = tls.Client(bounded, &tls.Config{
-		ServerName: h.asset, RootCAs: g.roots, NextProtos: []string{"http/1.1"},
+		ServerName: serverName, RootCAs: g.roots, NextProtos: []string{"http/1.1"},
 		InsecureSkipVerify:     inspect != nil, // only where nothing is ever written
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(s tls.ConnectionState) error {
@@ -303,13 +311,17 @@ func (g *Guard) connect(ctx context.Context, h *handle, addr netip.Addr, inspect
 // dial is one TCP connection action, with the address and authorization checked
 // again just before the system call.
 func (g *Guard) dial(ctx context.Context, h *handle, to netip.AddrPort) (net.Conn, string, error) {
+	return g.dialFor(ctx, h, to, h.asset, g.maxConnections)
+}
+
+func (g *Guard) dialFor(ctx context.Context, h *handle, to netip.AddrPort, budgetKey string, maxConns int) (net.Conn, string, error) {
 	sent, err := g.budget(ctx, limit{"tcp", g.rates.tcp},
-		limit{"tcp name " + h.asset, g.rates.tcpEach}, limit{"tcp address " + to.Addr().String(), g.rates.tcpEach})
+		limit{"tcp name " + budgetKey, g.rates.tcpEach}, limit{"tcp address " + to.Addr().String(), g.rates.tcpEach})
 	if err != nil {
 		return nil, "", err
 	}
 	defer sent()
-	if !g.take(g.connections, h.asset, g.maxConnections) {
+	if !g.take(g.connections, budgetKey, maxConns) {
 		return nil, "", ErrTargetBudget
 	}
 	connection, err := g.begin(h, "tcp", map[string]string{"address": to.String(), "transport": "tcp"})

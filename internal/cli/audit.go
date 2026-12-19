@@ -15,6 +15,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/authz"
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/inventory"
 	"github.com/umairmd385/infraguard/internal/netguard"
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/planner"
@@ -77,17 +78,39 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		supervisor.Registry = engine.Registry{}
 		supervisor.ExpectWithGuard = nil
 	}
-	got, err := supervisor.Run(ctx, plan)
-	if err != nil {
-		say("internal error: %s", err)
-		return ExitInternal
+	var got engine.Results
+	var discovered []findings.DiscoveredAsset
+	if run.Activity() == "passive" && len(supervisor.Checks) == 0 {
+		var dropped int
+		got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings)
+		say("passive discovery completed: %d discovered, %d out-of-scope dropped", len(discovered), dropped)
+		if len(discovered) > 0 {
+			if _, _, ierr := inventory.Append(root, discovered); ierr != nil {
+				say("inventory persistence failed: %s", ierr)
+				got.Internal = true
+			}
+		}
+		var merr error
+		discovered, _, merr = inventory.Merge(nil, discovered)
+		if merr != nil {
+			got.Internal = true
+			discovered = nil
+		}
+	} else {
+		got, err = supervisor.Run(ctx, plan)
+		if err != nil {
+			say("internal error: %s", err)
+			return ExitInternal
+		}
 	}
 	during("before-publish", run)
 	got.Aborted = got.Aborted || ctx.Err() != nil || run.Check() != nil
 
 	plat := reportPlatform(env.System)
 	assemble := func() (findings.Report, engine.Summary) {
-		return engine.Assemble(run, got, Version, plat, start, time.Now())
+		rep, sum := engine.Assemble(run, got, Version, plat, start, time.Now())
+		rep.Discovered = discovered
+		return rep, sum
 	}
 	report, summary := assemble()
 	during("publishing", run)

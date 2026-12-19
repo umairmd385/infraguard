@@ -302,9 +302,10 @@ func runInitChild() error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", err)
 	}
-	// Ensure no inherited descriptor >= 3 survives across execve before tightening RLIMIT_NOFILE.
+	// Mark descriptors >= 3 FD_CLOEXEC so execve closes them atomically without
+	// closing Go's netpoll epoll FD while sysmon is still running pre-execve.
 	for fd := 3; fd < 1024; fd++ {
-		_ = unix.Close(fd)
+		_, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
 	}
 	if err := setRLimits(cfg.Limits, cfg.CPUSeconds); err != nil {
 		return err

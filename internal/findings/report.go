@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/umairmd385/infraguard/internal/hostname"
 )
 
 const (
@@ -18,6 +20,8 @@ const (
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
+	// MaxDiscovered caps passive discovery records serialized into a report (RESOURCE-LIMITS).
+	MaxDiscovered = 10000
 )
 
 // ValidTrustSource reports whether id names a trust bundle a report may
@@ -34,10 +38,11 @@ func ValidTrustSource(id string) bool {
 var ErrReport = errors.New("invalid report")
 
 var (
-	runID         = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	modules       = []string{"dns", "email", "tls", "http"}
-	notApplicable = []string{"no_mx", "no_https_listener_declared", "asset_kind"} // 1.0 and 1.1
-	sha256Hex     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	runID          = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	modules        = []string{"dns", "email", "tls", "http"}
+	passiveModules = []string{"discovery"}
+	notApplicable  = []string{"no_mx", "no_https_listener_declared", "asset_kind"} // 1.0 and 1.1
+	sha256Hex      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 	// Closed vocabularies (M1E-H02): the same sets CONFIG and AUTHZ accept,
 	// flattened. Which activity/network pairings are mutually valid is a
@@ -109,6 +114,16 @@ type AuditHead struct {
 	Hash string `json:"hash"`
 }
 
+// DiscoveredAsset records a domain/subdomain observed passively (M3, F07, S14).
+// Discovered assets are inventory only and never become execution targets automatically.
+type DiscoveredAsset struct {
+	Name         string    `json:"name"`
+	ParentDomain string    `json:"parent_domain"`
+	Source       string    `json:"source"`
+	Status       string    `json:"status"` // discovered
+	FirstSeen    time.Time `json:"first_seen"`
+}
+
 // Report is the published envelope.
 type Report struct {
 	SchemaVersion    string            `json:"schema_version"`
@@ -132,6 +147,7 @@ type Report struct {
 	Omitted          Omitted           `json:"omitted"`
 	Checks           []Check           `json:"checks"`
 	Findings         []Finding         `json:"findings"`
+	Discovered       []DiscoveredAsset `json:"discovered,omitempty"`
 	AuditHead        AuditHead         `json:"audit_head"`
 }
 
@@ -179,14 +195,36 @@ func (r Report) consistent(observed bool) error {
 		(r.AuditHead.Seq == 0 && r.AuditHead.Hash != "") {
 		return ErrReport
 	}
-	// Every baseline module is accounted for, assessed or not.
-	if len(r.Modules) == 0 || len(r.Modules)+len(r.NotAssessed) != len(modules) {
+	// Every module for the run's activity is accounted for, assessed or not.
+	expectedMods := modules
+	if r.Activity == "passive" {
+		expectedMods = passiveModules
+	}
+	if len(r.Modules) == 0 || len(r.Modules)+len(r.NotAssessed) != len(expectedMods) {
 		return ErrReport
 	}
-	for _, m := range modules {
+	for _, m := range expectedMods {
 		if slices.Contains(r.Modules, m) == slices.Contains(r.NotAssessed, m) {
 			return ErrReport
 		}
+	}
+	if len(r.Discovered) > MaxDiscovered {
+		return ErrReport
+	}
+	seenDiscovered := map[string]bool{}
+	for _, d := range r.Discovered {
+		canonName, errN := hostname.Canonical(d.Name)
+		canonParent, errP := hostname.Canonical(d.ParentDomain)
+		if errN != nil || errP != nil || canonName != d.Name || canonParent != d.ParentDomain ||
+			strings.TrimSpace(d.Source) == "" || len(d.Source) > maxShort ||
+			d.Status != "discovered" || d.FirstSeen.IsZero() {
+			return ErrReport
+		}
+		dk := d.Name + "\x00" + d.ParentDomain + "\x00" + d.Source
+		if seenDiscovered[dk] {
+			return ErrReport
+		}
+		seenDiscovered[dk] = true
 	}
 
 	checks := map[string]State{}

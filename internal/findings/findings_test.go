@@ -280,6 +280,36 @@ func TestReportInvariants(t *testing.T) { // S20, ADR-0008
 	if err := clean.Validate(); err != nil {
 		t.Fatal(err)
 	}
+
+	passiveRep := Report{
+		SchemaVersion: SchemaVersion, ToolVersion: "dev", RunID: strings.Repeat("cd", 16),
+		Activity: "passive", Network: "provider",
+		TrustStore: "debian-ca-certificates", TrustStoreSHA256: strings.Repeat("2", 64),
+		Modules: []string{"discovery"}, NotAssessed: nil,
+		Digests: map[string]string{"config": strings.Repeat("0", 64)},
+		Policy:  Policy{FailOn: "high", FailOnMinConfidence: "medium", MinConclusiveRatio: 0.8},
+		Start:   at, End: at.Add(time.Second),
+		Execution: "complete", Outcome: "no_findings",
+		Coverage: Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1},
+		Checks: []Check{{ID: "discovery.shodan", Version: "1", Target: "example.com", State: Pass,
+			Completeness: Complete, EndpointCoverage: Unverified,
+			Observations: []Observation{{ID: "provider:shodan", Status: Observed}}}},
+		Discovered: []DiscoveredAsset{{
+			Name: "api.example.com", ParentDomain: "example.com",
+			Source: "provider:shodan", Status: "discovered", FirstSeen: at,
+		}},
+	}
+	if err := passiveRep.Validate(); err != nil {
+		t.Fatalf("valid passive report failed: %v", err)
+	}
+	badDisc := passiveRep
+	badDisc.Discovered = []DiscoveredAsset{{
+		Name: "api.example.com", ParentDomain: "example.com",
+		Source: "provider:shodan", Status: "authorized", FirstSeen: at,
+	}}
+	if err := badDisc.Validate(); !errors.Is(err, ErrReport) {
+		t.Fatalf("invalid discovered status got %v, want ErrReport", err)
+	}
 	for name, mutate := range map[string]func(*Report){
 		"complete with error":     func(r *Report) { r.Checks[0].State = Error },
 		"complete with skipped":   func(r *Report) { r.Checks[0].State, r.Checks[0].Reason = Skipped, "cancelled" },

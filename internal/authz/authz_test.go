@@ -251,16 +251,41 @@ func TestBoundaryStartIsValid(t *testing.T) {
 	newFixture(t).mustOpen(c)
 }
 
-func TestOnlyBaselineCanBeAuthorized(t *testing.T) {
+func TestOnlyBaselineAndPassiveCanBeAuthorized(t *testing.T) {
 	f := newFixture(t)
 	cfg, err := config.Load(f.config)
 	must(t, err)
-	for _, activity := range []string{"active", "passive", "repository", "cloud", ""} {
+	for _, activity := range []string{"active", "repository", "cloud", ""} {
 		c := *cfg
 		c.Assessment.Activity = activity
 		if _, err := authorize(&c, start); kind(t, err) != config.Unauthorized {
 			t.Errorf("%q: %v", activity, err)
 		}
+	}
+	// Passive without provider consent is unauthorized (H03).
+	passiveNoProv := *cfg
+	passiveNoProv.Assessment.Activity = "passive"
+	passiveNoProv.Assessment.Network = "provider"
+	passiveNoProv.Assessment.Modules = []string{"discovery"}
+	if _, err := authorize(&passiveNoProv, start); kind(t, err) != config.Unauthorized {
+		t.Errorf("passive without providers: %v", err)
+	}
+	// Passive with special-use suffix is unauthorized (R04).
+	passiveLocal := passiveNoProv
+	passiveLocal.Passive.Providers = []string{"shodan"}
+	passiveLocal.Scope.Domains = []string{"db.local"}
+	if _, err := authorize(&passiveLocal, start); kind(t, err) != config.Unauthorized {
+		t.Errorf("passive .local domain: %v", err)
+	}
+	// Passive with explicit consent and normal domain succeeds.
+	passiveOK := passiveNoProv
+	passiveOK.Passive.Providers = []string{"shodan", "subfinder"}
+	s, err := authorize(&passiveOK, start)
+	if err != nil {
+		t.Fatalf("valid passive authorize failed: %v", err)
+	}
+	if s.activity != "passive" || s.network != "provider" {
+		t.Fatalf("unexpected snapshot: %s %s", s.activity, s.network)
 	}
 	if _, err := authorize(&config.Config{}, start); err == nil {
 		t.Error("a config that was not loaded from a file was authorized")

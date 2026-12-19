@@ -60,7 +60,7 @@ func (s *snapshot) permitsDestination(a netip.Addr) bool {
 	switch s.network {
 	case "private":
 		return netaddr.PrivateDestination(a, s.grantCIDRs)
-	case "public":
+	case "public", "provider":
 		return netaddr.PublicDestination(a)
 	}
 	return false

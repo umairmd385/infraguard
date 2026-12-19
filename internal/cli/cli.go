@@ -203,6 +203,10 @@ func coverage(out *output.Sink, run *authz.Run) {
 			strings.Join(run.Modules(), ","), strings.Join(missing, ","))
 		return
 	}
+	if run.Activity() == "passive" {
+		out.Line("coverage: passive discovery modules; this is not comprehensive infrastructure coverage")
+		return
+	}
 	out.Line("coverage: all four baseline modules; this is not comprehensive infrastructure coverage")
 }
 

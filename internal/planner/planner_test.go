@@ -206,3 +206,34 @@ func TestCatalogueIsTheApprovedElevenInOrder(t *testing.T) {
 		t.Fatalf("%v", planned)
 	}
 }
+
+func TestPassivePlanAndCatalogue(t *testing.T) {
+	pBody := `version: 1
+project: {name: p, environment: e}
+scope: {domains: [b.example.com, a.example.com]}
+assessment: {activity: passive, network: provider, modules: [discovery]}
+passive: {providers: [shodan, subfinder]}
+`
+	run := load(t, pBody)
+	if len(Unselected(run)) != 0 {
+		t.Fatalf("unexpected unselected passive modules: %v", Unselected(run))
+	}
+	got := Build(run)
+	if len(got.Checks) != 4 {
+		t.Fatalf("got %d passive checks, want 4: %+v", len(got.Checks), got.Checks)
+	}
+	want := []string{
+		"b.example.com discovery.shodan",
+		"b.example.com discovery.subfinder",
+		"a.example.com discovery.shodan",
+		"a.example.com discovery.subfinder",
+	}
+	for i, c := range got.Checks {
+		if c.Target+" "+c.ID != want[i] || c.Mandatory {
+			t.Fatalf("check %d = %+v, want %s optional", i, c, want[i])
+		}
+	}
+	if len(PassiveCatalogue()) != 4 {
+		t.Fatalf("unexpected passive catalogue len %d", len(PassiveCatalogue()))
+	}
+}

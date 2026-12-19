@@ -433,7 +433,7 @@ Source of truth: [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 | M2-0 | Foundation prerequisites (P1–P11, M2-F0/F0-R1) | P1–P8 accepted; P9–P11/F0 conditionally/design accepted; F0-R1 &amp; WIP remediation awaiting review |
 | M1-Q | Integrated qualification across M1-A..D + M2-0 | Deferred until before preview release or operational assessment |
 | M2 | Native DNS, email, TLS, HTTP checks (first preview release) | M2-A–E implemented and wired in `internal/cli/wire.go`; awaiting independent review and Linux `M1-Q` |
-| M3-S / M3 | Sandbox qualification; passive discovery adapters | M3-S foundation (`internal/sandbox`, `docs/M3-S-SANDBOX-DESIGN.md`) implemented and unwired; awaiting Linux `ADR-0003` qualification and independent review; M3 adapters planned |
+| M3-S / M3 | Sandbox qualification; passive discovery adapters | M3-S (`internal/sandbox`) and M3 passive adapters (`internal/passive`, `internal/inventory`, `netguard.ProviderGet`, `cli` passive wiring) implemented on branch `m3`; awaiting full Linux CI verification & independent review |
 | M4-S / M4 | Active-scan qualification; active and repository adapters | Planned |
 | M5 | Findings correlation, HTML reporting | Planned |
 | M6 | Historical comparison | Planned |

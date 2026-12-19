@@ -11,9 +11,13 @@ import (
 	"github.com/umairmd385/infraguard/internal/authz"
 	"github.com/umairmd385/infraguard/internal/cli"
 	"github.com/umairmd385/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
 func main() {
+	if handled, code := sandbox.EnterInit(os.Args); handled {
+		os.Exit(code)
+	}
 	// A closed pipe must surface as a write error (exit 1), not kill the process.
 	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr, cli.Env{
