@@ -24,7 +24,7 @@ x86_64 | amd64 | aarch64 | arm64) ;;
 esac
 
 if ! command -v go >/dev/null 2>&1; then
-  echo "Go 1.27.4 is required to build from source (https://go.dev/dl/)." >&2
+  echo "Go 1.27.5 is required to build from source (https://go.dev/dl/)." >&2
   echo "Or run with Docker: docker build -t infraguard ." >&2
   exit 1
 fi
