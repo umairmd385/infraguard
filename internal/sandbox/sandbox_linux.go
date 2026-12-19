@@ -1,0 +1,291 @@
+//go:build linux
+
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+const initArg = "--infraguard-sandbox-init"
+
+type initPayload struct {
+	Argv       []string `json:"argv"`
+	Env        []string `json:"env"`
+	InputDir   string   `json:"input_dir,omitempty"`
+	HasInput   bool     `json:"has_input"`
+	Limits     Limits   `json:"limits"`
+	BinaryMode uint32   `json:"binary_mode"`
+}
+
+// openSafeBinary verifies symlink-free ancestor directories, regular file ownership
+// (root or current euid), and no group/world write permissions using Linux openat2.
+func openSafeBinary(hostPath string) (*os.File, error) {
+	if err := checkNoSymlinks(hostPath, false); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, hostPath, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: openat2 refused binary: %v", ErrTampered, err)
+	}
+	f := os.NewFile(uintptr(fd), hostPath)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: fstat failed: %v", ErrTampered, err)
+	}
+	euid := uint32(os.Geteuid())
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || (st.Uid != 0 && st.Uid != euid) || st.Mode&0o022 != 0 {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: unsafe binary ownership or mode %#o", ErrTampered, st.Mode&0o7777)
+	}
+	return f, nil
+}
+
+func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []string, limits Limits) (Result, error) {
+	helper := spec.HelperBinary
+	if helper == "" {
+		var err error
+		if helper, err = os.Executable(); err != nil {
+			return Result{}, err
+		}
+	}
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = pr.Close() }()
+
+	devNull, err := os.OpenFile("/dev/null", os.O_RDONLY, 0)
+	if err != nil {
+		_ = pw.Close()
+		return Result{}, err
+	}
+	defer func() { _ = devNull.Close() }()
+
+	payload := initPayload{
+		Argv:       argv,
+		Env:        env,
+		InputDir:   spec.InputDir,
+		HasInput:   spec.InputDir != "",
+		Limits:     limits,
+		BinaryMode: 0o500,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		_ = pw.Close()
+		return Result{}, err
+	}
+	go func() {
+		_, _ = pw.Write(encoded)
+		_ = pw.Close()
+	}()
+
+	cmd := exec.Command(helper, initArg)
+	cmd.Stdin = devNull
+	// Pass binary on FD 3 and sealed init payload on FD 4; host env is never forwarded.
+	cmd.Env = []string{}
+	cmd.ExtraFiles = []*os.File{binFile, pr}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: syscall.CLONE_NEWUSER |
+			syscall.CLONE_NEWNET |
+			syscall.CLONE_NEWNS |
+			syscall.CLONE_NEWPID |
+			syscall.CLONE_NEWIPC |
+			syscall.CLONE_NEWUTS,
+		UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+		GidMappingsEnableSetgroups: false,
+		Setpgid:                    true,
+		Pdeathsig:                  unix.SIGKILL,
+	}
+
+	var killOnce sync.Once
+	killGroup := func() {
+		killOnce.Do(func() {
+			if cmd.Process != nil && cmd.Process.Pid > 0 {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		})
+	}
+
+	stdoutW := &boundedWriter{limit: limits.StdoutBytes, onOverflow: killGroup}
+	stderrW := &boundedWriter{limit: limits.StderrBytes, onOverflow: killGroup}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+
+	if err := cmd.Start(); err != nil {
+		return Result{}, err
+	}
+
+	stopWatch := context.AfterFunc(ctx, killGroup)
+	waitErr := cmd.Wait()
+	stopWatch()
+	killGroup()
+
+	outBytes := stdoutW.Bytes()
+	errBytes := stderrW.Bytes()
+	if stdoutW.Overflowed() || stderrW.Overflowed() {
+		return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes, Overflowed: true}, ErrOutputLimit
+	}
+	if ctx.Err() != nil {
+		return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes}, ctx.Err()
+	}
+
+	exitCode := 0
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return Result{ExitCode: -1, Stdout: outBytes, Stderr: errBytes}, waitErr
+		}
+	}
+	return Result{ExitCode: exitCode, Stdout: outBytes, Stderr: errBytes}, nil
+}
+
+// EnterInit executes inside fresh Linux namespaces before running the verified target.
+// Host code calls EnterInit at process startup before initializing other state.
+func EnterInit(args []string) (bool, int) {
+	if len(args) != 2 || args[1] != initArg {
+		return false, 0
+	}
+	if err := runInitChild(); err != nil {
+		fmt.Fprintln(os.Stderr, "sandbox init failed:", err)
+		return true, 1
+	}
+	return true, 0
+}
+
+func runInitChild() error {
+	// FD 3 = verified target binary; FD 4 = sealed JSON config.
+	binFD := os.NewFile(3, "target-bin")
+	cfgFD := os.NewFile(4, "sandbox-cfg")
+	cfgBytes, err := io.ReadAll(io.LimitReader(cfgFD, 1<<20))
+	_ = cfgFD.Close()
+	if err != nil {
+		_ = binFD.Close()
+		return err
+	}
+	var cfg initPayload
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		_ = binFD.Close()
+		return err
+	}
+
+	// Isolate mount propagation before creating and pivoting onto a private tmpfs.
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return fmt.Errorf("mount private /: %w", err)
+	}
+	newRoot, err := os.MkdirTemp("", "ig-sbx-*")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("tmpfs", newRoot, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=300m,mode=0755"); err != nil {
+		return fmt.Errorf("mount root tmpfs: %w", err)
+	}
+
+	for _, sub := range []struct {
+		rel  string
+		mode os.FileMode
+	}{
+		{"bin", 0o555},
+		{"scratch", 0o700},
+		{"input", 0o555},
+		{".oldroot", 0o700},
+	} {
+		if err := os.Mkdir(filepath.Join(newRoot, sub.rel), sub.mode); err != nil {
+			return err
+		}
+	}
+	// Separate bounded noexec tmpfs for scratch so tool writes cannot exceed ScratchBytes or execute.
+	scratchOpts := "size=" + strconv.FormatInt(cfg.Limits.ScratchBytes, 10) + ",mode=0700"
+	if err := unix.Mount("tmpfs", filepath.Join(newRoot, "scratch"), "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, scratchOpts); err != nil {
+		return fmt.Errorf("mount scratch tmpfs: %w", err)
+	}
+
+	// Materialize the verified binary read-only inside the isolated tmpfs.
+	targetCopy := filepath.Join(newRoot, "bin", "target")
+	dst, err := os.OpenFile(targetCopy, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o500)
+	if err != nil {
+		_ = binFD.Close()
+		return err
+	}
+	if _, err := io.Copy(dst, io.LimitReader(binFD, maxBinarySize+1)); err != nil {
+		_ = dst.Close()
+		_ = binFD.Close()
+		return err
+	}
+	_ = binFD.Close()
+	if err := dst.Close(); err != nil {
+		return err
+	}
+
+	if cfg.HasInput {
+		inMount := filepath.Join(newRoot, "input")
+		if err := unix.Mount(cfg.InputDir, inMount, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("bind input: %w", err)
+		}
+		if err := unix.Mount("", inMount, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+			return fmt.Errorf("remount input ro: %w", err)
+		}
+	}
+
+	oldRoot := filepath.Join(newRoot, ".oldroot")
+	if err := unix.PivotRoot(newRoot, oldRoot); err != nil {
+		return fmt.Errorf("pivot_root: %w", err)
+	}
+	if err := unix.Chdir("/scratch"); err != nil {
+		return fmt.Errorf("chdir /scratch: %w", err)
+	}
+	if err := unix.Unmount("/.oldroot", unix.MNT_DETACH); err != nil {
+		return fmt.Errorf("unmount oldroot: %w", err)
+	}
+	_ = os.Remove("/.oldroot")
+
+	// Enforce non-escalating privileges and resource limits before execve.
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", err)
+	}
+	// Ensure no inherited descriptor >= 3 survives across execve before tightening RLIMIT_NOFILE.
+	for fd := 3; fd < 1024; fd++ {
+		_ = unix.Close(fd)
+	}
+	if err := setRLimits(cfg.Limits); err != nil {
+		return err
+	}
+
+	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
+}
+
+func setRLimits(l Limits) error {
+	for _, r := range []struct {
+		res int
+		val uint64
+	}{
+		{unix.RLIMIT_DATA, uint64(l.MemoryBytes)},
+		{unix.RLIMIT_FSIZE, uint64(l.ScratchBytes)},
+		{unix.RLIMIT_NOFILE, MaxFDCount},
+	} {
+		lim := unix.Rlimit{Cur: r.val, Max: r.val}
+		if err := unix.Setrlimit(r.res, &lim); err != nil {
+			return fmt.Errorf("setrlimit %d: %w", r.res, err)
+		}
+	}
+	return nil
+}

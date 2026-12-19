@@ -284,7 +284,7 @@ content and secret detection are.
 
 InfraGuard enforces OS-level file security controls (`openat2` + `renameat2`, Linux kernel 5.6+, and `ext2`/`ext3`/`ext4` for durable `audit` report storage; see [ADR-0009](docs/ADR/0009-platform-support.md)). Pick the path that fits your device:
 
-### Linux (`amd64` / `arm64`, Go 1.27.4)
+### Linux (`amd64` / `arm64`, Go 1.27.5)
 
 Install directly with Go (use `@m2/p1-destination-policy` for the M2 build until merged to `main`, or `@latest` after release; puts `infraguard` in `$(go env GOPATH)/bin`):
 
@@ -304,7 +304,7 @@ bash scripts/install.sh
 ### macOS, Windows (WSL2 / Docker), or Linux without Go
 
 - **Windows:** install Ubuntu in **WSL2** (Linux kernel 5.6+ on ext4) and run the Linux Go command above.
-- **macOS / any Docker or Podman host:** build and run inside the included container (Go `1.27.4` is bundled inside):
+- **macOS / any Docker or Podman host:** build and run inside the included container (Go `1.27.5` is bundled inside):
 
   ```bash
   docker build -t infraguard .
@@ -314,7 +314,7 @@ bash scripts/install.sh
 
   > **Note on `audit` inside containers:** `doctor`, `validate`, and `plan` work on any Linux container host; `audit` requires mounting an `ext4` output directory (on Linux hosts with `ext4`, bind-mount `-v /path/on/ext4:/reports`; on macOS/Windows container overlayfs/tmpfs, `audit` refuses rather than writing reports on an unverified filesystem).
 
-- CI verification status: `ci.yml` and `qualify.yml` run on `ubuntu-24.04` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) with pinned toolchain Go `1.27.4`; local `M1-Q` on the wired M2 candidate remains open.
+- CI verification status: `ci.yml` and `qualify.yml` run on `ubuntu-24.04` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) with pinned toolchain Go `1.27.5`; local `M1-Q` on the wired M2 candidate remains open.
 
 ## Quick start
 
@@ -433,7 +433,7 @@ Source of truth: [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 | M2-0 | Foundation prerequisites (P1–P11, M2-F0/F0-R1) | P1–P8 accepted; P9–P11/F0 conditionally/design accepted; F0-R1 &amp; WIP remediation awaiting review |
 | M1-Q | Integrated qualification across M1-A..D + M2-0 | Deferred until before preview release or operational assessment |
 | M2 | Native DNS, email, TLS, HTTP checks (first preview release) | M2-A–E implemented and wired in `internal/cli/wire.go`; awaiting independent review and Linux `M1-Q` |
-| M3-S / M3 | Sandbox qualification; passive discovery adapters | Planned |
+| M3-S / M3 | Sandbox qualification; passive discovery adapters | M3-S foundation (`internal/sandbox`, `docs/M3-S-SANDBOX-DESIGN.md`) implemented and unwired; awaiting Linux `ADR-0003` qualification and independent review; M3 adapters planned |
 | M4-S / M4 | Active-scan qualification; active and repository adapters | Planned |
 | M5 | Findings correlation, HTML reporting | Planned |
 | M6 | Historical comparison | Planned |
