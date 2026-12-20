@@ -81,6 +81,37 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "diff",
+		Synopsis:  "infraguard diff --previous FILE --current FILE [--format text|json|html]",
+		Summary:   "Compare two verified JSON reports offline. Refuses schema downgrades and never reports findings as fixed when the current run is incomplete, aborted, or omitted checks/findings.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--previous FILE", Required: true, Description: "Path to baseline/previous report.json file."},
+			{Name: "--current FILE", Required: true, Description: "Path to current report.json file (must not downgrade schema version)."},
+			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default), json, or html."},
+		},
+		Examples: []string{
+			"infraguard diff --previous reports/<old>/report.json --current reports/<new>/report.json",
+			"infraguard diff --previous old.json --current new.json --format html > diff.html",
+		},
+	},
+	{
+		Name:      "history",
+		Synopsis:  "infraguard history --dir DIR [--format text|json]",
+		Summary:   "Verify and list run directories chronologically from a reports root using immutable ledger inspection.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--dir DIR", Required: true, Description: "Path to the reports output directory holding run subdirectories."},
+			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
+		},
+		Examples: []string{
+			"infraguard history --dir ./reports",
+			"infraguard history --dir ./reports --format json",
+		},
+	},
+	{
 		Name:      "doctor",
 		Synopsis:  "infraguard doctor",
 		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing unverified programs.",

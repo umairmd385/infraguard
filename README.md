@@ -436,7 +436,7 @@ Source of truth: [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 | M3-S / M3 | Sandbox qualification; passive discovery adapters | M3-S (`internal/sandbox`) and M3 passive adapters (`internal/passive`, `internal/inventory`, `netguard.ProviderGet`, `cli` passive wiring) implemented on branch `m3`; awaiting full Linux CI verification & independent review |
 | M4-S / M4 | Active-scan qualification; active and repository adapters | M4-S (`netguard.ActiveEgress`, `sandbox` `/repo` + `/run/egress.sock`) and M4 (`internal/active`, `internal/repo`, control proof, grant activity gating, CLI wiring) implemented on branch `m4-s`; awaiting Linux CI & independent review |
 | M5 | Findings correlation, HTML reporting | Implemented on branch `m5` (dependency-ordered per-asset playbooks, offline `html/template` CSP report, `report --input ... --format html`) |
-| M6 | Historical comparison | Planned |
+| M6 | Historical comparison | Implemented on branch `m6` (`internal/history`, `diff --previous ... --current ...`, `history --dir ...`; incomplete runs never marked fixed, schema downgrade refused) |
 | M7 / M8 / M9 | AWS / Kubernetes / Docker and host assessment | Planned |
 | M10 | Release qualification, signing, SBOM, audit anchoring | Planned |
 

@@ -43,10 +43,10 @@ type Env struct {
 	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | diff --previous FILE --current FILE | history --dir DIR | doctor | help"
 
 // command is a parsed command line.
-type command struct{ name, config, input, format, topic string }
+type command struct{ name, config, input, format, topic, prev, curr, dir string }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
 func parse(args []string) (command, bool) {
@@ -55,7 +55,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "version", "doctor":
+	case "validate", "plan", "audit", "report", "diff", "history", "version", "doctor":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -70,6 +70,14 @@ func parse(args []string) (command, bool) {
 	case "report":
 		in, fmtName, ok := parseReportFlags(args[1:])
 		c.input, c.format = in, fmtName
+		return c, ok
+	case "diff":
+		p, cur, fmtName, ok := parseDiffFlags(args[1:])
+		c.prev, c.curr, c.format = p, cur, fmtName
+		return c, ok
+	case "history":
+		d, fmtName, ok := parseHistoryFlags(args[1:])
+		c.dir, c.format = d, fmtName
 		return c, ok
 	case "version", "doctor":
 		return c, len(args) == 1
@@ -147,6 +155,18 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return ExitUnmet
 		}
 		return runReport(c.input, stdout, diag)
+	case "diff":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to diff: %s", err)
+			return ExitUnmet
+		}
+		return runDiff(c.prev, c.curr, c.format, stdout, diag)
+	case "history":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to read history: %s", err)
+			return ExitUnmet
+		}
+		return runHistory(c.dir, c.format, stdout, diag)
 	case "version":
 		version(out)
 	case "doctor":

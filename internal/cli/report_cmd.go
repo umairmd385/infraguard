@@ -35,19 +35,27 @@ func parseReportFlags(args []string) (input, format string, ok bool) {
 	return input, format, input != "" && format == "html"
 }
 
-func runReport(inputPath string, stdout io.Writer, diag *output.Sink) int {
-	raw, err := safefile.Read(inputPath, findings.MaxReport)
+func readReportFile(label, path string, diag *output.Sink) (findings.Report, int) {
+	raw, err := safefile.Read(path, findings.MaxReport)
 	if err != nil {
-		diag.Line("report: %s", err)
+		diag.Line("%s: %s", label, err)
 		if errors.Is(err, safefile.ErrUnsupported) {
-			return ExitUnmet
+			return findings.Report{}, ExitUnmet
 		}
-		return ExitInvalid
+		return findings.Report{}, ExitInvalid
 	}
 	rep, err := findings.Decode(raw)
 	if err != nil {
-		diag.Line("report: invalid report file: %s", err)
-		return ExitInvalid
+		diag.Line("%s: invalid report file: %s", label, err)
+		return findings.Report{}, ExitInvalid
+	}
+	return rep, ExitOK
+}
+
+func runReport(inputPath string, stdout io.Writer, diag *output.Sink) int {
+	rep, code := readReportFile("report", inputPath, diag)
+	if code != ExitOK {
+		return code
 	}
 	var buf bytes.Buffer
 	if err := htmlreport.RenderHTML(&buf, rep); err != nil {

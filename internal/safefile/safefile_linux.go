@@ -269,3 +269,30 @@ func WritePrivateFile(dirPath, name string, data []byte) error {
 	}
 	return nil
 }
+
+// ListSubdirs opens dirPath without following symlinks and returns the names of
+// direct subdirectories inside it.
+func ListSubdirs(dirPath string) ([]string, error) {
+	pathfd, err := OpenDir(dirPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(pathfd) }()
+	rdFD, err := openAt(pathfd, ".", unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(rdFD), "dir")
+	entries, err := f.ReadDir(0)
+	_ = f.Close()
+	if err != nil {
+		return nil, ErrOpen
+	}
+	var names []string
+	for _, ent := range entries {
+		if ent.IsDir() {
+			names = append(names, ent.Name())
+		}
+	}
+	return names, nil
+}

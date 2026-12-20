@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
@@ -216,6 +217,10 @@ func EnterInit(args []string) (bool, int) {
 }
 
 func runInitChild() error {
+	// Pin this goroutine to one OS thread so per-thread attributes such as
+	// PR_SET_NO_NEW_PRIVS and rlimits are preserved into unix.Exec.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	// FD 3 = verified target binary; FD 4 = sealed JSON config.
 	binFD := os.NewFile(3, "target-bin")
 	cfgFD := os.NewFile(4, "sandbox-cfg")

@@ -190,6 +190,27 @@ func TestWritePrivateFile(t *testing.T) {
 	}
 }
 
+func TestListSubdirs(t *testing.T) {
+	d := tempDir(t)
+	if dirs, err := ListSubdirs(d); err != nil || len(dirs) != 0 {
+		t.Fatalf("empty dir: got %v err=%v", dirs, err)
+	}
+	must(t, os.Mkdir(filepath.Join(d, "run1"), 0o700))
+	must(t, os.Mkdir(filepath.Join(d, "run2"), 0o700))
+	write(t, filepath.Join(d, "file.txt"), "x", 0o600)
+	dirs, err := ListSubdirs(d)
+	if err != nil || len(dirs) != 2 {
+		t.Fatalf("expected 2 subdirs (file filtered out), got %v err=%v", dirs, err)
+	}
+	must(t, os.Symlink(d, filepath.Join(d, "sym")))
+	if _, err := ListSubdirs(filepath.Join(d, "sym")); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("symlink dir got %v, want ErrSymlink", err)
+	}
+	if _, err := ListSubdirs(filepath.Join(d, "missing")); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing dir got %v, want ErrNotFound", err)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

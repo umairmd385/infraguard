@@ -10,6 +10,8 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `plan` | `infraguard plan --config FILE` | None | linux/amd64, linux/arm64 |
 | `audit` | `infraguard audit --config FILE` | Authorized targets/providers/resolvers only (none for offline repository audits) | linux/amd64, linux/arm64 |
 | `report` | `infraguard report --input FILE --format html` | None | linux/amd64, linux/arm64 |
+| `diff` | `infraguard diff --previous FILE --current FILE [--format text|json|html]` | None | linux/amd64, linux/arm64 |
+| `history` | `infraguard history --dir DIR [--format text|json]` | None | linux/amd64, linux/arm64 |
 | `doctor` | `infraguard doctor` | None | linux/amd64, linux/arm64 |
 | `version` | `infraguard version` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 | `help` | `infraguard help [COMMAND]` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
@@ -77,6 +79,43 @@ Read a verified JSON report offline, correlate findings per asset with dependenc
 
 ```sh
 infraguard report --input reports/<run_id>/report.json --format html > report.html
+```
+
+## `diff`
+
+Compare two verified JSON reports offline. Refuses schema downgrades and never reports findings as fixed when the current run is incomplete, aborted, or omitted checks/findings.
+
+- **Usage:** `infraguard diff --previous FILE --current FILE [--format text|json|html]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--previous FILE` | Yes | Path to baseline/previous report.json file. |
+| `--current FILE` | Yes | Path to current report.json file (must not downgrade schema version). |
+| `--format FORMAT` | No | Output format: text (default), json, or html. |
+
+```sh
+infraguard diff --previous reports/<old>/report.json --current reports/<new>/report.json
+infraguard diff --previous old.json --current new.json --format html > diff.html
+```
+
+## `history`
+
+Verify and list run directories chronologically from a reports root using immutable ledger inspection.
+
+- **Usage:** `infraguard history --dir DIR [--format text|json]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | Yes | Path to the reports output directory holding run subdirectories. |
+| `--format FORMAT` | No | Output format: text (default) or json. |
+
+```sh
+infraguard history --dir ./reports
+infraguard history --dir ./reports --format json
 ```
 
 ## `doctor`
