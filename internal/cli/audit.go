@@ -157,6 +157,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	printSummary(out, run, summary, summaryResults(got, err, published))
 	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
 	out.Line("report digest sha256 %s", published.Digest)
+	code = maybeWriteAuditHTML(settings.Reporting.Formats, root, run.RunID(), published.Report, out, say, code)
 	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")
 	return code
 }

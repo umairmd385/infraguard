@@ -515,33 +515,37 @@ func Decode(data []byte) (Report, error) {
 	if dup || incomplete || json.Unmarshal(data, &r) != nil {
 		return Report{}, ErrReport
 	}
+	if err := r.ValidateReadable(); err != nil {
+		return Report{}, err
+	}
+	return r, nil
+}
+
+// ValidateReadable checks that r satisfies invariants for any readable v1
+// minor version (1.0, 1.1, or 1.2+), preserving version-specific trust rules.
+func (r Report) ValidateReadable() error {
 	major, minor, ok := strings.Cut(r.SchemaVersion, ".")
 	if !ok || major != "1" || !isASCIIDigits(minor) {
-		return Report{}, ErrReport
+		return ErrReport
 	}
-	var err error
 	switch minor {
 	case "0":
 		// 1.0 identified no trust snapshot and is not read as if it had.
 		if r.TrustStore != "" && r.TrustStore != "system" || r.TrustStoreSHA256 != "" {
-			return Report{}, ErrReport
+			return ErrReport
 		}
-		err = r.consistent(false)
+		return r.consistent(false)
 	case "1":
 		// 1.1 recorded no observations and is given none.
 		if !ValidTrustSource(r.TrustStore) || !sha256Hex.MatchString(r.TrustStoreSHA256) {
-			return Report{}, ErrReport
+			return ErrReport
 		}
-		err = r.consistent(false)
+		return r.consistent(false)
 	default:
 		check := r
 		check.SchemaVersion = SchemaVersion
-		err = check.Validate()
+		return check.Validate()
 	}
-	if err != nil {
-		return Report{}, err
-	}
-	return r, nil
 }
 
 // isASCIIDigits reports whether s is a non-empty string of ASCII decimal digits.

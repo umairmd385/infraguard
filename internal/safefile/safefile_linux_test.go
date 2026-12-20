@@ -165,6 +165,31 @@ func TestCheckOutputPath(t *testing.T) {
 	}
 }
 
+func TestWritePrivateFile(t *testing.T) {
+	d := tempDir(t)
+	must(t, WritePrivateFile(d, "report.html", []byte("<html>ok</html>")))
+	got, err := Read(filepath.Join(d, "report.html"), 1024)
+	if err != nil || string(got) != "<html>ok</html>" {
+		t.Fatalf("read written file: err=%v got=%q", err, got)
+	}
+	st, err := os.Lstat(filepath.Join(d, "report.html"))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 file, got mode=%v err=%v", st.Mode(), err)
+	}
+	if err := WritePrivateFile(d, "report.html", []byte("dup")); !errors.Is(err, ErrOpen) {
+		t.Fatalf("expected O_EXCL ErrOpen on existing file, got %v", err)
+	}
+	for _, bad := range []string{"", ".", "..", "sub/a", "a\x00b"} {
+		if err := WritePrivateFile(d, bad, []byte("x")); !errors.Is(err, ErrTraversal) {
+			t.Errorf("%q: got %v, want ErrTraversal", bad, err)
+		}
+	}
+	must(t, os.Symlink(d, filepath.Join(d, "sym")))
+	if err := WritePrivateFile(filepath.Join(d, "sym"), "x.html", []byte("x")); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("symlink dir got %v, want ErrSymlink", err)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

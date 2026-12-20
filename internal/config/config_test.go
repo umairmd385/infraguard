@@ -536,3 +536,21 @@ func TestOwnDiagnosticsSurviveRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestReportingFormats(t *testing.T) {
+	for _, spec := range []string{"reporting: {formats: [json, html]}", "reporting: {formats: [html, json]}"} {
+		c, err := Parse([]byte(with("", spec)))
+		if err != nil || len(c.Reporting.Formats) != 2 {
+			t.Fatalf("%s failed: %v %+v", spec, err, c.Reporting.Formats)
+		}
+	}
+	for _, bad := range []string{
+		with("", "reporting: {formats: [html]}"),
+		with("", "reporting: {formats: [json, json]}"),
+		with("", "reporting: {formats: [json, pdf]}"),
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Fatalf("accepted invalid formats: %s", bad)
+		}
+	}
+}

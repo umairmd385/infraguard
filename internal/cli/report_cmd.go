@@ -1,0 +1,86 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
+	htmlreport "github.com/umairmd385/infraguard/internal/report"
+	"github.com/umairmd385/infraguard/internal/safefile"
+)
+
+func parseReportFlags(args []string) (input, format string, ok bool) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--input" && i+1 < len(args) && input == "":
+			i++
+			input = args[i]
+		case strings.HasPrefix(arg, "--input=") && input == "":
+			input = strings.TrimPrefix(arg, "--input=")
+		case arg == "--format" && i+1 < len(args) && format == "":
+			i++
+			format = args[i]
+		case strings.HasPrefix(arg, "--format=") && format == "":
+			format = strings.TrimPrefix(arg, "--format=")
+		default:
+			return "", "", false
+		}
+	}
+	return input, format, input != "" && format == "html"
+}
+
+func runReport(inputPath string, stdout io.Writer, diag *output.Sink) int {
+	raw, err := safefile.Read(inputPath, findings.MaxReport)
+	if err != nil {
+		diag.Line("report: %s", err)
+		if errors.Is(err, safefile.ErrUnsupported) {
+			return ExitUnmet
+		}
+		return ExitInvalid
+	}
+	rep, err := findings.Decode(raw)
+	if err != nil {
+		diag.Line("report: invalid report file: %s", err)
+		return ExitInvalid
+	}
+	var buf bytes.Buffer
+	if err := htmlreport.RenderHTML(&buf, rep); err != nil {
+		diag.Line("report: render failed: %s", err)
+		return ExitInternal
+	}
+	n, werr := stdout.Write(buf.Bytes())
+	if werr != nil || n != buf.Len() {
+		diag.Line("internal error: output could not be written")
+		return ExitInternal
+	}
+	return ExitOK
+}
+
+func maybeWriteAuditHTML(formats []string, root, runID string, rep *findings.Report, out *output.Sink, say func(string, ...any), code int) int {
+	if !slices.Contains(formats, "html") || rep == nil {
+		return code
+	}
+	var buf bytes.Buffer
+	if err := htmlreport.RenderHTML(&buf, *rep); err != nil {
+		say("html report render failed: %s", err)
+		if code == ExitOK {
+			return ExitInternal
+		}
+		return code
+	}
+	if err := safefile.WritePrivateFile(filepath.Join(root, runID), "report.html", buf.Bytes()); err != nil {
+		say("html report write failed: %s", err)
+		if code == ExitOK {
+			return ExitInternal
+		}
+		return code
+	}
+	out.Line("report_html %s", filepath.Join(root, runID, "report.html"))
+	return code
+}

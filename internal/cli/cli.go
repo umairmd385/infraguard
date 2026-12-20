@@ -43,10 +43,10 @@ type Env struct {
 	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | doctor | help"
 
 // command is a parsed command line.
-type command struct{ name, config string }
+type command struct{ name, config, input, format, topic string }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
 func parse(args []string) (command, bool) {
@@ -55,12 +55,34 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
+	case "validate", "plan", "audit", "report", "version", "doctor":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			c.topic = c.name
+			c.name = "help"
+			return c, true
+		}
+	}
+	switch c.name {
 	case "validate", "plan", "audit":
 		path, ok := configFlag(args[1:])
 		c.config = path
 		return c, ok
-	case "version", "doctor", "help", "--help":
+	case "report":
+		in, fmtName, ok := parseReportFlags(args[1:])
+		c.input, c.format = in, fmtName
+		return c, ok
+	case "version", "doctor":
 		return c, len(args) == 1
+	case "help", "--help", "-h":
+		if len(args) == 1 {
+			return c, true
+		}
+		if len(args) == 2 && args[0] == "help" {
+			if _, ok := findCommandDoc(args[1]); ok {
+				c.topic = args[1]
+				return c, true
+			}
+		}
 	}
 	return c, false
 }
@@ -119,12 +141,18 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return audit(authorized, env, out, diag)
 		}
 		return report(c.name, authorized, out, diag)
+	case "report":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to report: %s", err)
+			return ExitUnmet
+		}
+		return runReport(c.input, stdout, diag)
 	case "version":
 		version(out)
 	case "doctor":
 		return doctor(out, env)
 	default:
-		out.Line(usage)
+		renderHelp(out, c.topic)
 	}
 	return ExitOK
 }

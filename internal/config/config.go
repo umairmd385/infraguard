@@ -474,10 +474,23 @@ func (c *Config) settings(d *decoder, root object) {
 	}
 	c.Reporting.Formats = []string{"json"}
 	if reporting.m["formats"] != nil {
-		c.Reporting.Formats = reporting.list("formats")
-		if len(c.Reporting.Formats) != 1 || c.Reporting.Formats[0] != "json" {
-			d.fail("reporting.formats", reporting.m["formats"], "this build supports exactly [json]")
+		formats := reporting.list("formats")
+		seenFmt := map[string]bool{}
+		hasJSON := false
+		for _, f := range formats {
+			if (f != "json" && f != "html") || seenFmt[f] {
+				d.fail("reporting.formats", reporting.m["formats"], "must be unique entries from [json, html]")
+				break
+			}
+			seenFmt[f] = true
+			if f == "json" {
+				hasJSON = true
+			}
 		}
+		if len(formats) == 0 || !hasJSON {
+			d.fail("reporting.formats", reporting.m["formats"], "must include json (and optionally html)")
+		}
+		c.Reporting.Formats = formats
 	}
 
 	secrets := root.child("secrets", "shodan_api_key_env")

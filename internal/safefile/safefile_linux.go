@@ -232,3 +232,40 @@ func CheckOutputPath(path string) error {
 	// Reports, or the missing directories for them, will be created here.
 	return last.verify(uid, false)
 }
+
+// WritePrivateFile writes data to a new regular file name inside dirPath (0600,
+// refusing symlinks, traversal, or pre-existing entries).
+func WritePrivateFile(dirPath, name string, data []byte) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || strings.ContainsRune(name, 0) {
+		return ErrTraversal
+	}
+	dirfd, err := OpenDir(dirPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(dirfd) }()
+	fd, err := unix.Openat(dirfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return ErrOpen
+	}
+	f := os.NewFile(uintptr(fd), name)
+	for written := 0; written < len(data); {
+		n, werr := f.Write(data[written:])
+		written += n
+		if werr != nil {
+			_ = f.Close()
+			_ = unix.Unlinkat(dirfd, name, 0)
+			return ErrOpen
+		}
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = unix.Unlinkat(dirfd, name, 0)
+		return ErrOpen
+	}
+	if err := f.Close(); err != nil {
+		_ = unix.Unlinkat(dirfd, name, 0)
+		return ErrOpen
+	}
+	return nil
+}

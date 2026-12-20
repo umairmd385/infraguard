@@ -1,0 +1,225 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/output"
+)
+
+// FlagDoc documents one CLI flag for help output and generated docs.
+type FlagDoc struct {
+	Name        string
+	Required    bool
+	Description string
+}
+
+// CommandDoc is the single source of truth for CLI help and generated CLI docs.
+type CommandDoc struct {
+	Name      string
+	Synopsis  string
+	Summary   string
+	Network   string
+	Platforms string
+	Flags     []FlagDoc
+	Examples  []string
+}
+
+var commandDocs = []CommandDoc{
+	{
+		Name:      "validate",
+		Synopsis:  "infraguard validate --config FILE",
+		Summary:   "Parse and validate configuration, target scope, grants, and document digests offline without verification queries or target contact.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file (read safely without following symlinks)."},
+		},
+		Examples: []string{
+			"infraguard validate --config docs/examples/public-baseline.yaml",
+		},
+	},
+	{
+		Name:      "plan",
+		Synopsis:  "infraguard plan --config FILE",
+		Summary:   "Compute effective settings, canonical targets, planned checks, mandatory coverage set, limits, and unresolved runtime blockers.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file."},
+		},
+		Examples: []string{
+			"infraguard plan --config docs/examples/public-baseline.yaml",
+		},
+	},
+	{
+		Name:      "audit",
+		Synopsis:  "infraguard audit --config FILE",
+		Summary:   "Execute authorized checks under runtime guardrails, write an immutable audit ledger and report.json (plus report.html if configured), and exit according to policy.",
+		Network:   "Authorized targets/providers/resolvers only (none for offline repository audits)",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file."},
+		},
+		Examples: []string{
+			"infraguard audit --config docs/examples/public-baseline.yaml",
+		},
+	},
+	{
+		Name:      "report",
+		Synopsis:  "infraguard report --input FILE --format html",
+		Summary:   "Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML to stdout.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--input FILE", Required: true, Description: "Path to a published InfraGuard report.json file (schema v1.0, v1.1, or v1.2)."},
+			{Name: "--format FORMAT", Required: true, Description: "Output format. Must be html."},
+		},
+		Examples: []string{
+			"infraguard report --input reports/<run_id>/report.json --format html > report.html",
+		},
+	},
+	{
+		Name:      "doctor",
+		Synopsis:  "infraguard doctor",
+		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing unverified programs.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Examples: []string{
+			"infraguard doctor",
+		},
+	},
+	{
+		Name:      "version",
+		Synopsis:  "infraguard version",
+		Summary:   "Print InfraGuard version, commit/build info, target OS/architecture, and report schema version.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard version",
+		},
+	},
+	{
+		Name:      "help",
+		Synopsis:  "infraguard help [COMMAND]",
+		Summary:   "Show command overview or detailed help for one command.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard help",
+			"infraguard help report",
+			"infraguard report --help",
+		},
+	},
+}
+
+// Commands returns a copy of the CLI command documentation specifications.
+func Commands() []CommandDoc {
+	out := make([]CommandDoc, len(commandDocs))
+	for i, c := range commandDocs {
+		c.Flags = slices.Clone(c.Flags)
+		c.Examples = slices.Clone(c.Examples)
+		out[i] = c
+	}
+	return out
+}
+
+func findCommandDoc(name string) (CommandDoc, bool) {
+	for _, c := range commandDocs {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return CommandDoc{}, false
+}
+
+func renderHelp(out *output.Sink, topic string) {
+	if topic == "" {
+		out.Line("%s", usage)
+		out.Line("")
+		out.Line("Commands:")
+		for _, c := range commandDocs {
+			out.Line("  %-10s %s", c.Name, c.Summary)
+		}
+		out.Line("")
+		out.Line("Run 'infraguard help <command>' or 'infraguard <command> --help' for command details.")
+		return
+	}
+	c, ok := findCommandDoc(topic)
+	if !ok {
+		out.Line("%s", usage)
+		return
+	}
+	out.Line("Usage: %s", c.Synopsis)
+	out.Line("")
+	out.Line("%s", c.Summary)
+	out.Line("Network: %s", c.Network)
+	out.Line("Platforms: %s", c.Platforms)
+	if len(c.Flags) > 0 {
+		out.Line("")
+		out.Line("Flags:")
+		for _, f := range c.Flags {
+			req := "optional"
+			if f.Required {
+				req = "required"
+			}
+			out.Line("  %-16s (%s) %s", f.Name, req, f.Description)
+		}
+	}
+	if len(c.Examples) > 0 {
+		out.Line("")
+		out.Line("Examples:")
+		for _, ex := range c.Examples {
+			out.Line("  %s", ex)
+		}
+	}
+}
+
+// RenderMarkdownDocs formats the CLI command reference as deterministic Markdown.
+func RenderMarkdownDocs() string {
+	var b strings.Builder
+	b.WriteString("# InfraGuard CLI Reference\n\n")
+	b.WriteString("Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-REFERENCE.md` after changing CLI commands or flags.\n\n")
+	b.WriteString("## Overview\n\n")
+	b.WriteString("| Command | Synopsis | Network | Platforms |\n")
+	b.WriteString("|---|---|---|---|\n")
+	for _, c := range commandDocs {
+		fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", c.Name, c.Synopsis, c.Network, c.Platforms)
+	}
+	for _, c := range commandDocs {
+		fmt.Fprintf(&b, "\n## `%s`\n\n", c.Name)
+		fmt.Fprintf(&b, "%s\n\n", c.Summary)
+		fmt.Fprintf(&b, "- **Usage:** `%s`\n", c.Synopsis)
+		fmt.Fprintf(&b, "- **Network:** %s\n", c.Network)
+		fmt.Fprintf(&b, "- **Platforms:** %s\n", c.Platforms)
+		if len(c.Flags) > 0 {
+			b.WriteString("\n| Flag | Required | Description |\n")
+			b.WriteString("|---|---|---|\n")
+			for _, f := range c.Flags {
+				req := "No"
+				if f.Required {
+					req = "Yes"
+				}
+				fmt.Fprintf(&b, "| `%s` | %s | %s |\n", f.Name, req, f.Description)
+			}
+		}
+		if len(c.Examples) > 0 {
+			b.WriteString("\n```sh\n")
+			for _, ex := range c.Examples {
+				b.WriteString(ex + "\n")
+			}
+			b.WriteString("```\n")
+		}
+	}
+	b.WriteString("\n## Exit Codes\n\n")
+	b.WriteString("- `0`: Complete, coverage sufficient, no finding at or above `fail_on`.\n")
+	b.WriteString("- `1`: Internal error or required report output could not be written.\n")
+	b.WriteString("- `2`: Invalid CLI usage, configuration, or report input.\n")
+	b.WriteString("- `3`: Authorization or scope refusal before execution.\n")
+	b.WriteString("- `4`: Incomplete or aborted execution (cancellation, expiry, timeout, or runtime block).\n")
+	b.WriteString("- `5`: One or more findings met `fail_on` policy.\n")
+	b.WriteString("- `6`: Host platform, environment, or storage prerequisite unmet before execution.\n")
+	b.WriteString("- `7`: Complete execution, but coverage fell below `min_conclusive_ratio`.\n")
+	return b.String()
+}
