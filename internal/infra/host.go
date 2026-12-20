@@ -11,6 +11,7 @@ import (
 
 // HostSnapshot holds read-only Docker daemon, sysctl, and SSH posture metadata (M9).
 type HostSnapshot struct {
+	Metadata     *SnapshotMetadata `json:"metadata,omitempty"`
 	DockerDaemon struct {
 		UnencryptedTCP  bool `json:"unencrypted_tcp"`
 		ICCEnabled      bool `json:"icc_enabled"`

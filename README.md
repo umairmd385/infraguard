@@ -27,7 +27,7 @@ InfraGuard is an Apache-2.0-licensed modular infrastructure security assessment 
 Core guarantees:
 
 - **Authorization precedes execution:** every run builds an immutable authorization snapshot before any probe or adapter runs; private, active, cloud, and Kubernetes assessments require an explicit grant validated against target scope and approval digests.
-- **Hardened execution boundaries:** native baseline checks (`netguard`) enforce DNS pinning, destination IP policies, TLS verification, and strict rate budgets; external tools (`subfinder`, `amass`, `shodan`, `censys`, `nmap`, `httpx`, `nuclei`, `gitleaks`, etc.) run in isolated Linux namespaces, capability-dropped sandboxes, or explicit offline adapters.
+- **Hardened execution boundaries:** native baseline checks (`netguard`) enforce DNS pinning, destination IP policies, TLS verification, and strict rate budgets; external tools (`subfinder`, `amass`, `shodan`, `censys`, `nmap`, `httpx`, `nuclei`, `gitleaks`, etc.) run in isolated Linux namespaces, capability-dropped sandboxes, or explicit offline adapters; secret redaction and indirect prompt-injection sanitization protect report consumers (`internal/output`).
 - **Tamper-evident storage and external anchoring:** run directories use descriptor-relative kernel-protected I/O (`openat2`, `renameat2`, `ext4`), narrow field-level redacted evidence, a hash-chained `audit.jsonl` ledger, schema-validated `report.json` output, and external cryptographic anchor receipts (`ig-anchor-1`).
 - **Actionable reporting and posture history:** correlated per-asset remediation playbooks (`report --format html`), conservative historical diffs (`diff` never marks findings fixed when a current run is incomplete), and chronological run inspection (`history`).
 
@@ -39,10 +39,10 @@ Core guarantees:
 | **Passive asset discovery** | `passive` (`provider`) | `discovery` (`shodan`, `censys`, `subfinder`, `amass`), persistent `inventory` | `netguard.ProviderGet` + sandbox; special-use suffixes blocked |
 | **Active network & web exposure** | `active` (`public`, `private`) | `port-scan`, `service-detection`, `vuln-check`, `web-passive` | Constrained active egress proxy, grant port list, DNS TXT control proof on public scopes |
 | **Repository secrets** | `repository` (`offline`) | `repo-secrets` | Read-only bind-mounted offline sandbox; no network |
-| **AWS posture** | `cloud` (`provider`) | `aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail` | Offline verified snapshot (`infra.snapshot_file`) + published least-privilege IAM policy; degrades to `SKIPPED connector_unavailable` without snapshot |
-| **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file`) + published `get`/`list` ClusterRole; excludes `secrets` and `pods/exec` |
-| **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot (`infra.snapshot_file`) + read-only host path allowlist |
-| **Reporting & history** | Offline | `report` (HTML playbooks), `diff` (text / JSON / HTML), `history` (text / JSON) | Reads verified reports and immutable ledgers only |
+| **AWS posture** | `cloud` (`provider`) | `aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published least-privilege IAM policy; detects root/wildcard/PassRole escalation, IMDSv1, open admin & AI/vector ports (`11434`, `8000`, `6333`, `8888`, etc.) |
+| **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published `get`/`list` ClusterRole; checks privileged pods, `hostPath`, SA tokens, writable rootfs, RBAC, NetworkPolicies, and exposed AI ports |
+| **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot ([collect-snapshots.sh](scripts/infra/collect-snapshots.sh)) + read-only host path allowlist & freshness enforcement |
+| **Correlation, reporting & history** | Offline | `report` (HTML playbooks), `correlate` (cross-layer attack chains & chokepoints), `diff`, `history` | Reads verified reports and immutable ledgers only; flags indirect prompt-injection strings |
 | **Supply chain & release** | Offline | `sbom` (CycloneDX 1.5 + OSI license policy), `anchor` (`ig-anchor-1`), Ed25519 detached signatures | Go stdlib cryptography only; zero bundled cloud SDKs |
 
 ## Architecture and security model
@@ -128,6 +128,7 @@ bash scripts/install.sh
    ```bash
    infraguard audit --config "$HOME/.config/infraguard/example.yaml"
    infraguard report --input ./reports/<run_id>/report.json --format html > report.html
+   infraguard correlate --reports ./reports/<edge_id>/report.json,./reports/<aws_id>/report.json
    infraguard diff --previous ./reports/<old_id>/report.json --current ./reports/<new_id>/report.json --format html > diff.html
    infraguard history --dir ./reports
    ```
@@ -142,6 +143,7 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 | `plan --config FILE` | Print effective settings, target scope, checks, coverage set, and blockers |
 | `audit --config FILE` | Execute authorized checks under guardrails and write tamper-evident JSON/HTML reports |
 | `report --input FILE --format html` | Render correlated findings and dependency-ordered remediation playbooks offline |
+| `correlate --reports FILE[,FILE...]` | Synthesize cross-layer attack chains, remediation chokepoints, and prompt-injection warnings across reports |
 | `diff --previous FILE --current FILE` | Compare two verified runs conservatively (`text`, `json`, or `html`) |
 | `history --dir DIR` | Inspect and list verified run directories chronologically |
 | `sbom` | Emit a verified CycloneDX 1.5 JSON SBOM and enforce the OSI license allowlist |

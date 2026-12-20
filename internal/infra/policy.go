@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,7 +23,35 @@ var (
 	ErrPolicyViolation = errors.New("least-privilege policy violation")
 	// ErrSnapshot reports an unreadable or malformed infrastructure snapshot.
 	ErrSnapshot = errors.New("invalid infrastructure snapshot")
+	// ErrSnapshotStale reports a snapshot missing or exceeding max_snapshot_age.
+	ErrSnapshotStale = errors.New("infrastructure snapshot is stale")
 )
+
+// SnapshotMetadata records optional collection timestamp metadata.
+type SnapshotMetadata struct {
+	ExportedAt string `json:"exported_at,omitempty"`
+}
+
+// CheckSnapshotFreshness enforces maxAge when configured (> 0) against exportedAt.
+func CheckSnapshotFreshness(exportedAt string, maxAge time.Duration, now time.Time) error {
+	if maxAge <= 0 {
+		return nil
+	}
+	if strings.TrimSpace(exportedAt) == "" {
+		return fmt.Errorf("%w: missing metadata.exported_at timestamp", ErrSnapshotStale)
+	}
+	ts, err := time.Parse(time.RFC3339, exportedAt)
+	if err != nil {
+		return fmt.Errorf("%w: invalid metadata.exported_at (%v)", ErrSnapshotStale, err)
+	}
+	if ts.After(now.Add(5 * time.Minute)) {
+		return fmt.Errorf("%w: metadata.exported_at is in the future", ErrSnapshotStale)
+	}
+	if now.Sub(ts) > maxAge {
+		return fmt.Errorf("%w: exported %s ago exceeds max_snapshot_age %s", ErrSnapshotStale, now.Sub(ts).Round(time.Second), maxAge)
+	}
+	return nil
+}
 
 //go:embed aws_readonly_policy.json
 var awsReadOnlyPolicyJSON []byte

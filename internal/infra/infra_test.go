@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/findings"
 )
@@ -183,4 +184,68 @@ func findingKeys(list []findings.Finding) []string {
 		out[i] = f.Key
 	}
 	return out
+}
+
+func TestShadowAIAndEscalationAndFreshness(t *testing.T) {
+	awsRaw := []byte(`{
+		"metadata": {"exported_at": "2026-12-20T07:00:00Z"},
+		"root_mfa_enabled": true,
+		"iam_escalation_paths": [{"principal": "ci-deploy", "action": "iam:PassRole"}],
+		"ec2_instances": [{"id": "i-0abc", "imdsv1_enabled": true, "public_ip": true}],
+		"security_groups": [{"id": "sg-ai", "ingress_world": true, "ports": [11434, 6333]}]
+	}`)
+	awsSnap, err := ParseAWSSnapshot(awsRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, awsFinds := EvaluateAWS("123456789012", []string{"aws-iam", "aws-vpc"}, awsSnap)
+	awsKeys := findingKeys(awsFinds)
+	for _, want := range []string{
+		"iam-escalation-path:ci-deploy:iam:PassRole",
+		"aws-ec2-imdsv1-enabled:i-0abc",
+		"vpc-open-ai-port:sg-ai:11434",
+		"vpc-open-ai-port:sg-ai:6333",
+	} {
+		if !slices.Contains(awsKeys, want) {
+			t.Fatalf("missing AWS escalation/AI key %q in %v", want, awsKeys)
+		}
+	}
+
+	k8sRaw := []byte(`{
+		"workloads": [{
+			"namespace": "ml", "name": "vllm",
+			"run_as_non_root": true,
+			"host_path_mounts": true,
+			"automount_sa_token": true,
+			"writable_rootfs": true,
+			"exposed_ai_port": true
+		}]
+	}`)
+	k8sSnap, err := ParseK8sSnapshot(k8sRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, k8sFinds := EvaluateK8s("eks-1", []string{"k8s-workloads"}, k8sSnap)
+	k8sKeys := findingKeys(k8sFinds)
+	for _, want := range []string{
+		"k8s-hostpath-mount:ml/vllm",
+		"k8s-sa-token-mounted:ml/vllm",
+		"k8s-writable-rootfs:ml/vllm",
+		"k8s-exposed-ai-service:ml/vllm",
+	} {
+		if !slices.Contains(k8sKeys, want) {
+			t.Fatalf("missing K8s hardening/AI key %q in %v", want, k8sKeys)
+		}
+	}
+
+	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	if err := CheckSnapshotFreshness(awsSnap.Metadata.ExportedAt, 2*time.Hour, now); err != nil {
+		t.Fatalf("fresh snapshot failed check: %v", err)
+	}
+	if err := CheckSnapshotFreshness("2026-12-19T00:00:00Z", 2*time.Hour, now); !errors.Is(err, ErrSnapshotStale) {
+		t.Fatalf("stale snapshot error=%v, want ErrSnapshotStale", err)
+	}
+	if err := CheckSnapshotFreshness("", 2*time.Hour, now); !errors.Is(err, ErrSnapshotStale) {
+		t.Fatalf("missing exported_at error=%v, want ErrSnapshotStale", err)
+	}
 }

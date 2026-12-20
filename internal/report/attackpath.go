@@ -1,0 +1,219 @@
+package report
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
+)
+
+// AttackChain describes one multi-step exploitation path synthesized from
+// correlated findings across external, secrets, cloud, Kubernetes, or host layers.
+type AttackChain struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Severity    string   `json:"severity"`
+	Layers      []string `json:"layers"`
+	EvidenceIDs []string `json:"finding_ids"`
+	Summary     string   `json:"summary"`
+	Remediation string   `json:"remediation"`
+}
+
+// Chokepoint highlights a single finding whose fix breaks one or more chains.
+type Chokepoint struct {
+	FindingID        string   `json:"finding_id"`
+	Key              string   `json:"key"`
+	Layer            string   `json:"layer"`
+	Asset            string   `json:"asset"`
+	Severity         string   `json:"severity"`
+	Title            string   `json:"title"`
+	ChainsBroken     int      `json:"chains_broken"`
+	Remediation      string   `json:"remediation"`
+	PlatformSpecific []string `json:"platform_specific,omitempty"`
+}
+
+// AttackPathAnalysis is the complete cross-layer attack-path report.
+type AttackPathAnalysis struct {
+	ReportsAnalyzed   int           `json:"reports_analyzed"`
+	FindingsAnalyzed  int           `json:"findings_analyzed"`
+	Chains            []AttackChain `json:"chains"`
+	Chokepoints       []Chokepoint  `json:"chokepoints"`
+	InjectionWarnings []string      `json:"injection_warnings,omitempty"`
+}
+
+func findingLayer(f findings.Finding) string {
+	switch {
+	case f.CheckID == "repo.secrets" || f.Asset.Kind == "repository":
+		return "secrets"
+	case strings.HasPrefix(f.CheckID, "aws.") || f.Asset.Kind == "aws_account":
+		return "cloud"
+	case strings.HasPrefix(f.CheckID, "k8s.") || f.Asset.Kind == "k8s_cluster":
+		return "kubernetes"
+	case strings.HasPrefix(f.CheckID, "host.") || f.Asset.Kind == "host":
+		return "host"
+	default:
+		return "external"
+	}
+}
+
+// AnalyzeAttackPaths correlates findings across one or more verified reports
+// into multi-layer attack chains, remediation chokepoints, and untrusted
+// prompt-injection warnings.
+func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
+	type item struct {
+		layer string
+		f     findings.Finding
+	}
+	var all []item
+	seenID := map[string]bool{}
+	var warnings []string
+
+	for _, rep := range reports {
+		for _, f := range rep.Findings {
+			if seenID[f.ID] {
+				continue
+			}
+			seenID[f.ID] = true
+			if _, flagged := output.SanitizeUntrusted(f.Title); flagged {
+				warnings = append(warnings, f.ID+" ("+f.Asset.Name+"): title flagged for prompt-injection pattern")
+			}
+			if _, flagged := output.SanitizeUntrusted(f.Key); flagged {
+				warnings = append(warnings, f.ID+" ("+f.Asset.Name+"): key flagged for prompt-injection pattern")
+			}
+			all = append(all, item{layer: findingLayer(f), f: f})
+		}
+	}
+
+	var extExp, aiExp, imdsOrIAM, secLeaks, k8sPriv, k8sRBAC, hostSocket []findings.Finding
+	byID := map[string]item{}
+	for _, it := range all {
+		byID[it.f.ID] = it
+		k := it.f.Key
+		switch {
+		case it.layer == "external" && (it.f.CheckID == "http.response" || strings.HasPrefix(it.f.CheckID, "active.") || strings.HasPrefix(it.f.CheckID, "tls.")):
+			extExp = append(extExp, it.f)
+		case strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
+			aiExp = append(aiExp, it.f)
+		case strings.HasPrefix(k, "aws-ec2-imdsv1-enabled:") || strings.HasPrefix(k, "iam-escalation-path:") || strings.HasPrefix(k, "iam-wildcard-admin:") || k == "root-access-keys-present":
+			imdsOrIAM = append(imdsOrIAM, it.f)
+		case it.layer == "secrets":
+			secLeaks = append(secLeaks, it.f)
+		case strings.HasPrefix(k, "k8s-privileged-pod:") || strings.HasPrefix(k, "k8s-host-namespace-shared:") || strings.HasPrefix(k, "k8s-hostpath-mount:") || strings.HasPrefix(k, "k8s-sa-token-mounted:"):
+			k8sPriv = append(k8sPriv, it.f)
+		case strings.HasPrefix(k, "k8s-cluster-admin-binding:") || strings.HasPrefix(k, "k8s-rbac-wildcard:") || strings.HasPrefix(k, "k8s-rbac-secrets-access:"):
+			k8sRBAC = append(k8sRBAC, it.f)
+		case k == "docker-unencrypted-tcp" || strings.HasPrefix(k, "docker-socket-mounted:") || k == "host-ssh-root-login":
+			hostSocket = append(hostSocket, it.f)
+		}
+	}
+
+	collectIDs := func(groups ...[]findings.Finding) []string {
+		var ids []string
+		seen := map[string]bool{}
+		for _, g := range groups {
+			for _, f := range g {
+				if !seen[f.ID] {
+					seen[f.ID] = true
+					ids = append(ids, f.ID)
+				}
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+
+	var chains []AttackChain
+	if len(extExp) > 0 && len(imdsOrIAM) > 0 {
+		chains = append(chains, AttackChain{
+			ID:          "chain.external-to-cloud-iam",
+			Title:       "External Edge Exposure to Cloud Credential / IAM Escalation",
+			Severity:    "critical",
+			Layers:      []string{"external", "cloud"},
+			EvidenceIDs: collectIDs(extExp, imdsOrIAM),
+			Summary:     "Public edge or web/active findings paired with IMDSv1 or IAM escalation edges let an attacker pivot from SSRF/HTTP bugs to cloud role credentials.",
+			Remediation: "Enforce IMDSv2 (HttpTokens required) and eliminate PassRole/wildcard IAM escalation edges alongside edge hardening.",
+		})
+	}
+	if len(aiExp) > 0 {
+		sev := "high"
+		layers := []string{"cloud"}
+		if len(k8sPriv) > 0 || len(imdsOrIAM) > 0 {
+			sev = "critical"
+			layers = append(layers, "kubernetes")
+		}
+		chains = append(chains, AttackChain{
+			ID:          "chain.shadow-ai-abuse",
+			Title:       "Unauthenticated AI/Vector Service Exposure & Lateral Pivot",
+			Severity:    sev,
+			Layers:      layers,
+			EvidenceIDs: collectIDs(aiExp, k8sPriv, imdsOrIAM),
+			Summary:     "Exposed LLM inference, notebook, or vector database ports paired with cluster/cloud metadata access allow unauthorized model/data extraction and lateral pivot.",
+			Remediation: "Move AI/vector endpoints off 0.0.0.0/0 onto private networks with authenticated gateways and disable ServiceAccount token automount / IMDSv1.",
+		})
+	}
+	if len(secLeaks) > 0 && (len(imdsOrIAM) > 0 || len(k8sRBAC) > 0) {
+		chains = append(chains, AttackChain{
+			ID:          "chain.secrets-to-control-plane",
+			Title:       "Leaked Repository Credentials to Cloud or Cluster Control Plane",
+			Severity:    "critical",
+			Layers:      []string{"secrets", "cloud", "kubernetes"},
+			EvidenceIDs: collectIDs(secLeaks, imdsOrIAM, k8sRBAC),
+			Summary:     "Repository secret findings combined with broad IAM or Kubernetes RBAC permissions accelerate automated credential replay into admin access.",
+			Remediation: "Revoke leaked credentials immediately and restrict IAM/RBAC privileges before re-scanning.",
+		})
+	}
+	if (len(k8sPriv) > 0 || len(k8sRBAC) > 0) && len(hostSocket) > 0 {
+		chains = append(chains, AttackChain{
+			ID:          "chain.k8s-to-host-takeover",
+			Title:       "Kubernetes Workload Escape to Underlying Docker/Host Takeover",
+			Severity:    "critical",
+			Layers:      []string{"kubernetes", "host"},
+			EvidenceIDs: collectIDs(k8sPriv, k8sRBAC, hostSocket),
+			Summary:     "Privileged/hostPath pod configurations combined with mounted docker.sock or exposed SSH root access enable full cluster-node takeover.",
+			Remediation: "Drop privileged/hostPath pod specs, remove docker.sock mounts, and disable SSH root/password login.",
+		})
+	}
+
+	chainCount := map[string]int{}
+	for _, c := range chains {
+		for _, id := range c.EvidenceIDs {
+			chainCount[id]++
+		}
+	}
+
+	var chokepoints []Chokepoint
+	for id, count := range chainCount {
+		it := byID[id]
+		safeTitle, _ := output.SanitizeUntrusted(it.f.Title)
+		safeAsset, _ := output.SanitizeUntrusted(it.f.Asset.Name)
+		chokepoints = append(chokepoints, Chokepoint{
+			FindingID:        id,
+			Key:              it.f.Key,
+			Layer:            it.layer,
+			Asset:            safeAsset,
+			Severity:         it.f.Severity,
+			Title:            safeTitle,
+			ChainsBroken:     count,
+			Remediation:      it.f.Remediation.General,
+			PlatformSpecific: slices.Clone(it.f.Remediation.PlatformSpecific),
+		})
+	}
+	slices.SortFunc(chokepoints, func(a, b Chokepoint) int {
+		return cmp.Or(
+			cmp.Compare(b.ChainsBroken, a.ChainsBroken),
+			cmp.Compare(severityRank[b.Severity], severityRank[a.Severity]),
+			cmp.Compare(a.Key, b.Key),
+		)
+	})
+	slices.Sort(warnings)
+
+	return AttackPathAnalysis{
+		ReportsAnalyzed:   len(reports),
+		FindingsAnalyzed:  len(all),
+		Chains:            chains,
+		Chokepoints:       chokepoints,
+		InjectionWarnings: warnings,
+	}
+}

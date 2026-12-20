@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
+	htmlreport "github.com/umairmd385/infraguard/internal/report"
+)
+
+func parseCorrelateFlags(args []string) (paths []string, format string, ok bool) {
+	var raw string
+	format = "text"
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--reports" && i+1 < len(args) && raw == "":
+			i++
+			raw = args[i]
+		case strings.HasPrefix(arg, "--reports=") && raw == "":
+			raw = strings.TrimPrefix(arg, "--reports=")
+		case arg == "--format" && i+1 < len(args) && format == "text":
+			i++
+			format = args[i]
+		case strings.HasPrefix(arg, "--format="):
+			format = strings.TrimPrefix(arg, "--format=")
+		default:
+			return nil, "", false
+		}
+	}
+	if raw == "" || (format != "text" && format != "json") {
+		return nil, "", false
+	}
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return nil, "", false
+		}
+		paths = append(paths, p)
+	}
+	return paths, format, len(paths) > 0
+}
+
+func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.Sink) int {
+	reps := make([]findings.Report, 0, len(paths))
+	for _, p := range paths {
+		rep, code := readReportFile("correlate", p, diag)
+		if code != ExitOK {
+			return code
+		}
+		reps = append(reps, rep)
+	}
+	analysis := htmlreport.AnalyzeAttackPaths(reps)
+	if format == "json" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(analysis); err != nil {
+			diag.Line("internal error: output could not be written")
+			return ExitInternal
+		}
+		return ExitOK
+	}
+
+	out := output.New(stdout)
+	out.Line("reports: %d, findings: %d, attack_chains: %d, chokepoints: %d",
+		analysis.ReportsAnalyzed, analysis.FindingsAnalyzed, len(analysis.Chains), len(analysis.Chokepoints))
+	for _, w := range analysis.InjectionWarnings {
+		out.Line("WARNING prompt_injection: %s", w)
+	}
+	for _, c := range analysis.Chains {
+		out.Line("[%s] %s (%s) findings=%d", strings.ToUpper(c.Severity), c.Title, strings.Join(c.Layers, " -> "), len(c.EvidenceIDs))
+		out.Line("  fix: %s", c.Remediation)
+	}
+	for i, cp := range analysis.Chokepoints {
+		if i >= 10 {
+			out.Line("... %d more chokepoints omitted (use --format json for full list)", len(analysis.Chokepoints)-10)
+			break
+		}
+		out.Line("chokepoint %d [%s chains=%d] %s: %s", i+1, cp.Severity, cp.ChainsBroken, cp.Key, cp.Remediation)
+	}
+	if out.Err() != nil {
+		diag.Line("internal error: output could not be written")
+		return ExitInternal
+	}
+	return ExitOK
+}

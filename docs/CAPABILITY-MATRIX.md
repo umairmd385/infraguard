@@ -10,7 +10,9 @@ Status: Accepted at M0 (2026-12-04). Closed lists: anything not listed is reject
 | `active` | `public` | Yes | Yes (TXT, names); CIDRs by grant | Yes | M4 |
 | `active` | `private` | Yes, with CIDRs | Grant | Yes | M4 |
 | `repository` | `offline` | No; declared path | No | Yes, no network | M4 |
-| `cloud`, `kubernetes` | `provider` / `cluster` | Yes + read-only identity | | Designed later | M7, M8 |
+| `cloud` | `provider` | Yes (12-digit AWS account IDs) | No | Offline verified snapshot | M7 |
+| `kubernetes` | `cluster` | Yes (cluster names) | No | Offline verified snapshot | M8 |
+| `host` | `local` | No; declared host names | No | Offline verified snapshot | M9 |
 
 Other combinations are a configuration error. `private` runs accept only addresses inside
 the grant's CIDRs; a public answer blocks the target. `public` runs reject private
@@ -37,6 +39,8 @@ Adding a port or method requires a document change and review.
 | `service-detection` | Non-intrusive service identification on those ports | M4 |
 | `vuln-check-reviewed` | Hash-allowlisted templates on those ports | M4 |
 | `web-passive-scan` | ZAP passive baseline | M4 |
+| `aws-readonly-audit` | Read-only AWS snapshot evaluation (`aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail`) | M7 |
+| `k8s-readonly-audit` | Read-only Kubernetes snapshot evaluation (`k8s-workloads`, `k8s-rbac`, `k8s-network`) | M8 |
 
 No value permits exploitation, brute force, intrusive or denial-of-service testing.
 Values do not imply each other. Active values require a non-empty `ports` list

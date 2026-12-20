@@ -43,10 +43,13 @@ type Env struct {
 	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
 
 // command is a parsed command line.
-type command struct{ name, config, input, format, topic, prev, curr, dir, runID, verify string }
+type command struct {
+	name, config, input, format, topic, prev, curr, dir, runID, verify string
+	reports                                                            []string
+}
 
 // parse inspects arguments only, so usage errors precede every other refusal.
 func parse(args []string) (command, bool) {
@@ -55,7 +58,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "diff", "history", "sbom", "anchor", "version", "doctor":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -70,6 +73,10 @@ func parse(args []string) (command, bool) {
 	case "report":
 		in, fmtName, ok := parseReportFlags(args[1:])
 		c.input, c.format = in, fmtName
+		return c, ok
+	case "correlate":
+		paths, fmtName, ok := parseCorrelateFlags(args[1:])
+		c.reports, c.format = paths, fmtName
 		return c, ok
 	case "diff":
 		p, cur, fmtName, ok := parseDiffFlags(args[1:])
@@ -161,6 +168,12 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return ExitUnmet
 		}
 		return runReport(c.input, stdout, diag)
+	case "correlate":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to correlate: %s", err)
+			return ExitUnmet
+		}
+		return runCorrelate(c.reports, c.format, stdout, diag)
 	case "diff":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to diff: %s", err)

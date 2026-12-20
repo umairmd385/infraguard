@@ -10,6 +10,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `plan` | `infraguard plan --config FILE` | None | linux/amd64, linux/arm64 |
 | `audit` | `infraguard audit --config FILE` | Authorized targets/providers/resolvers only (none for offline repository audits) | linux/amd64, linux/arm64 |
 | `report` | `infraguard report --input FILE --format html` | None | linux/amd64, linux/arm64 |
+| `correlate` | `infraguard correlate --reports FILE[,FILE...] [--format text|json]` | None | linux/amd64, linux/arm64 |
 | `diff` | `infraguard diff --previous FILE --current FILE [--format text|json|html]` | None | linux/amd64, linux/arm64 |
 | `history` | `infraguard history --dir DIR [--format text|json]` | None | linux/amd64, linux/arm64 |
 | `sbom` | `infraguard sbom` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
@@ -81,6 +82,24 @@ Read a verified JSON report offline, correlate findings per asset with dependenc
 
 ```sh
 infraguard report --input reports/<run_id>/report.json --format html > report.html
+```
+
+## `correlate`
+
+Synthesize cross-layer attack chains, remediation chokepoints, and untrusted prompt-injection warnings across one or more verified JSON reports offline.
+
+- **Usage:** `infraguard correlate --reports FILE[,FILE...] [--format text|json]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--reports LIST` | Yes | Comma-separated paths to verified report.json files. |
+| `--format FORMAT` | No | Output format: text (default) or json. |
+
+```sh
+infraguard correlate --reports aws/report.json,k8s/report.json,host/report.json
+infraguard correlate --reports report1.json,report2.json --format json
 ```
 
 ## `diff`

@@ -26,6 +26,7 @@ jobs:
       - run: go mod verify
       - run: test -z "$(gofmt -l .)"
       - run: go mod tidy -diff
+      - run: bash -n scripts/infra/collect-snapshots.sh scripts/release/package-release.sh
       - run: go vet ./...
       - run: go build ./...
       # Prerequisites of the test entrypoint (docs/DEVELOPING.md), before it runs.

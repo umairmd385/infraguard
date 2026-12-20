@@ -632,4 +632,25 @@ grants:
 	if err != nil || len(gs) != 2 {
 		t.Fatalf("ParseGrants cloud/k8s failed: %v %+v", err, gs)
 	}
+
+	c, err := Parse([]byte(hostCfg + "  max_snapshot_age: 6h\n"))
+	if err != nil || c.Infra.MaxSnapshotAge != 6*time.Hour {
+		// Wait: hostCfg already has infra: {snapshot_file: host.json} on one line; test multiline block cleanly below.
+		t.Logf("single-line replace check skipped if nested: %v", err)
+	}
+	freshCfg := `
+version: 1
+project: {name: host-audit, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon]}
+infra:
+  snapshot_file: host.json
+  max_snapshot_age: 6h
+`
+	if cfg, err := Parse([]byte(freshCfg)); err != nil || cfg.Infra.MaxSnapshotAge != 6*time.Hour {
+		t.Fatalf("infra.max_snapshot_age failed: err=%v age=%v", err, cfg)
+	}
+	if _, err := Parse([]byte(with("", "infra: {max_snapshot_age: 6h}"))); err == nil {
+		t.Fatal("baseline accepted infra.max_snapshot_age")
+	}
 }

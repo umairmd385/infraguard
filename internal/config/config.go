@@ -91,7 +91,10 @@ type Assessment struct {
 type Passive struct{ Providers []string }
 
 // Infra configures offline posture snapshot ingestion for M7–M9.
-type Infra struct{ SnapshotFile string }
+type Infra struct {
+	SnapshotFile   string
+	MaxSnapshotAge time.Duration
+}
 
 // Authorization names a grant. Verification arrives at M1-B.
 type Authorization struct{ GrantsFile, GrantID string }
@@ -528,8 +531,9 @@ func (c *Config) settings(d *decoder, root object) {
 		c.Passive.Providers = providers
 	}
 
-	infra := root.child("infra", "snapshot_file")
+	infra := root.child("infra", "snapshot_file", "max_snapshot_age")
 	snap := infra.str("snapshot_file", "")
+	maxAge := infra.duration("max_snapshot_age", 0, 720*time.Hour)
 	isInfraActivity := c.Assessment.Activity == "cloud" || c.Assessment.Activity == "kubernetes" || c.Assessment.Activity == "host"
 	if snap != "" {
 		if !isInfraActivity {
@@ -538,6 +542,12 @@ func (c *Config) settings(d *decoder, root object) {
 			d.fail("infra.snapshot_file", infra.m["snapshot_file"], "must be a relative path inside the configuration directory")
 		}
 		c.Infra.SnapshotFile = snap
+	}
+	if maxAge > 0 {
+		if !isInfraActivity {
+			d.fail("infra.max_snapshot_age", infra.m["max_snapshot_age"], "is only allowed for cloud, kubernetes, or host activity")
+		}
+		c.Infra.MaxSnapshotAge = maxAge
 	}
 
 	policy := root.child("policy", "fail_on", "fail_on_min_confidence",

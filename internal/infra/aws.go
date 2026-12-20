@@ -11,12 +11,22 @@ import (
 
 // AWSSnapshot holds read-only posture metadata exported for one AWS account (M7).
 type AWSSnapshot struct {
-	RootMFAEnabled       bool `json:"root_mfa_enabled"`
-	RootAccessKeysActive bool `json:"root_access_keys_active"`
+	Metadata             *SnapshotMetadata `json:"metadata,omitempty"`
+	RootMFAEnabled       bool              `json:"root_mfa_enabled"`
+	RootAccessKeysActive bool              `json:"root_access_keys_active"`
 	IAMUsers             []struct {
 		Name          string `json:"name"`
 		WildcardAdmin bool   `json:"wildcard_admin"`
 	} `json:"iam_users"`
+	IAMEscalationPaths []struct {
+		Principal string `json:"principal"`
+		Action    string `json:"action"`
+	} `json:"iam_escalation_paths,omitempty"`
+	EC2Instances []struct {
+		ID            string `json:"id"`
+		IMDSv1Enabled bool   `json:"imdsv1_enabled"`
+		PublicIP      bool   `json:"public_ip,omitempty"`
+	} `json:"ec2_instances,omitempty"`
 	S3Buckets []struct {
 		Name              string `json:"name"`
 		PublicAccessBlock bool   `json:"public_access_block"`
@@ -110,10 +120,28 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Title:        "IAM user " + u.Name + " has wildcard administrator permissions",
 					Impact:       "Wildcard privileges enable full lateral escalation and resource modification.",
 					Verification: "Review attached/inline IAM policies for user " + u.Name + ".",
-					Remediation:  findings.Remediation{General: "Replace wildcard IAM policies with least-privilege scoped roles."},
+					Remediation: findings.Remediation{
+						General:          "Replace wildcard IAM policies with least-privilege scoped roles.",
+						PlatformSpecific: []string{"aws iam list-attached-user-policies --user-name " + u.Name + " && aws iam detach-user-policy ..."},
+					},
 				}); err == nil {
 					mf = append(mf, f)
 				}
+			}
+		}
+		for _, ep := range snap.IAMEscalationPaths {
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.iam", CheckVersion: "1", Key: "iam-escalation-path:" + ep.Principal + ":" + ep.Action, Asset: asset,
+				State: findings.Fail, Severity: "high", Confidence: "high",
+				Title:        "IAM principal " + ep.Principal + " has privilege escalation edge " + ep.Action,
+				Impact:       "Indirect IAM edges (PassRole, CreatePolicyVersion, unconstrained AssumeRole) let compromised roles escalate to admin.",
+				Verification: "Inspect IAM trust and inline/managed policy permissions for " + ep.Principal + " around " + ep.Action + ".",
+				Remediation: findings.Remediation{
+					General:          "Constrain " + ep.Action + " with explicit Resource ARNs, iam:PassedToService conditions, or sts:ExternalId.",
+					PlatformSpecific: []string{"Terraform: restrict aws_iam_policy_document actions/resources and enforce iam:PassedToService conditions"},
+				},
+			}); err == nil {
+				mf = append(mf, f)
 			}
 		}
 		addCheck("aws.iam", mf)
@@ -153,17 +181,36 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	if slices.Contains(modules, "aws-vpc") {
 		var mf []findings.Finding
 		adminPorts := []int{22, 3389, 5432, 3306, 2375, 6443}
+		aiPorts := []int{11434, 8000, 8265, 8888, 5000, 6333, 19530, 7860}
 		for _, sg := range snap.SecurityGroups {
 			if sg.IngressWorld {
 				for _, p := range sg.Ports {
-					if slices.Contains(adminPorts, p) {
+					switch {
+					case slices.Contains(adminPorts, p):
 						if f, err := findings.New(findings.Input{
 							CheckID: "aws.vpc", CheckVersion: "1", Key: fmt.Sprintf("vpc-open-admin-port:%s:%d", sg.ID, p), Asset: asset,
 							State: findings.Fail, Severity: "high", Confidence: "high",
 							Title:        fmt.Sprintf("Security group %s exposes admin port %d to 0.0.0.0/0", sg.ID, p),
 							Impact:       "Publicly reachable administration or database ports expose internal services to brute-force and exploit traffic.",
 							Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
-							Remediation:  findings.Remediation{General: "Restrict ingress CIDRs to trusted corporate/VPN ranges or SSM Session Manager."},
+							Remediation: findings.Remediation{
+								General:          "Restrict ingress CIDRs to trusted corporate/VPN ranges or SSM Session Manager.",
+								PlatformSpecific: []string{fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p)},
+							},
+						}); err == nil {
+							mf = append(mf, f)
+						}
+					case slices.Contains(aiPorts, p):
+						if f, err := findings.New(findings.Input{
+							CheckID: "aws.vpc", CheckVersion: "1", Key: fmt.Sprintf("vpc-open-ai-port:%s:%d", sg.ID, p), Asset: asset,
+							State: findings.Fail, Severity: "high", Confidence: "high",
+							Title:        fmt.Sprintf("Security group %s exposes AI/ML/vector port %d to 0.0.0.0/0", sg.ID, p),
+							Impact:       "Unauthenticated LLM, notebook, ML orchestration, or vector DB ports permit prompt/data theft and RCE.",
+							Verification: "Verify DescribeSecurityGroups ingress rules and service authentication on " + sg.ID + ".",
+							Remediation: findings.Remediation{
+								General:          "Move AI inference, notebook, and vector DB ports to private subnets behind authenticated TLS gateways.",
+								PlatformSpecific: []string{fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p)},
+							},
 						}); err == nil {
 							mf = append(mf, f)
 						}
@@ -180,6 +227,27 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					}); err == nil {
 						mf = append(mf, f)
 					}
+				}
+			}
+		}
+		for _, inst := range snap.EC2Instances {
+			if inst.IMDSv1Enabled {
+				sev := "high"
+				if inst.PublicIP {
+					sev = "critical"
+				}
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.vpc", CheckVersion: "1", Key: "aws-ec2-imdsv1-enabled:" + inst.ID, Asset: asset,
+					State: findings.Fail, Severity: sev, Confidence: "high",
+					Title:        "EC2 instance " + inst.ID + " permits IMDSv1 (HttpTokens optional)",
+					Impact:       "Any SSRF or open reverse proxy on the instance can steal temporary IAM role credentials via http://169.254.169.254/.",
+					Verification: "Run aws ec2 describe-instances --instance-ids " + inst.ID + " --query 'Reservations[].Instances[].MetadataOptions'.",
+					Remediation: findings.Remediation{
+						General:          "Require IMDSv2 session tokens (HttpTokens: required) on every EC2 instance.",
+						PlatformSpecific: []string{"aws ec2 modify-instance-metadata-options --instance-id " + inst.ID + " --http-tokens required --http-endpoint enabled"},
+					},
+				}); err == nil {
+					mf = append(mf, f)
 				}
 			}
 		}

@@ -9,7 +9,11 @@ Status: Accepted at M0 (2026-12-04); not yet verified by implementation. None of
 | `doctor` | Platform features; hashes of declared dependencies | None | M1-A, M3-S |
 | `audit --config F [--activity A]` | Run; repository scanning is `activity: repository` | Yes | M1-D, checks M2 |
 | `report --input R --format html` | Render | None | M5 |
+| `correlate --reports R1[,R2...] [--format text\|json]` | Synthesize cross-layer attack chains, chokepoints, and injection warnings | None | Post-M10 |
 | `diff --previous A --current B` | Compare | None | M6 |
+| `history --dir D [--format text\|json]` | Inspect verified run directories chronologically | None | M6 |
+| `sbom` | Emit CycloneDX 1.5 JSON SBOM and enforce OSI license allowlist | None | M10 |
+| `anchor --dir D --run ID [--verify F]` | Export or verify external `ig-anchor-1` audit-ledger/report anchor | None | M10 |
 
 The earlier `secrets` command is removed: a repository path must come from config.
 

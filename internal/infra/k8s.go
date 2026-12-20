@@ -11,12 +11,17 @@ import (
 
 // K8sSnapshot holds read-only Kubernetes cluster posture metadata (M8).
 type K8sSnapshot struct {
+	Metadata  *SnapshotMetadata `json:"metadata,omitempty"`
 	Workloads []struct {
-		Namespace     string `json:"namespace"`
-		Name          string `json:"name"`
-		Privileged    bool   `json:"privileged"`
-		HostNamespace bool   `json:"host_namespace"`
-		RunAsNonRoot  bool   `json:"run_as_non_root"`
+		Namespace        string `json:"namespace"`
+		Name             string `json:"name"`
+		Privileged       bool   `json:"privileged"`
+		HostNamespace    bool   `json:"host_namespace"`
+		RunAsNonRoot     bool   `json:"run_as_non_root"`
+		HostPathMounts   bool   `json:"host_path_mounts,omitempty"`
+		AutomountSAToken bool   `json:"automount_sa_token,omitempty"`
+		WritableRootFS   bool   `json:"writable_rootfs,omitempty"`
+		ExposedAIPort    bool   `json:"exposed_ai_port,omitempty"`
 	} `json:"workloads"`
 	RBACBindings []struct {
 		Name           string   `json:"name"`
@@ -109,6 +114,57 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					Impact:       "Container escape or volume bugs executed as root carry elevated blast radius.",
 					Verification: "Inspect securityContext.runAsNonRoot on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Enforce runAsNonRoot: true and a non-zero runAsUser."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+			if w.HostPathMounts {
+				if f, err := findings.New(findings.Input{
+					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-hostpath-mount:" + ref, Asset: asset,
+					State: findings.Fail, Severity: "high", Confidence: "high",
+					Title:        "Workload " + ref + " mounts node hostPath volumes",
+					Impact:       "Writable or sensitive hostPath mounts allow node filesystem tampering and kubelet credential theft.",
+					Verification: "kubectl get pod -n " + w.Namespace + " " + w.Name + " -o jsonpath='{.spec.volumes[*].hostPath}'",
+					Remediation: findings.Remediation{
+						General:          "Remove hostPath volumes and enforce Pod Security Restricted baseline.",
+						PlatformSpecific: []string{"kubectl label ns " + w.Namespace + " pod-security.kubernetes.io/enforce=restricted"},
+					},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+			if w.AutomountSAToken {
+				if f, err := findings.New(findings.Input{
+					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
+					State: findings.Warning, Severity: "medium", Confidence: "high",
+					Title:        "Workload " + ref + " automatically mounts a ServiceAccount token",
+					Impact:       "Compromised application pods can query the Kubernetes API directly using mounted JWT tokens.",
+					Verification: "Inspect spec.automountServiceAccountToken on " + ref + ".",
+					Remediation:  findings.Remediation{General: "Set automountServiceAccountToken: false unless the workload intentionally calls the Kubernetes API."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+			if w.WritableRootFS {
+				if f, err := findings.New(findings.Input{
+					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-writable-rootfs:" + ref, Asset: asset,
+					State: findings.Warning, Severity: "low", Confidence: "high",
+					Title:        "Workload " + ref + " allows writes to root filesystem",
+					Impact:       "Attackers exploiting app bugs can drop tools or modify runtime scripts in place.",
+					Verification: "Inspect securityContext.readOnlyRootFilesystem on " + ref + ".",
+					Remediation:  findings.Remediation{General: "Set securityContext.readOnlyRootFilesystem: true and mount explicit emptyDir volumes where needed."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+			if w.ExposedAIPort {
+				if f, err := findings.New(findings.Input{
+					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-exposed-ai-service:" + ref, Asset: asset,
+					State: findings.Fail, Severity: "high", Confidence: "high",
+					Title:        "Workload " + ref + " exposes AI/ML inference or vector port without isolation",
+					Impact:       "Unauthenticated AI/vector ports inside or outside the cluster permit model/data extraction and abuse.",
+					Verification: "Inspect Service/Ingress exposure and NetworkPolicies targeting " + ref + ".",
+					Remediation:  findings.Remediation{General: "Place AI services behind authenticated internal gateways and enforce namespace default-deny NetworkPolicies."},
 				}); err == nil {
 					mf = append(mf, f)
 				}

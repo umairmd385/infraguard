@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
 	"github.com/umairmd385/infraguard/internal/config"
@@ -38,20 +39,33 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	}
 
 	var (
-		awsSnap  infra.AWSSnapshot
-		k8sSnap  infra.K8sSnapshot
-		hostSnap infra.HostSnapshot
+		awsSnap    infra.AWSSnapshot
+		k8sSnap    infra.K8sSnapshot
+		hostSnap   infra.HostSnapshot
+		exportedAt string
 	)
 	switch run.Activity() {
 	case "cloud":
 		awsSnap, err = infra.ParseAWSSnapshot(raw)
+		if err == nil && awsSnap.Metadata != nil {
+			exportedAt = awsSnap.Metadata.ExportedAt
+		}
 	case "kubernetes":
 		k8sSnap, err = infra.ParseK8sSnapshot(raw)
+		if err == nil && k8sSnap.Metadata != nil {
+			exportedAt = k8sSnap.Metadata.ExportedAt
+		}
 	case "host":
 		hostSnap, err = infra.ParseHostSnapshot(raw)
+		if err == nil && hostSnap.Metadata != nil {
+			exportedAt = hostSnap.Metadata.ExportedAt
+		}
 	}
 	if err != nil {
 		return markAllInfra(plan, findings.Error, "snapshot_invalid", false)
+	}
+	if infra.CheckSnapshotFreshness(exportedAt, settings.Infra.MaxSnapshotAge, time.Now().UTC()) != nil {
+		return markAllInfra(plan, findings.Skipped, "snapshot_stale", false)
 	}
 
 	checks := make([]findings.Check, len(plan))

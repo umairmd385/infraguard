@@ -11,10 +11,13 @@ scope:
   exclude_domains: []
   exclude_cidrs: []
   repositories: []
+  accounts: []
+  clusters: []
+  hosts: []
   dkim_selectors: {}
 assessment:
-  activity: baseline            # passive|baseline|active|repository
-  network: public               # public|private|provider|offline
+  activity: baseline            # passive|baseline|active|repository|cloud|kubernetes|host
+  network: public               # public|private|provider|offline|cluster|local
   modules: [dns, email, tls, http]
   concurrency: 2
   tcp_per_second: 2
@@ -33,6 +36,9 @@ assessment:
 dns: {resolver: ""}             # "ip" or "ip:port" (default 53); empty = resolv.conf; ADR-0010
 passive:
   providers: []                 # explicit consent: subfinder, amass, shodan, censys
+infra:
+  snapshot_file: ""             # relative path to verified offline JSON snapshot (cloud/kubernetes/host)
+  max_snapshot_age: ""          # optional max age (e.g. 6h, up to 720h) against metadata.exported_at
 authorization: {grants_file: "", grant_id: ""}
 policy:
   fail_on: high                 # info|low|medium|high|critical|never

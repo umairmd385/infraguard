@@ -81,6 +81,21 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "correlate",
+		Synopsis:  "infraguard correlate --reports FILE[,FILE...] [--format text|json]",
+		Summary:   "Synthesize cross-layer attack chains, remediation chokepoints, and untrusted prompt-injection warnings across one or more verified JSON reports offline.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--reports LIST", Required: true, Description: "Comma-separated paths to verified report.json files."},
+			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
+		},
+		Examples: []string{
+			"infraguard correlate --reports aws/report.json,k8s/report.json,host/report.json",
+			"infraguard correlate --reports report1.json,report2.json --format json",
+		},
+	},
+	{
 		Name:      "diff",
 		Synopsis:  "infraguard diff --previous FILE --current FILE [--format text|json|html]",
 		Summary:   "Compare two verified JSON reports offline. Refuses schema downgrades and never reports findings as fixed when the current run is incomplete, aborted, or omitted checks/findings.",

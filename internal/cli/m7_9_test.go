@@ -14,6 +14,7 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
+	htmlreport "github.com/umairmd385/infraguard/internal/report"
 )
 
 func TestM7ToM9EndToEndAudit(t *testing.T) {
@@ -183,4 +184,120 @@ func extractReportPath(t *testing.T, out string) string {
 	}
 	t.Fatalf("report path missing from output:\n%s", out)
 	return ""
+}
+
+func TestCrossLayerCorrelateAndStaleSnapshot(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	doc := []byte("approved attack-path correlation audit\n")
+	write("approval.txt", string(doc))
+	sum := sha256.Sum256(doc)
+	docSHA := hex.EncodeToString(sum[:])
+
+	now := time.Now().UTC().Truncate(time.Second)
+	nb := now.Add(-time.Hour).Format("2006-01-02T15:04:05Z")
+	na := now.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z")
+	fresh := now.Add(-5 * time.Minute).Format(time.RFC3339)
+
+	write("grants.yaml", `version: 1
+grants:
+  - id: G-AWS
+    activity: cloud
+    network: provider
+    assets: ["123456789012"]
+    activities: [aws-readonly-audit]
+    not_before: "`+nb+`"
+    not_after: "`+na+`"
+    approved_by: "secops"
+    reference: "CHG-7"
+    document: "approval.txt"
+    document_sha256: "`+docSHA+`"
+  - id: G-K8S
+    activity: kubernetes
+    network: cluster
+    assets: [prod-eks]
+    activities: [k8s-readonly-audit]
+    not_before: "`+nb+`"
+    not_after: "`+na+`"
+    approved_by: "secops"
+    reference: "CHG-8"
+    document: "approval.txt"
+    document_sha256: "`+docSHA+`"
+`)
+
+	write("stale_host.json", `{"metadata":{"exported_at":"2020-01-01T00:00:00Z"},"docker_daemon":{"no_new_privileges":true},"sysctl":{"kptr_restrict":2}}`)
+	staleCfg := write("stale.yaml", `version: 1
+project: {name: stale-check, environment: production}
+scope: {hosts: [node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl]}
+infra:
+  snapshot_file: stale_host.json
+  max_snapshot_age: 1h
+reporting: {output_directory: ./reports-stale}
+`)
+	code, out, errs := run(env(nil), "audit", "--config", staleCfg)
+	if code != engine.ExitIncomplete || !strings.Contains(out, "SKIPPED snapshot_stale") {
+		t.Fatalf("expected ExitIncomplete + SKIPPED snapshot_stale, got code=%d out=%s err=%s", code, out, errs)
+	}
+
+	write("aws.json", `{"metadata":{"exported_at":"`+fresh+`"},"root_mfa_enabled":true,"iam_escalation_paths":[{"principal":"ci","action":"iam:PassRole"}],"ec2_instances":[{"id":"i-1","imdsv1_enabled":true,"public_ip":true}],"security_groups":[{"id":"sg-ai","ingress_world":true,"ports":[11434]}]}`)
+	write("k8s.json", `{"metadata":{"exported_at":"`+fresh+`"},"workloads":[{"namespace":"ml","name":"vllm","host_path_mounts":true,"exposed_ai_port":true}]}`)
+	write("host.json", `{"metadata":{"exported_at":"`+fresh+`"},"containers":[{"name":"runner","docker_socket_mounted":true}]}`)
+
+	awsCfg := write("aws.yaml", `version: 1
+project: {name: aws-correlate, environment: production}
+scope: {accounts: ["123456789012"]}
+assessment: {activity: cloud, network: provider, modules: [aws-iam, aws-vpc]}
+infra: {snapshot_file: aws.json, max_snapshot_age: 1h}
+authorization: {grants_file: grants.yaml, grant_id: G-AWS}
+reporting: {output_directory: ./reports-aws}
+`)
+	k8sCfg := write("k8s.yaml", `version: 1
+project: {name: k8s-correlate, environment: production}
+scope: {clusters: [prod-eks]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads]}
+infra: {snapshot_file: k8s.json, max_snapshot_age: 1h}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+reporting: {output_directory: ./reports-k8s}
+`)
+	hostCfg := write("host.yaml", `version: 1
+project: {name: host-correlate, environment: production}
+scope: {hosts: [node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon]}
+infra: {snapshot_file: host.json, max_snapshot_age: 1h}
+reporting: {output_directory: ./reports-host}
+`)
+
+	var repPaths []string
+	for _, cfg := range []string{awsCfg, k8sCfg, hostCfg} {
+		_, aout, aerr := run(env(nil), "audit", "--config", cfg)
+		if aerr != "" {
+			t.Logf("audit diag: %s", aerr)
+		}
+		repPaths = append(repPaths, extractReportPath(t, aout))
+	}
+
+	ccode, cout, cerr := run(env(nil), "correlate", "--reports", strings.Join(repPaths, ","), "--format", "json")
+	if ccode != 0 {
+		t.Fatalf("correlate failed: code=%d err=%s out=%s", ccode, cerr, cout)
+	}
+	var analysis htmlreport.AttackPathAnalysis
+	if err := json.Unmarshal([]byte(cout), &analysis); err != nil {
+		t.Fatalf("correlate JSON decode: %v", err)
+	}
+	if len(analysis.Chains) < 2 || len(analysis.Chokepoints) == 0 {
+		t.Fatalf("expected >=2 chains and chokepoints, got %+v", analysis)
+	}
 }
