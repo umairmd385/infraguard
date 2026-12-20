@@ -25,6 +25,7 @@ type Config struct {
 	Scope         Scope
 	Assessment    Assessment
 	Passive       Passive
+	Infra         Infra
 	Resolver      netip.AddrPort // zero: use the system resolver (M1-C)
 	Authorization Authorization
 	Policy        Policy
@@ -42,6 +43,9 @@ func (c *Config) Clone() Config {
 	out.Scope.Domains = slices.Clone(c.Scope.Domains)
 	out.Scope.ExcludeDomains = slices.Clone(c.Scope.ExcludeDomains)
 	out.Scope.Repositories = slices.Clone(c.Scope.Repositories)
+	out.Scope.Accounts = slices.Clone(c.Scope.Accounts)
+	out.Scope.Clusters = slices.Clone(c.Scope.Clusters)
+	out.Scope.Hosts = slices.Clone(c.Scope.Hosts)
 	out.Scope.CIDRs = slices.Clone(c.Scope.CIDRs)
 	out.Scope.ExcludeCIDRs = slices.Clone(c.Scope.ExcludeCIDRs)
 	if c.Scope.DKIMSelectors != nil {
@@ -65,6 +69,7 @@ type Project struct{ Name, Environment string }
 // Scope is the declared scope in canonical form.
 type Scope struct {
 	Domains, ExcludeDomains, Repositories []string
+	Accounts, Clusters, Hosts             []string
 	CIDRs, ExcludeCIDRs                   []netip.Prefix
 	DKIMSelectors                         map[string][]string
 }
@@ -85,6 +90,9 @@ type Assessment struct {
 // Passive configures passive discovery providers (M3).
 type Passive struct{ Providers []string }
 
+// Infra configures offline posture snapshot ingestion for M7–M9.
+type Infra struct{ SnapshotFile string }
+
 // Authorization names a grant. Verification arrives at M1-B.
 type Authorization struct{ GrantsFile, GrantID string }
 
@@ -101,21 +109,30 @@ type Reporting struct {
 }
 
 var (
-	projectName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	envName     = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-	selector    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$`)
+	projectName     = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	envName         = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	selector        = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$`)
+	awsAccountID    = regexp.MustCompile(`^[0-9]{12}$`)
+	k8sClusterName  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+	hostNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,253}$`)
 
-	// CAPABILITY-MATRIX: valid activity and network pairs up to M4.
+	// CAPABILITY-MATRIX: valid activity and network pairs.
 	combinations = map[string][]string{
 		"passive":    {"provider"},
 		"baseline":   {"public", "private"},
 		"active":     {"public", "private"},
 		"repository": {"offline"},
+		"cloud":      {"provider"},
+		"kubernetes": {"cluster"},
+		"host":       {"local"},
 	}
 	baselineModules  = []string{"dns", "email", "tls", "http"}
 	passiveModules   = []string{"discovery"}
 	activeModules    = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
 	repoModules      = []string{"repo-secrets"}
+	cloudModules     = []string{"aws-iam", "aws-s3", "aws-vpc", "aws-cloudtrail"}
+	k8sModules       = []string{"k8s-workloads", "k8s-rbac", "k8s-network"}
+	hostModules      = []string{"docker-daemon", "host-sysctl", "host-ssh"}
 	passiveProviders = []string{"subfinder", "amass", "shodan", "censys"}
 )
 
@@ -160,6 +177,13 @@ func Load(path string) (*Config, error) {
 		}
 		c.Scope.Repositories[i] = resolved
 	}
+	if c.Infra.SnapshotFile != "" {
+		resolved, err := outputDirectory(path, c.Infra.SnapshotFile)
+		if err != nil {
+			return nil, invalid("infra.snapshot_file", 0, err.Error())
+		}
+		c.Infra.SnapshotFile = resolved
+	}
 	abs, err := safefile.Absolute(path)
 	if err != nil {
 		return nil, &Error{Kind: Invalid, Field: "config file", Msg: err.Error()}
@@ -192,7 +216,7 @@ func Parse(data []byte) (*Config, error) {
 	d := &decoder{}
 	c := &Config{}
 	root := d.asObject("", tree, "version", "project", "scope", "assessment", "dns",
-		"passive", "authorization", "policy", "reporting", "secrets")
+		"passive", "infra", "authorization", "policy", "reporting", "secrets")
 	root.require("version", "project", "scope", "assessment")
 	c.Version = root.integer("version", 0, 1, 1)
 
@@ -247,6 +271,12 @@ func (c *Config) assessment(d *decoder, root object) {
 		allowedMods = activeModules
 	case "repository":
 		allowedMods = repoModules
+	case "cloud":
+		allowedMods = cloudModules
+	case "kubernetes":
+		allowedMods = k8sModules
+	case "host":
+		allowedMods = hostModules
 	}
 	if len(a.Modules) == 0 {
 		d.fail("assessment.modules", o.m["modules"], "must list at least one module")
@@ -277,6 +307,46 @@ func (c *Config) assessment(d *decoder, root object) {
 	if o.boolean("follow_redirects", false) {
 		d.fail("assessment.follow_redirects", o.m["follow_redirects"], "is not available in this build")
 	}
+}
+
+func validatePatternList(d *decoder, field string, nd *node, in []string, re *regexp.Regexp, lower bool) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		val := strings.TrimSpace(s)
+		if lower {
+			val = strings.ToLower(val)
+		}
+		switch {
+		case !re.MatchString(val):
+			d.fail(field, nd, "contains an invalid entry")
+		case seen[val]:
+			d.fail(field, nd, "contains a duplicate")
+		default:
+			seen[val] = true
+			out = append(out, val)
+		}
+	}
+	return out
+}
+
+func (c *Config) scopedPatternList(d *decoder, o object, key, activity string, re *regexp.Regexp, mixed, lower bool) []string {
+	items := o.list(key)
+	if len(items) > 0 && c.Assessment.Activity != activity {
+		d.fail(o.field(key), o.m[key], "is only allowed for "+activity+" activity")
+		return nil
+	}
+	if c.Assessment.Activity != activity {
+		return nil
+	}
+	if len(items) == 0 {
+		d.fail(o.field(key), o.m[key], activity+" activity requires at least one entry")
+		return nil
+	}
+	if mixed {
+		d.fail("scope", o.m[key], activity+" activity accepts only scope."+key)
+	}
+	return validatePatternList(d, o.field(key), o.m[key], items, re, lower)
 }
 
 func canonicalNames(d *decoder, field string, in []string) []string {
@@ -319,7 +389,7 @@ func prefixes(d *decoder, field string, in []string) []netip.Prefix {
 
 func (c *Config) scope(d *decoder, root object) {
 	o := root.child("scope", "domains", "cidrs", "exclude_domains", "exclude_cidrs",
-		"repositories", "dkim_selectors")
+		"repositories", "accounts", "clusters", "hosts", "dkim_selectors")
 	s := &c.Scope
 	s.Domains = canonicalNames(d, "scope.domains", o.list("domains"))
 	s.ExcludeDomains = canonicalNames(d, "scope.exclude_domains", o.list("exclude_domains"))
@@ -345,6 +415,9 @@ func (c *Config) scope(d *decoder, root object) {
 			d.fail("scope", o.m["domains"], "repository activity accepts only scope.repositories")
 		}
 	}
+	s.Accounts = c.scopedPatternList(d, o, "accounts", "cloud", awsAccountID, len(s.Domains)+len(s.CIDRs)+len(s.Repositories) > 0, false)
+	s.Clusters = c.scopedPatternList(d, o, "clusters", "kubernetes", k8sClusterName, len(s.Domains)+len(s.CIDRs)+len(s.Repositories)+len(s.Accounts) > 0, true)
+	s.Hosts = c.scopedPatternList(d, o, "hosts", "host", hostNamePattern, len(s.Domains)+len(s.CIDRs)+len(s.Repositories)+len(s.Accounts)+len(s.Clusters) > 0, true)
 	for _, name := range s.ExcludeDomains {
 		if slices.Contains(s.Domains, name) {
 			d.fail("scope.exclude_domains", nil, "an item is both included and excluded")
@@ -355,8 +428,8 @@ func (c *Config) scope(d *decoder, root object) {
 			d.fail("scope.exclude_cidrs", nil, "an item is both included and excluded")
 		}
 	}
-	if len(s.Domains)+len(s.CIDRs)+len(s.Repositories) == 0 {
-		d.fail("scope", o.m["domains"], "needs at least one domain, CIDR, or repository")
+	if len(s.Domains)+len(s.CIDRs)+len(s.Repositories)+len(s.Accounts)+len(s.Clusters)+len(s.Hosts) == 0 {
+		d.fail("scope", o.m["domains"], "needs at least one domain, CIDR, repository, account, cluster, or host")
 	}
 	if c.Assessment.Activity == "passive" {
 		if len(s.Domains) == 0 {
@@ -373,7 +446,7 @@ func (c *Config) scope(d *decoder, root object) {
 	// Targets are names plus the addresses covered by CIDRs (design gap G5).
 	// Each step is bounded, so the sum cannot overflow.
 	limit := c.Assessment.MaxTargets
-	targets := len(s.Domains) + len(s.Repositories)
+	targets := len(s.Domains) + len(s.Repositories) + len(s.Accounts) + len(s.Clusters) + len(s.Hosts)
 	for _, p := range s.CIDRs {
 		hostBits := p.Addr().BitLen() - p.Bits()
 		private := netaddr.InPrivateRanges(p)
@@ -455,6 +528,18 @@ func (c *Config) settings(d *decoder, root object) {
 		c.Passive.Providers = providers
 	}
 
+	infra := root.child("infra", "snapshot_file")
+	snap := infra.str("snapshot_file", "")
+	isInfraActivity := c.Assessment.Activity == "cloud" || c.Assessment.Activity == "kubernetes" || c.Assessment.Activity == "host"
+	if snap != "" {
+		if !isInfraActivity {
+			d.fail("infra.snapshot_file", infra.m["snapshot_file"], "is only allowed for cloud, kubernetes, or host activity")
+		} else if !isLocalFilePath(snap) {
+			d.fail("infra.snapshot_file", infra.m["snapshot_file"], "must be a relative path inside the configuration directory")
+		}
+		c.Infra.SnapshotFile = snap
+	}
+
 	policy := root.child("policy", "fail_on", "fail_on_min_confidence",
 		"min_conclusive_ratio", "additional_mandatory_checks")
 	c.Policy.FailOn = policy.enum("fail_on", "high", "info", "low", "medium", "high", "critical", "never")
@@ -513,7 +598,8 @@ func (c *Config) authorization(d *decoder, root object) *Error {
 	if a.GrantsFile != "" && !isLocalFilePath(a.GrantsFile) {
 		d.fail("authorization.grants_file", o.m["grants_file"], "must be inside the configuration directory")
 	}
-	needsGrant := c.Assessment.Network == "private" || c.Assessment.Activity == "active"
+	needsGrant := c.Assessment.Network == "private" || c.Assessment.Activity == "active" ||
+		c.Assessment.Activity == "cloud" || c.Assessment.Activity == "kubernetes"
 	switch {
 	case !needsGrant && a.GrantsFile != "":
 		d.fail("authorization", nil, "must be empty for this activity and network")

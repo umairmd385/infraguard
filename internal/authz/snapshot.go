@@ -26,6 +26,7 @@ type snapshot struct {
 	runID, activity, network, grantID string
 	activities, modules               []string
 	repositories                      []string
+	accounts, clusters, hosts         []string
 	domains, excludedDomains          []string
 	cidrs, excluded, grantCIDRs       []netip.Prefix
 	grantPorts                        []uint16

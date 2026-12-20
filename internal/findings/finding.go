@@ -112,6 +112,12 @@ func Fingerprint(checkID, assetKind, assetName, key string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+var (
+	awsAccountAsset = regexp.MustCompile(`^[0-9]{12}$`)
+	k8sClusterAsset = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+	hostAssetName   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,253}$`)
+)
+
 func canonicalAsset(a Asset) (string, bool) {
 	switch a.Kind {
 	case "domain":
@@ -122,6 +128,12 @@ func canonicalAsset(a Asset) (string, bool) {
 		return p.String(), err == nil && p == p.Masked()
 	case "repository":
 		return a.Name, a.Name != "" && len(a.Name) <= maxText && !strings.ContainsAny(a.Name, "\x00\r\n")
+	case "aws_account":
+		return a.Name, awsAccountAsset.MatchString(a.Name)
+	case "k8s_cluster":
+		return a.Name, k8sClusterAsset.MatchString(a.Name)
+	case "host":
+		return a.Name, hostAssetName.MatchString(a.Name)
 	}
 	return "", false
 }

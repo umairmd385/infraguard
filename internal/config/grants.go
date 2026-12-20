@@ -28,8 +28,10 @@ type Grant struct {
 
 // Closed vocabulary of CAPABILITY-MATRIX; values do not imply each other.
 var grantActivities = map[string][]string{
-	"baseline": {"private-baseline"},
-	"active":   {"port-scan-tcp-connect", "service-detection", "vuln-check-reviewed", "web-passive-scan"},
+	"baseline":   {"private-baseline"},
+	"active":     {"port-scan-tcp-connect", "service-detection", "vuln-check-reviewed", "web-passive-scan"},
+	"cloud":      {"aws-readonly-audit"},
+	"kubernetes": {"k8s-readonly-audit"},
 }
 
 var (
@@ -91,7 +93,7 @@ func (d *decoder) grant(path string, n *node) Grant {
 	o := d.asObject(path, n, "id", "activity", "network", "assets", "cidrs", "ports", "activities",
 		"verification_token", "not_before", "not_after", "approved_by", "reference", "document",
 		"document_sha256", "provider_terms_acknowledged", "revoked")
-	o.require("id", "activity", "network", "cidrs", "activities", "not_before", "not_after",
+	o.require("id", "activity", "network", "activities", "not_before", "not_after",
 		"approved_by", "reference", "document", "document_sha256")
 	bad := func(key, msg string) { d.fail(o.field(key), o.m[key], msg) }
 
@@ -99,7 +101,6 @@ func (d *decoder) grant(path string, n *node) Grant {
 		ID:                o.str("id", ""),
 		Activity:          o.str("activity", ""),
 		Network:           o.str("network", ""),
-		Assets:            canonicalNames(d, o.field("assets"), o.list("assets")),
 		CIDRs:             prefixes(d, o.field("cidrs"), o.list("cidrs")),
 		Activities:        o.list("activities"),
 		VerificationToken: o.str("verification_token", ""),
@@ -109,19 +110,46 @@ func (d *decoder) grant(path string, n *node) Grant {
 		DocumentSHA256:    o.str("document_sha256", ""),
 		Revoked:           o.boolean("revoked", false),
 	}
+	rawAssets := o.list("assets")
+	switch g.Activity {
+	case "cloud":
+		g.Assets = validatePatternList(d, o.field("assets"), o.m["assets"], rawAssets, awsAccountID, false)
+		if len(g.Assets) == 0 {
+			bad("assets", "cloud grant requires at least one 12-digit AWS account ID")
+		}
+	case "kubernetes":
+		g.Assets = validatePatternList(d, o.field("assets"), o.m["assets"], rawAssets, k8sClusterName, true)
+		if len(g.Assets) == 0 {
+			bad("assets", "kubernetes grant requires at least one cluster name")
+		}
+	default:
+		g.Assets = canonicalNames(d, o.field("assets"), rawAssets)
+	}
 	if !grantID.MatchString(g.ID) {
 		bad("id", "must be 1-64 letters, digits, '.', '_' or '-'")
 	}
 	allowed, known := grantActivities[g.Activity]
 	if !known {
-		bad("activity", "must be baseline or active")
+		bad("activity", "must be baseline, active, cloud, or kubernetes")
 	}
-	if g.Network != "private" && !(g.Network == "public" && g.Activity == "active") {
+	validNetwork := g.Network == "private" ||
+		(g.Activity == "active" && g.Network == "public") ||
+		(g.Activity == "cloud" && g.Network == "provider") ||
+		(g.Activity == "kubernetes" && g.Network == "cluster")
+	if !validNetwork {
 		bad("network", "is not valid for this activity")
 	}
 
-	if len(g.CIDRs) == 0 {
-		bad("cidrs", "must not be empty")
+	if g.Activity == "cloud" || g.Activity == "kubernetes" {
+		if len(g.CIDRs) > 0 {
+			bad("cidrs", "must be empty for cloud and kubernetes grants")
+		}
+	} else {
+		if o.m["cidrs"] == nil {
+			bad("cidrs", "is required")
+		} else if len(g.CIDRs) == 0 {
+			bad("cidrs", "must not be empty")
+		}
 	}
 	for _, p := range g.CIDRs {
 		if g.Network == "private" && !netaddr.InPrivateRanges(p) {

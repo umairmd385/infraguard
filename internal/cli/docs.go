@@ -112,6 +112,32 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "sbom",
+		Synopsis:  "infraguard sbom",
+		Summary:   "Emit a verified CycloneDX 1.5 JSON software bill of materials and enforce the approved OSI license policy offline.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard sbom > infraguard.cdx.json",
+		},
+	},
+	{
+		Name:      "anchor",
+		Synopsis:  "infraguard anchor --dir DIR --run ID [--verify FILE]",
+		Summary:   "Create or verify an external cryptographic audit-ledger anchor receipt (ig-anchor-1) over a verified run directory.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--dir DIR", Required: true, Description: "Path to the reports output directory containing the run subdirectory."},
+			{Name: "--run ID", Required: true, Description: "32-character hexadecimal run identifier."},
+			{Name: "--verify FILE", Required: false, Description: "Verify the run directory against an externally stored ig-anchor-1 JSON receipt."},
+		},
+		Examples: []string{
+			"infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef > run-anchor.json",
+			"infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef --verify run-anchor.json",
+		},
+	},
+	{
 		Name:      "doctor",
 		Synopsis:  "infraguard doctor",
 		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing unverified programs.",

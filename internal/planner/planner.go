@@ -43,6 +43,9 @@ var (
 	passiveModules = []string{"discovery"}
 	activeModules  = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
 	repoModules    = []string{"repo-secrets"}
+	cloudModules   = []string{"aws-iam", "aws-s3", "aws-vpc", "aws-cloudtrail"}
+	k8sModules     = []string{"k8s-workloads", "k8s-rbac", "k8s-network"}
+	hostModules    = []string{"docker-daemon", "host-sysctl", "host-ssh"}
 )
 
 var passiveCatalogue = []Check{
@@ -63,6 +66,25 @@ var repoCatalogue = []Check{
 	{ID: "repo.secrets", Module: "repo-secrets"},
 }
 
+var cloudCatalogue = []Check{
+	{ID: "aws.iam", Module: "aws-iam"},
+	{ID: "aws.s3", Module: "aws-s3"},
+	{ID: "aws.vpc", Module: "aws-vpc"},
+	{ID: "aws.cloudtrail", Module: "aws-cloudtrail"},
+}
+
+var k8sCatalogue = []Check{
+	{ID: "k8s.workloads", Module: "k8s-workloads"},
+	{ID: "k8s.rbac", Module: "k8s-rbac"},
+	{ID: "k8s.network", Module: "k8s-network"},
+}
+
+var hostCatalogue = []Check{
+	{ID: "host.docker", Module: "docker-daemon"},
+	{ID: "host.sysctl", Module: "host-sysctl"},
+	{ID: "host.ssh", Module: "host-ssh"},
+}
+
 // PassiveCatalogue is every passive discovery check that can be planned (M3).
 func PassiveCatalogue() []Check { return slices.Clone(passiveCatalogue) }
 
@@ -71,6 +93,15 @@ func ActiveCatalogue() []Check { return slices.Clone(activeCatalogue) }
 
 // RepoCatalogue is every offline repository check that can be planned (M4).
 func RepoCatalogue() []Check { return slices.Clone(repoCatalogue) }
+
+// CloudCatalogue is every AWS posture check that can be planned (M7).
+func CloudCatalogue() []Check { return slices.Clone(cloudCatalogue) }
+
+// K8sCatalogue is every Kubernetes posture check that can be planned (M8).
+func K8sCatalogue() []Check { return slices.Clone(k8sCatalogue) }
+
+// HostCatalogue is every Docker and host posture check that can be planned (M9).
+func HostCatalogue() []Check { return slices.Clone(hostCatalogue) }
 
 // Unselected lists the modules a run will not assess.
 func Unselected(run *authz.Run) []string {
@@ -82,6 +113,12 @@ func Unselected(run *authz.Run) []string {
 		universe = activeModules
 	case "repository":
 		universe = repoModules
+	case "cloud":
+		universe = cloudModules
+	case "kubernetes":
+		universe = k8sModules
+	case "host":
+		universe = hostModules
 	}
 	selected := run.Modules()
 	var out []string
@@ -103,13 +140,39 @@ func Build(run *authz.Run) Plan {
 	beforeCIDRs()
 	ranges := run.CIDRs()
 	repos := run.Repositories()
-	if len(domains)+len(ranges)+len(repos) == 0 || run.Check() != nil {
+	accounts := run.Accounts()
+	clusters := run.Clusters()
+	hosts := run.Hosts()
+	if len(domains)+len(ranges)+len(repos)+len(accounts)+len(clusters)+len(hosts) == 0 || run.Check() != nil {
 		return Plan{Blockers: []string{
 			"no authorized run: nothing is planned",
 		}}
 	}
 	var p Plan
 	modules := run.Modules()
+	planTargets := func(targets []string, cat []Check) Plan {
+		var out Plan
+		for _, tgt := range targets {
+			for _, check := range cat {
+				if slices.Contains(modules, check.Module) {
+					check.Target = tgt
+					out.Checks = append(out.Checks, check)
+				}
+			}
+		}
+		if run.Settings().Infra.SnapshotFile == "" {
+			out.Blockers = append(out.Blockers, "offline snapshot mode; live connector requires external read-only integration")
+		}
+		return out
+	}
+	switch run.Activity() {
+	case "cloud":
+		return planTargets(accounts, cloudCatalogue)
+	case "kubernetes":
+		return planTargets(clusters, k8sCatalogue)
+	case "host":
+		return planTargets(hosts, hostCatalogue)
+	}
 	if run.Activity() == "repository" {
 		for _, repoPath := range repos {
 			for _, check := range repoCatalogue {

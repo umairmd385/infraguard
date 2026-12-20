@@ -23,6 +23,10 @@ func permitted(module, asset string, selectors, providers []string) func(string)
 		if module == "repo-secrets" {
 			return op == "sandbox:offline"
 		}
+		if strings.HasPrefix(module, "aws-") || strings.HasPrefix(module, "k8s-") ||
+			module == "docker-daemon" || strings.HasPrefix(module, "host-") {
+			return op == "snapshot:offline"
+		}
 		if module == "port-scan" || module == "service-detection" || module == "vuln-check" || module == "web-passive" {
 			switch op {
 			case "active:egress", "control:verify":

@@ -293,6 +293,15 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 	case "repository":
 		catalogue = planner.RepoCatalogue()
 		targetAllowed = slices.Contains(g.run.Repositories(), asset)
+	case "cloud":
+		catalogue = planner.CloudCatalogue()
+		targetAllowed = slices.Contains(g.run.Accounts(), asset)
+	case "kubernetes":
+		catalogue = planner.K8sCatalogue()
+		targetAllowed = slices.Contains(g.run.Clusters(), asset)
+	case "host":
+		catalogue = planner.HostCatalogue()
+		targetAllowed = slices.Contains(g.run.Hosts(), asset)
 	}
 	i := slices.IndexFunc(catalogue, func(c planner.Check) bool { return c.ID == check })
 	if i < 0 || !slices.Contains(g.run.Modules(), catalogue[i].Module) || !targetAllowed || len(ops) == 0 {

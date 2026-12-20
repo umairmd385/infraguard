@@ -12,6 +12,8 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `report` | `infraguard report --input FILE --format html` | None | linux/amd64, linux/arm64 |
 | `diff` | `infraguard diff --previous FILE --current FILE [--format text|json|html]` | None | linux/amd64, linux/arm64 |
 | `history` | `infraguard history --dir DIR [--format text|json]` | None | linux/amd64, linux/arm64 |
+| `sbom` | `infraguard sbom` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
+| `anchor` | `infraguard anchor --dir DIR --run ID [--verify FILE]` | None | linux/amd64, linux/arm64 |
 | `doctor` | `infraguard doctor` | None | linux/amd64, linux/arm64 |
 | `version` | `infraguard version` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 | `help` | `infraguard help [COMMAND]` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
@@ -116,6 +118,37 @@ Verify and list run directories chronologically from a reports root using immuta
 ```sh
 infraguard history --dir ./reports
 infraguard history --dir ./reports --format json
+```
+
+## `sbom`
+
+Emit a verified CycloneDX 1.5 JSON software bill of materials and enforce the approved OSI license policy offline.
+
+- **Usage:** `infraguard sbom`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard sbom > infraguard.cdx.json
+```
+
+## `anchor`
+
+Create or verify an external cryptographic audit-ledger anchor receipt (ig-anchor-1) over a verified run directory.
+
+- **Usage:** `infraguard anchor --dir DIR --run ID [--verify FILE]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | Yes | Path to the reports output directory containing the run subdirectory. |
+| `--run ID` | Yes | 32-character hexadecimal run identifier. |
+| `--verify FILE` | No | Verify the run directory against an externally stored ig-anchor-1 JSON receipt. |
+
+```sh
+infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef > run-anchor.json
+infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef --verify run-anchor.json
 ```
 
 ## `doctor`

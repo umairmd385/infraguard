@@ -1,0 +1,225 @@
+package infra
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+)
+
+// AWSSnapshot holds read-only posture metadata exported for one AWS account (M7).
+type AWSSnapshot struct {
+	RootMFAEnabled       bool `json:"root_mfa_enabled"`
+	RootAccessKeysActive bool `json:"root_access_keys_active"`
+	IAMUsers             []struct {
+		Name          string `json:"name"`
+		WildcardAdmin bool   `json:"wildcard_admin"`
+	} `json:"iam_users"`
+	S3Buckets []struct {
+		Name              string `json:"name"`
+		PublicAccessBlock bool   `json:"public_access_block"`
+		PublicPolicy      bool   `json:"public_policy"`
+	} `json:"s3_buckets"`
+	SecurityGroups []struct {
+		ID           string `json:"id"`
+		DefaultVPC   bool   `json:"default_vpc"`
+		IngressWorld bool   `json:"ingress_world"`
+		Ports        []int  `json:"ports"`
+	} `json:"security_groups"`
+	CloudTrails []struct {
+		Name              string `json:"name"`
+		MultiRegion       bool   `json:"multi_region"`
+		LogFileValidation bool   `json:"log_file_validation"`
+		IsLogging         bool   `json:"is_logging"`
+	} `json:"cloud_trails"`
+}
+
+// ParseAWSSnapshot strictly decodes an offline AWS snapshot JSON blob.
+func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
+	if len(raw) > MaxSnapshot {
+		return AWSSnapshot{}, fmt.Errorf("%w: snapshot exceeds size limit", ErrSnapshot)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var s AWSSnapshot
+	if err := dec.Decode(&s); err != nil {
+		return AWSSnapshot{}, fmt.Errorf("%w: %v", ErrSnapshot, err)
+	}
+	if dec.More() {
+		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
+	}
+	return s, nil
+}
+
+// EvaluateAWS produces deterministic findings for selected M7 AWS modules.
+func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findings.Check, []findings.Finding) {
+	var checks []findings.Check
+	var out []findings.Finding
+	asset := findings.Asset{Kind: "aws_account", Name: accountID}
+
+	addCheck := func(id string, modFinds []findings.Finding) {
+		state := findings.Pass
+		for _, f := range modFinds {
+			if f.State == findings.Fail {
+				state = findings.Fail
+				break
+			}
+			state = findings.Warning
+		}
+		checks = append(checks, findings.Check{
+			ID: id, Version: "1", Target: accountID, State: state,
+			Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
+			Observations: []findings.Observation{{ID: "snapshot:aws", Status: findings.Observed}},
+		})
+		out = append(out, modFinds...)
+	}
+
+	if slices.Contains(modules, "aws-iam") {
+		var mf []findings.Finding
+		if !snap.RootMFAEnabled {
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.iam", CheckVersion: "1", Key: "root-mfa-disabled", Asset: asset,
+				State: findings.Fail, Severity: "critical", Confidence: "high",
+				Title:        "AWS root user MFA is disabled",
+				Impact:       "Compromised root credentials allow unrestricted control over the AWS account.",
+				Verification: "Enable hardware or virtual MFA on root user and re-export AWS IAM posture.",
+				Remediation:  findings.Remediation{General: "Enable MFA on the AWS root user and avoid routine root usage."},
+			}); err == nil {
+				mf = append(mf, f)
+			}
+		}
+		if snap.RootAccessKeysActive {
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.iam", CheckVersion: "1", Key: "root-access-keys-present", Asset: asset,
+				State: findings.Fail, Severity: "critical", Confidence: "high",
+				Title:        "Active AWS root access keys exist",
+				Impact:       "Long-lived root API keys bypass MFA and grant full account privileges.",
+				Verification: "Delete root access keys in IAM console and confirm zero keys remain.",
+				Remediation:  findings.Remediation{General: "Delete active root access keys and use short-lived IAM roles."},
+			}); err == nil {
+				mf = append(mf, f)
+			}
+		}
+		for _, u := range snap.IAMUsers {
+			if u.WildcardAdmin {
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.iam", CheckVersion: "1", Key: "iam-wildcard-admin:" + u.Name, Asset: asset,
+					State: findings.Fail, Severity: "high", Confidence: "high",
+					Title:        "IAM user " + u.Name + " has wildcard administrator permissions",
+					Impact:       "Wildcard privileges enable full lateral escalation and resource modification.",
+					Verification: "Review attached/inline IAM policies for user " + u.Name + ".",
+					Remediation:  findings.Remediation{General: "Replace wildcard IAM policies with least-privilege scoped roles."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+		}
+		addCheck("aws.iam", mf)
+	}
+
+	if slices.Contains(modules, "aws-s3") {
+		var mf []findings.Finding
+		for _, b := range snap.S3Buckets {
+			if !b.PublicAccessBlock {
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.s3", CheckVersion: "1", Key: "s3-public-access-block-missing:" + b.Name, Asset: asset,
+					State: findings.Fail, Severity: "high", Confidence: "high",
+					Title:        "S3 bucket " + b.Name + " lacks Public Access Block",
+					Impact:       "Accidental ACL or policy changes may expose bucket objects publicly.",
+					Verification: "Check GetPublicAccessBlock for bucket " + b.Name + ".",
+					Remediation:  findings.Remediation{General: "Enable all four S3 Public Access Block settings at account and bucket level."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+			if b.PublicPolicy {
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.s3", CheckVersion: "1", Key: "s3-public-policy:" + b.Name, Asset: asset,
+					State: findings.Fail, Severity: "critical", Confidence: "high",
+					Title:        "S3 bucket " + b.Name + " permits public policy access",
+					Impact:       "Unauthenticated principals may read or alter bucket contents.",
+					Verification: "Inspect GetBucketPolicyStatus for bucket " + b.Name + ".",
+					Remediation:  findings.Remediation{General: "Restrict S3 bucket policy principals to explicit IAM roles or VPC endpoints."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+		}
+		addCheck("aws.s3", mf)
+	}
+
+	if slices.Contains(modules, "aws-vpc") {
+		var mf []findings.Finding
+		adminPorts := []int{22, 3389, 5432, 3306, 2375, 6443}
+		for _, sg := range snap.SecurityGroups {
+			if sg.IngressWorld {
+				for _, p := range sg.Ports {
+					if slices.Contains(adminPorts, p) {
+						if f, err := findings.New(findings.Input{
+							CheckID: "aws.vpc", CheckVersion: "1", Key: fmt.Sprintf("vpc-open-admin-port:%s:%d", sg.ID, p), Asset: asset,
+							State: findings.Fail, Severity: "high", Confidence: "high",
+							Title:        fmt.Sprintf("Security group %s exposes admin port %d to 0.0.0.0/0", sg.ID, p),
+							Impact:       "Publicly reachable administration or database ports expose internal services to brute-force and exploit traffic.",
+							Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
+							Remediation:  findings.Remediation{General: "Restrict ingress CIDRs to trusted corporate/VPN ranges or SSM Session Manager."},
+						}); err == nil {
+							mf = append(mf, f)
+						}
+					}
+				}
+				if sg.DefaultVPC {
+					if f, err := findings.New(findings.Input{
+						CheckID: "aws.vpc", CheckVersion: "1", Key: "vpc-default-open:" + sg.ID, Asset: asset,
+						State: findings.Warning, Severity: "medium", Confidence: "medium",
+						Title:        "Default VPC security group " + sg.ID + " permits 0.0.0.0/0 ingress",
+						Impact:       "Workloads launched in the default VPC inherit wide ingress exposure.",
+						Verification: "Review default VPC usage and security group rules.",
+						Remediation:  findings.Remediation{General: "Retire unused default VPC ingress rules and deploy workloads into custom private subnets."},
+					}); err == nil {
+						mf = append(mf, f)
+					}
+				}
+			}
+		}
+		addCheck("aws.vpc", mf)
+	}
+
+	if slices.Contains(modules, "aws-cloudtrail") {
+		var mf []findings.Finding
+		hasMultiRegionLogging := false
+		for _, tr := range snap.CloudTrails {
+			if tr.IsLogging && tr.MultiRegion {
+				hasMultiRegionLogging = true
+			}
+			if !tr.LogFileValidation {
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.cloudtrail", CheckVersion: "1", Key: "cloudtrail-validation-disabled:" + tr.Name, Asset: asset,
+					State: findings.Warning, Severity: "medium", Confidence: "high",
+					Title:        "CloudTrail " + tr.Name + " has log file integrity validation disabled",
+					Impact:       "Tampering or deletion of delivered CloudTrail logs cannot be detected cryptographically.",
+					Verification: "Check LogFileValidationEnabled on trail " + tr.Name + ".",
+					Remediation:  findings.Remediation{General: "Enable CloudTrail log file validation."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+		}
+		if !hasMultiRegionLogging {
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.cloudtrail", CheckVersion: "1", Key: "cloudtrail-not-multiregion", Asset: asset,
+				State: findings.Fail, Severity: "high", Confidence: "high",
+				Title:        "No active multi-region CloudTrail is logging",
+				Impact:       "API activity in unmonitored AWS regions leaves blind spots during incident investigation.",
+				Verification: "Verify DescribeTrails shows at least one active multi-region trail.",
+				Remediation:  findings.Remediation{General: "Configure an organization or account-wide multi-region CloudTrail with logging enabled."},
+			}); err == nil {
+				mf = append(mf, f)
+			}
+		}
+		addCheck("aws.cloudtrail", mf)
+	}
+
+	return checks, out
+}

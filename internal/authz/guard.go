@@ -261,6 +261,30 @@ func (r *Run) Repositories() []string {
 	return slices.Clone(r.s.repositories)
 }
 
+// Accounts lists authorized AWS account IDs (M7).
+func (r *Run) Accounts() []string {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.accounts)
+}
+
+// Clusters lists authorized Kubernetes cluster names (M8).
+func (r *Run) Clusters() []string {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.clusters)
+}
+
+// Hosts lists declared host target names (M9).
+func (r *Run) Hosts() []string {
+	if !r.live() {
+		return nil
+	}
+	return slices.Clone(r.s.hosts)
+}
+
 // GrantPorts lists authorized ports from an active grant (M4).
 func (r *Run) GrantPorts() []uint16 {
 	if !r.live() {

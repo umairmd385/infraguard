@@ -1,0 +1,186 @@
+//go:build linux && !infraguard_testchecks
+
+package cli
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/umairmd385/infraguard/internal/engine"
+	"github.com/umairmd385/infraguard/internal/findings"
+)
+
+func TestM7ToM9EndToEndAudit(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	doc := []byte("approved offline infrastructure posture audit\n")
+	write("approval.txt", string(doc))
+	sum := sha256.Sum256(doc)
+	docSHA := hex.EncodeToString(sum[:])
+
+	now := time.Now().UTC().Truncate(time.Second)
+	nb := now.Add(-time.Hour).Format("2006-01-02T15:04:05Z")
+	na := now.Add(24 * time.Hour).Format("2006-01-02T15:04:05Z")
+
+	write("grants.yaml", `version: 1
+grants:
+  - id: G-AWS
+    activity: cloud
+    network: provider
+    assets: ["123456789012"]
+    activities: [aws-readonly-audit]
+    not_before: "`+nb+`"
+    not_after: "`+na+`"
+    approved_by: "secops"
+    reference: "CHG-7"
+    document: "approval.txt"
+    document_sha256: "`+docSHA+`"
+  - id: G-K8S
+    activity: kubernetes
+    network: cluster
+    assets: [prod-eks]
+    activities: [k8s-readonly-audit]
+    not_before: "`+nb+`"
+    not_after: "`+na+`"
+    approved_by: "secops"
+    reference: "CHG-8"
+    document: "approval.txt"
+    document_sha256: "`+docSHA+`"
+`)
+
+	write("aws.json", `{
+  "root_mfa_enabled": false,
+  "s3_buckets": [{"name": "pub-data", "public_access_block": false, "public_policy": true}],
+  "cloud_trails": [{"name": "t1", "multi_region": true, "log_file_validation": true, "is_logging": true}]
+}`)
+	write("k8s.json", `{
+  "workloads": [{"namespace": "prod", "name": "api", "privileged": true, "run_as_non_root": false}],
+  "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true}],
+  "network_policies": [{"namespace": "prod", "policy_count": 0}]
+}`)
+	write("host_bad.json", `{
+  "docker_daemon": {"unencrypted_tcp": true, "no_new_privileges": false},
+  "sysctl": {"kptr_restrict": 0, "suid_dumpable": 0},
+  "ssh": {"permit_root_login": true, "password_authentication": false}
+}`)
+	write("host_clean.json", `{
+  "docker_daemon": {"unencrypted_tcp": false, "icc_enabled": false, "no_new_privileges": true},
+  "sysctl": {"kptr_restrict": 2, "suid_dumpable": 0},
+  "ssh": {"permit_root_login": false, "password_authentication": false}
+}`)
+
+	awsCfg := write("aws.yaml", `version: 1
+project: {name: aws-posture, environment: production}
+scope: {accounts: ["123456789012"]}
+assessment: {activity: cloud, network: provider, modules: [aws-iam, aws-s3, aws-vpc, aws-cloudtrail]}
+infra: {snapshot_file: aws.json}
+authorization: {grants_file: grants.yaml, grant_id: G-AWS}
+reporting: {output_directory: ./reports-aws, formats: [json, html]}
+`)
+	k8sCfg := write("k8s.yaml", `version: 1
+project: {name: k8s-posture, environment: production}
+scope: {clusters: [prod-eks]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac, k8s-network]}
+infra: {snapshot_file: k8s.json}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+reporting: {output_directory: ./reports-k8s}
+`)
+	hostBadCfg := write("host_bad.yaml", `version: 1
+project: {name: host-posture, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}
+infra: {snapshot_file: host_bad.json}
+reporting: {output_directory: ./reports-host-bad}
+`)
+	hostCleanCfg := write("host_clean.yaml", `version: 1
+project: {name: host-posture, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}
+infra: {snapshot_file: host_clean.json}
+reporting: {output_directory: ./reports-host-clean}
+`)
+	hostNoSnapCfg := write("host_nosnap.yaml", `version: 1
+project: {name: host-posture, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}
+reporting: {output_directory: ./reports-host-nosnap}
+`)
+	cloudNoGrant := write("aws_nogrant.yaml", `version: 1
+project: {name: aws-posture, environment: production}
+scope: {accounts: ["123456789012"]}
+assessment: {activity: cloud, network: provider, modules: [aws-iam]}
+`)
+
+	if code, _, errs := run(env(nil), "validate", "--config", cloudNoGrant); code != ExitUnauthorized {
+		t.Fatalf("cloud without grant: exit %d, want %d (%s)", code, ExitUnauthorized, errs)
+	}
+
+	for name, cfgPath := range map[string]string{"aws": awsCfg, "k8s": k8sCfg, "host": hostBadCfg} {
+		if code, out, errs := run(env(nil), "plan", "--config", cfgPath); code != 0 {
+			t.Fatalf("%s plan failed: exit %d, out=%s, err=%s", name, code, out, errs)
+		}
+		code, out, errs := run(env(nil), "audit", "--config", cfgPath)
+		if code != engine.ExitFindings {
+			t.Fatalf("%s audit: exit %d, want %d\nout=%s\nerr=%s", name, code, engine.ExitFindings, out, errs)
+		}
+		repPath := extractReportPath(t, out)
+		raw, err := os.ReadFile(repPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep findings.Report
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Execution != "complete" || rep.Outcome != "findings" || len(rep.Findings) == 0 {
+			t.Fatalf("%s unexpected report summary: exec=%s outcome=%s findings=%d", name, rep.Execution, rep.Outcome, len(rep.Findings))
+		}
+		if name == "aws" {
+			htmlPath := strings.TrimSuffix(repPath, "report.json") + "report.html"
+			if _, err := os.Stat(htmlPath); err != nil {
+				t.Fatalf("expected HTML report alongside JSON at %s: %v", htmlPath, err)
+			}
+		}
+	}
+
+	if code, out, errs := run(env(nil), "audit", "--config", hostCleanCfg); code != 0 {
+		t.Fatalf("clean host audit: exit %d, want 0\nout=%s\nerr=%s", code, out, errs)
+	}
+
+	code, out, errs := run(env(nil), "audit", "--config", hostNoSnapCfg)
+	if code != engine.ExitIncomplete {
+		t.Fatalf("host without snapshot: exit %d, want %d\nout=%s\nerr=%s", code, engine.ExitIncomplete, out, errs)
+	}
+	if !strings.Contains(out, "SKIPPED connector_unavailable") {
+		t.Fatalf("expected SKIPPED connector_unavailable in output:\n%s", out)
+	}
+}
+
+func extractReportPath(t *testing.T, out string) string {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if p, ok := strings.CutPrefix(line, "report /"); ok {
+			return "/" + strings.TrimSpace(p)
+		}
+	}
+	t.Fatalf("report path missing from output:\n%s", out)
+	return ""
+}

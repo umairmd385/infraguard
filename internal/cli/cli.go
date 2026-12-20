@@ -43,10 +43,10 @@ type Env struct {
 	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | diff --previous FILE --current FILE | history --dir DIR | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
 
 // command is a parsed command line.
-type command struct{ name, config, input, format, topic, prev, curr, dir string }
+type command struct{ name, config, input, format, topic, prev, curr, dir, runID, verify string }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
 func parse(args []string) (command, bool) {
@@ -55,7 +55,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "diff", "history", "version", "doctor":
+	case "validate", "plan", "audit", "report", "diff", "history", "sbom", "anchor", "version", "doctor":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -78,6 +78,12 @@ func parse(args []string) (command, bool) {
 	case "history":
 		d, fmtName, ok := parseHistoryFlags(args[1:])
 		c.dir, c.format = d, fmtName
+		return c, ok
+	case "sbom":
+		return c, len(args) == 1
+	case "anchor":
+		d, rid, v, ok := parseAnchorFlags(args[1:])
+		c.dir, c.runID, c.verify = d, rid, v
 		return c, ok
 	case "version", "doctor":
 		return c, len(args) == 1
@@ -167,6 +173,14 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return ExitUnmet
 		}
 		return runHistory(c.dir, c.format, stdout, diag)
+	case "sbom":
+		return runSBOM(stdout, diag)
+	case "anchor":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to anchor: %s", err)
+			return ExitUnmet
+		}
+		return runAnchor(c.dir, c.runID, c.verify, stdout, diag)
 	case "version":
 		version(out)
 	case "doctor":

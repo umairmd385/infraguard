@@ -59,6 +59,18 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		if len(c.Scope.Repositories) == 0 {
 			return nil, refuse("scope.repositories", "repository activity requires at least one path")
 		}
+	case a.Activity == "cloud" && a.Network == "provider":
+		if len(c.Scope.Accounts) == 0 {
+			return nil, refuse("scope.accounts", "cloud activity requires at least one AWS account ID")
+		}
+	case a.Activity == "kubernetes" && a.Network == "cluster":
+		if len(c.Scope.Clusters) == 0 {
+			return nil, refuse("scope.clusters", "kubernetes activity requires at least one cluster name")
+		}
+	case a.Activity == "host" && a.Network == "local":
+		if len(c.Scope.Hosts) == 0 {
+			return nil, refuse("scope.hosts", "host activity requires at least one host name")
+		}
 	default:
 		return nil, refuse("authorization", "this build cannot authorize this activity and network")
 	}
@@ -70,6 +82,9 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		runID: hex.EncodeToString(id[:]), activity: a.Activity, network: a.Network,
 		modules:         slices.Clone(a.Modules),
 		repositories:    slices.Clone(c.Scope.Repositories),
+		accounts:        slices.Clone(c.Scope.Accounts),
+		clusters:        slices.Clone(c.Scope.Clusters),
+		hosts:           slices.Clone(c.Scope.Hosts),
 		excludedDomains: slices.Clone(c.Scope.ExcludeDomains),
 		excluded:        slices.Clone(c.Scope.ExcludeCIDRs),
 		digests:         map[string]string{"config": c.Source.Digest},
@@ -84,6 +99,15 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 				return nil, fileError("scope.repositories", err)
 			}
 			_ = os.NewFile(uintptr(fd), repoPath).Close()
+		}
+		return s, nil
+	}
+	if a.Activity == "host" {
+		return s, nil
+	}
+	if a.Activity == "cloud" || a.Activity == "kubernetes" {
+		if err := s.applyGrant(c); err != nil {
+			return nil, err
 		}
 		return s, nil
 	}
@@ -168,6 +192,10 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 		return refuse("grant", "has expired")
 	case s.activity == "baseline" && !slices.Contains(g.Activities, "private-baseline"):
 		return refuse("grant", "does not allow private-baseline")
+	case s.activity == "cloud" && !slices.Contains(g.Activities, "aws-readonly-audit"):
+		return refuse("grant", "does not allow aws-readonly-audit")
+	case s.activity == "kubernetes" && !slices.Contains(g.Activities, "k8s-readonly-audit"):
+		return refuse("grant", "does not allow k8s-readonly-audit")
 	case s.activity == "active":
 		if len(g.Ports) == 0 || len(g.Ports) > 1024 {
 			return refuse("grant", "active grant requires 1 to 1024 ports")
@@ -182,6 +210,16 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 	for _, name := range s.domains {
 		if !slices.Contains(g.Assets, name) {
 			return refuse("grant", "does not list every domain in scope")
+		}
+	}
+	for _, acct := range s.accounts {
+		if !slices.Contains(g.Assets, acct) {
+			return refuse("grant", "does not list every AWS account in scope")
+		}
+	}
+	for _, cl := range s.clusters {
+		if !slices.Contains(g.Assets, cl) {
+			return refuse("grant", "does not list every Kubernetes cluster in scope")
 		}
 	}
 	for _, p := range s.cidrs {

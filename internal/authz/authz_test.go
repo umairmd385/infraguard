@@ -490,3 +490,85 @@ func TestAuthorizeWindowBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizeM7ToM9(t *testing.T) {
+	f := newFixture(t)
+	docSHA := sum(f.txt)
+	grantDoc := `version: 1
+grants:
+  - id: G-CLOUD
+    activity: cloud
+    network: provider
+    assets: ["123456789012"]
+    activities: [aws-readonly-audit]
+    not_before: "2026-12-10T12:00:00Z"
+    not_after: "2026-12-10T13:00:00Z"
+    approved_by: "sec"
+    reference: "CHG-1"
+    document: "approvals/a.txt"
+    document_sha256: "` + docSHA + `"
+  - id: G-K8S
+    activity: kubernetes
+    network: cluster
+    assets: [prod-eks]
+    activities: [k8s-readonly-audit]
+    not_before: "2026-12-10T12:00:00Z"
+    not_after: "2026-12-10T13:00:00Z"
+    approved_by: "sec"
+    reference: "CHG-2"
+    document: "approvals/a.txt"
+    document_sha256: "` + docSHA + `"
+`
+	f.write(f.grants, grantDoc)
+
+	awsCfgPath := filepath.Join(f.dir, "aws.yaml")
+	f.write(awsCfgPath, `version: 1
+project: {name: aws-audit, environment: production}
+scope: {accounts: ["123456789012"]}
+assessment: {activity: cloud, network: provider, modules: [aws-iam, aws-s3]}
+authorization: {grants_file: grants.yaml, grant_id: G-CLOUD}
+`)
+	cfg, err := config.Load(awsCfgPath)
+	must(t, err)
+	s, err := authorize(cfg, start)
+	must(t, err)
+	if len(s.accounts) != 1 || s.accounts[0] != "123456789012" {
+		t.Fatalf("unexpected aws accounts: %v", s.accounts)
+	}
+
+	// Mismatched AWS account must fail grant authorization.
+	cfgBadAcct := cfg.Clone()
+	cfgBadAcct.Scope.Accounts = []string{"999999999999"}
+	if _, err := authorize(&cfgBadAcct, start); kind(t, err) != config.Unauthorized {
+		t.Fatalf("unlisted aws account: err=%v, want Unauthorized", err)
+	}
+
+	k8sCfgPath := filepath.Join(f.dir, "k8s.yaml")
+	f.write(k8sCfgPath, `version: 1
+project: {name: k8s-audit, environment: production}
+scope: {clusters: [prod-eks]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac]}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+`)
+	kcfg, err := config.Load(k8sCfgPath)
+	must(t, err)
+	ks, err := authorize(kcfg, start)
+	must(t, err)
+	if len(ks.clusters) != 1 || ks.clusters[0] != "prod-eks" {
+		t.Fatalf("unexpected k8s clusters: %v", ks.clusters)
+	}
+
+	hostCfgPath := filepath.Join(f.dir, "host.yaml")
+	f.write(hostCfgPath, `version: 1
+project: {name: host-audit, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}
+`)
+	hcfg, err := config.Load(hostCfgPath)
+	must(t, err)
+	hs, err := authorize(hcfg, start)
+	must(t, err)
+	if len(hs.hosts) != 1 || hs.hosts[0] != "prod-node-1" {
+		t.Fatalf("unexpected hosts: %v", hs.hosts)
+	}
+}

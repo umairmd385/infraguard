@@ -102,6 +102,8 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 			got = runActiveChecks(ctx, run, guard, plan, settings)
 		case "repository":
 			got = runRepoChecks(ctx, run, guard, plan, settings)
+		case "cloud", "kubernetes", "host":
+			got = runInfraChecks(ctx, run, guard, plan, settings)
 		default:
 			got, err = supervisor.Run(ctx, plan)
 			if err != nil {

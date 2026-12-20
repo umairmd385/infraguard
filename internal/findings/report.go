@@ -43,6 +43,9 @@ var (
 	passiveModules = []string{"discovery"}
 	activeModules  = []string{"port-scan", "service-detection", "vuln-check", "web-passive"}
 	repoModules    = []string{"repo-secrets"}
+	cloudModules   = []string{"aws-iam", "aws-s3", "aws-vpc", "aws-cloudtrail"}
+	k8sModules     = []string{"k8s-workloads", "k8s-rbac", "k8s-network"}
+	hostModules    = []string{"docker-daemon", "host-sysctl", "host-ssh"}
 	notApplicable  = []string{"no_mx", "no_https_listener_declared", "asset_kind"} // 1.0 and 1.1
 	sha256Hex      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -50,8 +53,8 @@ var (
 	// flattened. Which activity/network pairings are mutually valid is a
 	// planning-time concern decided before a run starts (CONFIG, AUTHZ) and
 	// is not re-derived here.
-	activities = []string{"passive", "baseline", "active", "repository"}
-	networks   = []string{"public", "private", "provider", "offline"}
+	activities = []string{"passive", "baseline", "active", "repository", "cloud", "kubernetes", "host"}
+	networks   = []string{"public", "private", "provider", "offline", "cluster", "local"}
 	failOns    = []string{"never", "low", "medium", "high", "critical", "info"}
 	minConfs   = []string{"low", "medium", "high"}
 )
@@ -206,6 +209,12 @@ func (r Report) consistent(observed bool) error {
 		expectedMods = activeModules
 	case "repository":
 		expectedMods = repoModules
+	case "cloud":
+		expectedMods = cloudModules
+	case "kubernetes":
+		expectedMods = k8sModules
+	case "host":
+		expectedMods = hostModules
 	}
 	if len(r.Modules) == 0 || len(r.Modules)+len(r.NotAssessed) != len(expectedMods) {
 		return ErrReport

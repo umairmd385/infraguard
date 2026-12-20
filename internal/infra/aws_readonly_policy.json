@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InfraGuardReadOnlyPosture",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "iam:GetAccountSummary",
+        "iam:ListUsers",
+        "iam:ListUserPolicies",
+        "s3:ListAllMyBuckets",
+        "s3:GetPublicAccessBlock",
+        "s3:GetBucketPolicyStatus",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeVpcs",
+        "cloudtrail:DescribeTrails"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:user/*",
+        "arn:aws:s3:::*",
+        "arn:aws:ec2:*:*:security-group/*",
+        "arn:aws:ec2:*:*:vpc/*",
+        "arn:aws:cloudtrail:*:*:trail/*"
+      ]
+    }
+  ]
+}

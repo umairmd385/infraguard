@@ -554,3 +554,82 @@ func TestReportingFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestM7ToM9ConfigAndGrants(t *testing.T) {
+	cloudCfg := `
+version: 1
+project: {name: aws-audit, environment: production}
+scope: {accounts: ["123456789012"]}
+assessment: {activity: cloud, network: provider, modules: [aws-iam, aws-s3]}
+infra: {snapshot_file: aws.json}
+authorization: {grants_file: grants.yaml, grant_id: G-CLOUD}
+`
+	k8sCfg := `
+version: 1
+project: {name: k8s-audit, environment: production}
+scope: {clusters: [prod-eks]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac]}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+`
+	hostCfg := `
+version: 1
+project: {name: host-audit, environment: production}
+scope: {hosts: [prod-node-1]}
+assessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}
+infra: {snapshot_file: host.json}
+`
+	for name, body := range map[string]string{"cloud": cloudCfg, "k8s": k8sCfg, "host": hostCfg} {
+		if _, err := Parse([]byte(body)); err != nil {
+			t.Fatalf("%s config failed: %v", name, err)
+		}
+	}
+	// Cloud and Kubernetes without grants must return Unauthorized.
+	for name, body := range map[string]string{
+		"cloud": "version: 1\nproject: {name: a, environment: prod}\nscope: {accounts: [\"123456789012\"]}\nassessment: {activity: cloud, network: provider, modules: [aws-iam]}\n",
+		"k8s":   "version: 1\nproject: {name: a, environment: prod}\nscope: {clusters: [c1]}\nassessment: {activity: kubernetes, network: cluster, modules: [k8s-rbac]}\n",
+	} {
+		_, err := Parse([]byte(body))
+		var e *Error
+		if !errors.As(err, &e) || e.Kind != Unauthorized {
+			t.Fatalf("%s without grant: err=%v, want Unauthorized", name, err)
+		}
+	}
+	// Host with a grant must be rejected; baseline with snapshot_file must be rejected.
+	if _, err := Parse([]byte(hostCfg + "authorization: {grants_file: grants.yaml, grant_id: G}\n")); err == nil {
+		t.Fatal("host activity accepted unexpected authorization")
+	}
+	if _, err := Parse([]byte(with("", "infra: {snapshot_file: s.json}"))); err == nil {
+		t.Fatal("baseline activity accepted infra.snapshot_file")
+	}
+
+	grantsYAML := `
+version: 1
+grants:
+  - id: G-CLOUD
+    activity: cloud
+    network: provider
+    assets: ["123456789012"]
+    activities: [aws-readonly-audit]
+    not_before: "2026-01-01T00:00:00Z"
+    not_after: "2026-02-01T00:00:00Z"
+    approved_by: "sec"
+    reference: "CHG-1"
+    document: "letter.pdf"
+    document_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  - id: G-K8S
+    activity: kubernetes
+    network: cluster
+    assets: [prod-eks]
+    activities: [k8s-readonly-audit]
+    not_before: "2026-01-01T00:00:00Z"
+    not_after: "2026-02-01T00:00:00Z"
+    approved_by: "sec"
+    reference: "CHG-2"
+    document: "letter.pdf"
+    document_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+`
+	gs, err := ParseGrants([]byte(grantsYAML))
+	if err != nil || len(gs) != 2 {
+		t.Fatalf("ParseGrants cloud/k8s failed: %v %+v", err, gs)
+	}
+}
