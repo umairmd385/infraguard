@@ -7,7 +7,9 @@ Discover. Assess. Remediate. Verify.
 <details>
 <summary>Table of contents</summary>
 
-- [Overview](#overview)
+- [Why InfraGuard exists](#why-infraguard-exists)
+- [Who should use it and when](#who-should-use-it-and-when)
+- [How InfraGuard works](#how-infraguard-works)
 - [Capabilities](#capabilities)
 - [Architecture and security model](#architecture-and-security-model)
 - [Installation and requirements](#installation-and-requirements)
@@ -20,16 +22,57 @@ Discover. Assess. Remediate. Verify.
 
 </details>
 
-## Overview
+## Why InfraGuard exists
 
-InfraGuard is an Apache-2.0-licensed modular infrastructure security assessment framework written in Go. Instead of wrapping separate scanners with inconsistent scopes, raw outputs, and best-effort logs, InfraGuard puts explicit authorization, scope enforcement, tamper-evident storage, and normalized evidence ahead of execution.
+Modern infrastructure spans public domains, TLS/HTTP endpoints, source repositories, cloud IAM accounts, Kubernetes clusters, containers, and Linux hosts. Answering practical questions—*what is exposed publicly, where could credentials leak, which cloud or cluster roles allow privilege escalation, and did last week's fix actually work?*—usually means stitching together half a dozen tools with incompatible scopes, raw output dumps, noisy flat finding lists, and best-effort logs.
 
-Core guarantees:
+Attackers (increasingly assisted by automation and AI) chain minor misconfigurations across those layers in minutes. **InfraGuard fixes the assessment pipeline itself** by putting explicit authorization, scope boundaries, containment, redacted evidence, cross-layer correlation, and tamper-evident audit storage into one framework written in Go:
 
-- **Authorization precedes execution:** every run builds an immutable authorization snapshot before any probe or adapter runs; private, active, cloud, and Kubernetes assessments require an explicit grant validated against target scope and approval digests.
-- **Hardened execution boundaries:** native baseline checks (`netguard`) enforce DNS pinning, destination IP policies, TLS verification, and strict rate budgets; external tools (`subfinder`, `amass`, `shodan`, `censys`, `nmap`, `httpx`, `nuclei`, `gitleaks`, etc.) run in isolated Linux namespaces, capability-dropped sandboxes, or explicit offline adapters; secret redaction and indirect prompt-injection sanitization protect report consumers (`internal/output`).
-- **Tamper-evident storage and external anchoring:** run directories use descriptor-relative kernel-protected I/O (`openat2`, `renameat2`, `ext4`), narrow field-level redacted evidence, a hash-chained `audit.jsonl` ledger, schema-validated `report.json` output, and external cryptographic anchor receipts (`ig-anchor-1`).
-- **Actionable reporting and posture history:** correlated per-asset remediation playbooks (`report --format html`), conservative historical diffs (`diff` never marks findings fixed when a current run is incomplete), and chronological run inspection (`history`).
+| Challenge with standalone tools | How InfraGuard handles it |
+|---|---|
+| Scope enforcement differs per scanner | Centralized scope canonicalisation and immutable per-run authorization snapshot |
+| External tools share host network & filesystem | Guarded native `netguard` layer + Linux namespace sandboxes & active egress proxy |
+| Silent partial failures look like "0 findings" | Explicit execution & coverage states (`complete`/`incomplete`, exit codes `4` and `7`) |
+| Flat lists hide multi-hop escalation risk | Per-asset playbooks (`report`) and cross-layer attack-path chokepoints (`correlate`) |
+| Plain log files can be altered after a run | Hash-chained `audit.jsonl` verified with external `ig-anchor-1` receipts (`anchor`) |
+| Hard to prove remediation over time | Conservative posture diffing (`diff`) that never marks findings fixed after incomplete runs |
+
+## Who should use it and when
+
+### Target roles
+
+| Role | How InfraGuard helps |
+|---|---|
+| **DevOps / Platform Engineers** | Validate public edge posture, repo secrets, and host settings before and after deployments |
+| **Site Reliability Engineers (SRE)** | Catch unintended port/service exposure, certificate drift, and reliability-impacting misconfigurations |
+| **Cloud Engineers** | Audit AWS IAM escalation edges (`PassRole`, wildcards), EC2 IMDSv1, public S3 policies, open AI/admin ports, and CloudTrail gaps offline |
+| **Kubernetes Administrators** | Spot privileged pods, `hostPath` mounts, auto-mounted ServiceAccount tokens, writable root filesystems, RBAC `cluster-admin`/`Secrets` exposure, and missing `NetworkPolicy` isolation |
+| **DevSecOps & CI/CD Pipelines** | Gate merges and releases on policy thresholds (`fail_on`, `min_conclusive_ratio`) and detect newly introduced exposures via `diff` |
+| **Security & Compliance Teams** | Collect redacted, structured evidence, verifiable audit ledgers, off-host anchors, and CycloneDX 1.5 SBOMs |
+
+### When to use it
+
+- **Pre-release & CI/CD checks:** scan edge exposure, repositories, or fresh cloud/K8s/host posture snapshots and fail fast on regressions.
+- **After infrastructure or Terraform/kubectl changes:** compare `previous` vs `current` reports with `diff` to verify new exposures were not introduced.
+- **Post-remediation verification:** re-run `audit` and use `diff` / `history` to confirm critical issues actually closed.
+- **Cross-layer security reviews:** combine edge, repo, AWS, Kubernetes, and host reports with `correlate` to find single **chokepoint** fixes that break entire multi-hop attack chains.
+- **Note on boundaries:** InfraGuard complements runtime defenses—**it is not** a WAF, SIEM, EDR, intrusion-prevention system, automatic exploit tool, or auto-remediation engine.
+
+## How InfraGuard works
+
+Every assessment follows a controlled, verifiable workflow from declaration to off-host proof:
+
+1. **Declare scope & policy:** Define target domains, CIDRs, repositories, AWS accounts, Kubernetes clusters, or hosts—plus strict fail-on thresholds—in one YAML file (`infraguard validate`).
+2. **Verify authorization before touching anything:** Build an immutable authorization snapshot (`infraguard plan`). Private, active, cloud, and Kubernetes assessments require time-bounded grants matching approval document SHA-256 digests (`active` public scopes also require live DNS TXT control proof).
+3. **Run within enforced boundaries (`infraguard audit`):**
+   - Native edge checks (`dns`, `email`, `tls`, `http`) pass through `netguard` (pinned DNS, destination IP policy, rate budgets).
+   - External tools (`subfinder`, `amass`, `shodan`, `censys`, `nmap`, `httpx`, `nuclei`, `gitleaks`) execute inside digest-verified Linux namespace sandboxes and rate-limited egress proxies.
+   - Cloud, Kubernetes, and host modules evaluate read-only JSON snapshots under published least-privilege IAM/RBAC/host profiles and optional `max_snapshot_age` freshness limits (`SKIPPED snapshot_stale` or `connector_unavailable` otherwise).
+4. **Capture narrow, tamper-evident records:** Persist only allowlisted, secret-redacted evidence fields into `0700` `ext4` storage alongside `audit.jsonl`, schema-verified `report.json`, and optional `report.html`.
+5. **Triage & prioritize fixes (`report` & `correlate`):**
+   - `infraguard report` sequences per-asset remediation steps by dependency order (e.g. TLS before strict HSTS; SPF/DKIM before DMARC `reject`).
+   - `infraguard correlate` links multiple reports across external, secrets, cloud, cluster, and host layers to rank multi-hop attack chains and chokepoint fixes while flagging indirect prompt-injection text.
+6. **Verify progress & anchor integrity (`diff`, `history`, `anchor`, `sbom`):** Track posture deltas conservatively across runs, export tamper-evident `ig-anchor-1` receipts off-host, and generate CycloneDX 1.5 SBOMs verified against the OSI license policy.
 
 ## Capabilities
 
@@ -59,7 +102,7 @@ flowchart TD
     E --> H[(Hardened Run Store<br/>audit.jsonl + report.json + report.html)]
     F --> H
     G --> H
-    H --> I[Correlation, Diff, History & External Anchor<br/>report / diff / history / anchor]
+    H --> I[Correlation, Diff, History & External Anchor<br/>report / correlate / diff / history / anchor]
 
     classDef core fill:#1b5e20,color:#fff,stroke:#0d3b10
     classDef refuse fill:#7f1d1d,color:#fff,stroke:#450a0a
@@ -123,7 +166,7 @@ bash scripts/install.sh
    infraguard plan --config "$HOME/.config/infraguard/example.yaml"
    ```
 
-3. Run an assessment, render HTML, and inspect posture changes over time:
+3. Run an assessment, correlate findings, render HTML, and inspect posture changes over time:
 
    ```bash
    infraguard audit --config "$HOME/.config/infraguard/example.yaml"

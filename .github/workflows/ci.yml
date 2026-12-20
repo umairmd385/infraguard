@@ -26,7 +26,6 @@ jobs:
       - run: go mod verify
       - run: test -z "$(gofmt -l .)"
       - run: go mod tidy -diff
-      - run: bash -n scripts/infra/collect-snapshots.sh scripts/release/package-release.sh
       - run: go vet ./...
       - run: go build ./...
       # Prerequisites of the test entrypoint (docs/DEVELOPING.md), before it runs.
@@ -39,6 +38,7 @@ jobs:
           mkdir -p -m 700 "$HOME/.cache/infraguard-tmp"
           test "$(findmnt -T "$HOME/.cache/infraguard-tmp" -n -o FSTYPE)" = ext4
           echo "TMPDIR=$HOME/.cache/infraguard-tmp" >> "$GITHUB_ENV"
+      - run: bash -n scripts/infra/collect-snapshots.sh scripts/release/package-release.sh
       - run: bash scripts/qualification/test-gating.sh
       # -race, 40m per package: internal/findings alone takes many minutes.
       - run: bash scripts/test.sh
