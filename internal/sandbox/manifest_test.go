@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -265,6 +267,63 @@ func TestRunnerValidationAndNonLinuxFailClosed(t *testing.T) {
 		})
 		if !errors.Is(err, ErrUnsupportedPlatform) {
 			t.Fatalf("non-Linux host got err=%v, want ErrUnsupportedPlatform", err)
+		}
+	}
+}
+
+func TestManifestSigningEnablementAndLicenseAllowlist(t *testing.T) {
+	badLic := `{"schema":1,"entries":[{"name":"t","version":"1","class":"offline","platform":"linux/amd64","sha256":"` + strings.Repeat("a", 64) + `","source_url":"https://example.org/t","verification_method":"signed-checksum","license":"GPL-3.0-only","reviewer":"r","reviewed_date":"2026-12-20","enabled":true}]}`
+	if _, err := ParseManifest([]byte(badLic)); !errors.Is(err, ErrManifest) {
+		t.Fatalf("copyleft license expected ErrManifest, got %v", err)
+	}
+
+	raw := []byte(`{"schema":1,"entries":[{"name":"tool","version":"1.0","upstream_tag":"v1.0","class":"active","platform":"` + runtime.GOOS + `/` + runtime.GOARCH + `","sha256":"` + strings.Repeat("b", 64) + `","source_url":"https://example.org/tool","verification_method":"upstream-signature","license":"MIT","reviewer":"sec","reviewed_date":"2026-12-20","enabled":false}]}`)
+	if runtime.GOOS != "linux" {
+		// ParseManifest platformRe restricts linux/amd64 or linux/arm64 cleanly.
+		raw = []byte(`{"schema":1,"entries":[{"name":"tool","version":"1.0","upstream_tag":"v1.0","class":"active","platform":"linux/amd64","sha256":"` + strings.Repeat("b", 64) + `","source_url":"https://example.org/tool","verification_method":"upstream-signature","license":"MIT","reviewer":"sec","reviewed_date":"2026-12-20","enabled":false}]}`)
+	}
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubHex, sigHex, err := SignManifest(raw, hex.EncodeToString(priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyManifestSignature(raw, pubHex, sigHex); err != nil {
+		t.Fatalf("VerifyManifestSignature failed: %v", err)
+	}
+	tampered := strings.Replace(string(raw), `"enabled":false`, `"enabled":true`, 1)
+	if err := VerifyManifestSignature([]byte(tampered), pubHex, sigHex); !errors.Is(err, ErrTampered) {
+		t.Fatalf("tampered manifest expected ErrTampered, got %v", err)
+	}
+
+	dir := makePrivateTempDir(t)
+	_, h := writePrivateBinary(t, dir, "tool", []byte("bin"), 0o700)
+	m := Manifest{
+		Schema: 1,
+		Entries: []Entry{{
+			Name:               "tool",
+			Version:            "1.0",
+			Class:              "offline",
+			Platform:           runtime.GOOS + "/" + runtime.GOARCH,
+			SHA256:             h,
+			SourceURL:          "https://example.org/tool",
+			VerificationMethod: "signed-checksum",
+			License:            "MIT",
+			Reviewer:           "sec",
+			ReviewedDate:       "2026-12-20",
+			Enabled:            false,
+		}},
+	}
+	if runtime.GOOS == "linux" {
+		if _, _, status := LookupVerifiedBinary(m, "tool", "offline", []string{dir}); status != "binary_disabled" {
+			t.Fatalf("disabled binary status=%q, want binary_disabled", status)
+		}
+		m.Entries[0].Enabled = true
+		if _, _, status := LookupVerifiedBinary(m, "tool", "offline", []string{dir}); status != "enabled" {
+			t.Fatalf("enabled binary status=%q, want enabled", status)
 		}
 	}
 }

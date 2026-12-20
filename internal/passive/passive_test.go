@@ -158,3 +158,24 @@ func TestBinAdapterParseBounded(t *testing.T) {
 		t.Fatalf("Execute overflow expected nil error + trunc=true, got err=%v trunc=%v", err, trunc)
 	}
 }
+
+func TestPassiveBinaryEgressCapabilityAndRelayWiring(t *testing.T) {
+	cap := EgressCapabilityForPassive()
+	if _, bridge, err := cap.Validate(true); err != nil || !bridge || cap.Transport != "provider-https-relay" {
+		t.Fatalf("unexpected passive capability: cap=%+v bridge=%v err=%v", cap, bridge, err)
+	}
+	var gotSpec sandbox.Spec
+	_, _, _, err := (BinAdapter{tool: "subfinder"}).Execute(context.Background(), Request{
+		EgressSocket: "/tmp/provider-egress.sock",
+		Runner: fakeSandboxRunner{fn: func(_ context.Context, spec sandbox.Spec) (sandbox.Result, error) {
+			gotSpec = spec
+			return sandbox.Result{ExitCode: 0}, nil
+		}},
+	}, PlanStep{DataArgs: []string{"example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSpec.EgressSocket != "/tmp/provider-egress.sock" || gotSpec.EgressCapability.ProxyMechanism != "loopback-bridge" {
+		t.Fatalf("passive Execute did not attach provider egress contract: %+v", gotSpec)
+	}
+}

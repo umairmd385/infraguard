@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -15,6 +16,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -40,9 +43,10 @@ var (
 )
 
 var (
-	sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	nameRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	platformRe  = regexp.MustCompile(`^linux/(amd64|arm64)$`)
+	sha256HexRe             = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	nameRe                  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	platformRe              = regexp.MustCompile(`^linux/(amd64|arm64)$`)
+	allowedManifestLicenses = []string{"Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "MIT AND Apache-2.0"}
 )
 
 // Manifest is the reviewed, compile-time embedded external tool inventory.
@@ -55,6 +59,7 @@ type Manifest struct {
 type Entry struct {
 	Name               string `json:"name"`
 	Version            string `json:"version"`
+	UpstreamTag        string `json:"upstream_tag,omitempty"`
 	Class              string `json:"class"` // offline, passive, or active (M4-S)
 	Platform           string `json:"platform"`
 	SHA256             string `json:"sha256"`
@@ -63,6 +68,45 @@ type Entry struct {
 	License            string `json:"license"`
 	Reviewer           string `json:"reviewer"`
 	ReviewedDate       string `json:"reviewed_date"`
+	Enabled            bool   `json:"enabled,omitempty"`
+}
+
+// VerifyManifestSignature enforces Ed25519 authenticity over raw manifest JSON
+// before trust decisions are made (`SEC-REV-02`).
+func VerifyManifestSignature(rawManifest []byte, pubHex, sigHex string) error {
+	if _, err := ParseManifest(rawManifest); err != nil {
+		return err
+	}
+	pubRaw, err := hex.DecodeString(pubHex)
+	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: invalid manifest public key", ErrTampered)
+	}
+	sigRaw, err := hex.DecodeString(sigHex)
+	if err != nil || len(sigRaw) != ed25519.SignatureSize {
+		return fmt.Errorf("%w: invalid manifest signature", ErrTampered)
+	}
+	sum := sha256.Sum256(rawManifest)
+	msg := append([]byte("ig-manifest-v1\n"), hex.EncodeToString(sum[:])...)
+	if !ed25519.Verify(ed25519.PublicKey(pubRaw), msg, sigRaw) {
+		return fmt.Errorf("%w: manifest Ed25519 verification failed", ErrTampered)
+	}
+	return nil
+}
+
+// SignManifest creates an Ed25519 signature over canonical SHA-256 of rawManifest.
+func SignManifest(rawManifest []byte, privHex string) (pubHex, sigHex string, err error) {
+	if _, err := ParseManifest(rawManifest); err != nil {
+		return "", "", err
+	}
+	privRaw, err := hex.DecodeString(privHex)
+	if err != nil || len(privRaw) != ed25519.PrivateKeySize {
+		return "", "", fmt.Errorf("%w: invalid manifest private key", ErrTampered)
+	}
+	priv := ed25519.PrivateKey(privRaw)
+	pub := priv.Public().(ed25519.PublicKey)
+	sum := sha256.Sum256(rawManifest)
+	msg := append([]byte("ig-manifest-v1\n"), hex.EncodeToString(sum[:])...)
+	return hex.EncodeToString(pub), hex.EncodeToString(ed25519.Sign(priv, msg)), nil
 }
 
 // EmbeddedManifest parses and validates the embedded binary manifest.
@@ -112,8 +156,8 @@ func validateEntry(e Entry) error {
 		return fmt.Errorf("%w: invalid sha256 for %s", ErrManifest, e.Name)
 	case e.VerificationMethod != "upstream-signature" && e.VerificationMethod != "signed-checksum" && e.VerificationMethod != "tls-download-only":
 		return fmt.Errorf("%w: invalid verification_method %q", ErrManifest, e.VerificationMethod)
-	case strings.TrimSpace(e.License) == "" || strings.TrimSpace(e.Reviewer) == "" || strings.TrimSpace(e.ReviewedDate) == "":
-		return fmt.Errorf("%w: missing review/license metadata for %s", ErrManifest, e.Name)
+	case !slices.Contains(allowedManifestLicenses, e.License) || strings.TrimSpace(e.Reviewer) == "" || strings.TrimSpace(e.ReviewedDate) == "":
+		return fmt.Errorf("%w: unapproved license or missing review metadata for %s (%q)", ErrManifest, e.Name, e.License)
 	}
 	u, err := url.Parse(e.SourceURL)
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
@@ -172,4 +216,35 @@ func VerifyBinary(entry Entry, hostPath string) (*os.File, error) {
 		return nil, fmt.Errorf("%w: sha256 mismatch", ErrTampered)
 	}
 	return f, nil
+}
+
+// LookupVerifiedBinary resolves tool from a manifest only when explicitly enabled
+// and verified on disk without consulting $PATH. Returns reason "enabled",
+// "binary_disabled", or "binary_unavailable".
+func LookupVerifiedBinary(m Manifest, tool, class string, searchDirs []string) (Entry, string, string) {
+	plat := runtime.GOOS + "/" + runtime.GOARCH
+	if len(searchDirs) == 0 {
+		searchDirs = []string{"/usr/local/bin", "/usr/bin"}
+	}
+	foundDisabled := false
+	for _, e := range m.Entries {
+		if e.Name != tool || e.Platform != plat || e.Class != class {
+			continue
+		}
+		if !e.Enabled {
+			foundDisabled = true
+			continue
+		}
+		for _, dir := range searchDirs {
+			candidate := filepath.Join(dir, tool)
+			if f, err := VerifyBinary(e, candidate); err == nil {
+				_ = f.Close()
+				return e, candidate, "enabled"
+			}
+		}
+	}
+	if foundDisabled {
+		return Entry{}, "", "binary_disabled"
+	}
+	return Entry{}, "", "binary_unavailable"
 }

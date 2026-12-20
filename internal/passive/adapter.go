@@ -61,6 +61,7 @@ type Request struct {
 	Runner          SandboxRunner
 	APIKey          string
 	APISecret       string
+	EgressSocket    string // optional host ProviderEgress socket for binary passive adapters (R3)
 	BinSearchDirs   []string
 	Now             time.Time
 }

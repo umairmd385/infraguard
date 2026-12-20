@@ -212,6 +212,44 @@ func (a *ActiveEgress) takeSlot(ctx context.Context) (ok, rateHit bool) {
 	}
 }
 
+func (a *ActiveEgress) reserveAndDial(client net.Conn, host, portStr string) (net.Conn, bool) {
+	addr, err := netip.ParseAddr(host)
+	p64, perr := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || perr != nil || !a.allowAddrPort(addr.Unmap(), uint16(p64)) {
+		a.rejected.Add(1)
+		_, _ = io.WriteString(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+		return nil, false
+	}
+	target := netip.AddrPortFrom(addr.Unmap(), uint16(p64))
+	ok, rateHit := a.takeSlot(a.ctx)
+	if !ok {
+		a.rejected.Add(1)
+		status := "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n"
+		if !rateHit {
+			status = "HTTP/1.1 429 Connection Limit Exceeded\r\nConnection: close\r\n\r\n"
+		}
+		_, _ = io.WriteString(client, status)
+		return nil, false
+	}
+	dialer := net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: -1,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			got, cerr := netip.ParseAddrPort(address)
+			if cerr != nil || got != target || !a.allowAddrPort(got.Addr(), got.Port()) {
+				return ErrBlocked
+			}
+			return nil
+		},
+	}
+	remote, err := dialer.DialContext(a.ctx, "tcp", target.String())
+	if err != nil {
+		_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+		return nil, false
+	}
+	return remote, true
+}
+
 func (a *ActiveEgress) handleConn(client net.Conn) {
 	stop := context.AfterFunc(a.ctx, func() { _ = client.Close() })
 	defer stop()
@@ -226,8 +264,27 @@ func (a *ActiveEgress) handleConn(client net.Conn) {
 	defer func() { _ = req.Body.Close() }()
 
 	if req.Method != http.MethodConnect {
-		a.rejected.Add(1)
-		_, _ = io.WriteString(client, "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+		// Permit non-redirected absolute HTTP proxy requests strictly to allowlisted IP:port literals.
+		if req.URL == nil || !req.URL.IsAbs() || req.URL.Scheme != "http" || req.URL.User != nil {
+			a.rejected.Add(1)
+			_, _ = io.WriteString(client, "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+			return
+		}
+		portStr := req.URL.Port()
+		if portStr == "" {
+			portStr = "80"
+		}
+		remote, ok := a.reserveAndDial(client, req.URL.Hostname(), portStr)
+		if !ok {
+			return
+		}
+		defer func() { _ = remote.Close() }()
+		req.URL.Scheme, req.URL.Host, req.RequestURI, req.Close = "", "", "", true
+		req.Header.Del("Proxy-Connection")
+		if err := req.Write(remote); err != nil {
+			return
+		}
+		_, _ = io.Copy(client, io.LimitReader(remote, 8<<20))
 		return
 	}
 	host, portStr, err := net.SplitHostPort(req.Host)
@@ -236,40 +293,8 @@ func (a *ActiveEgress) handleConn(client net.Conn) {
 		_, _ = io.WriteString(client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
 		return
 	}
-	addr, err := netip.ParseAddr(host)
-	p64, perr := strconv.ParseUint(portStr, 10, 16)
-	if err != nil || perr != nil || !a.allowAddrPort(addr.Unmap(), uint16(p64)) {
-		a.rejected.Add(1)
-		_, _ = io.WriteString(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
-		return
-	}
-	target := netip.AddrPortFrom(addr.Unmap(), uint16(p64))
-
-	ok, rateHit := a.takeSlot(a.ctx)
+	remote, ok := a.reserveAndDial(client, host, portStr)
 	if !ok {
-		a.rejected.Add(1)
-		status := "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n"
-		if !rateHit {
-			status = "HTTP/1.1 429 Connection Limit Exceeded\r\nConnection: close\r\n\r\n"
-		}
-		_, _ = io.WriteString(client, status)
-		return
-	}
-
-	dialer := net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: -1,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			got, perr := netip.ParseAddrPort(address)
-			if perr != nil || got != target || !a.allowAddrPort(got.Addr(), got.Port()) {
-				return ErrBlocked
-			}
-			return nil
-		},
-	}
-	remote, err := dialer.DialContext(a.ctx, "tcp", target.String())
-	if err != nil {
-		_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 		return
 	}
 	defer func() { _ = remote.Close() }()

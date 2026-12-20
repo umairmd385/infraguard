@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -47,37 +45,21 @@ type gitleaksItem struct {
 	Secret    string `json:"Secret"` // deliberately ignored and never stored
 }
 
-func findVerifiedBinary(tool string, searchDirs []string) (sandbox.Entry, string, bool) {
+func findVerifiedBinary(tool string, searchDirs []string) (sandbox.Entry, string, string) {
 	m, err := sandbox.EmbeddedManifest()
 	if err != nil {
-		return sandbox.Entry{}, "", false
+		return sandbox.Entry{}, "", "binary_unavailable"
 	}
-	plat := runtime.GOOS + "/" + runtime.GOARCH
-	if len(searchDirs) == 0 {
-		searchDirs = []string{"/usr/local/bin", "/usr/bin"}
-	}
-	for _, e := range m.Entries {
-		if e.Name != tool || e.Platform != plat || e.Class != "offline" {
-			continue
-		}
-		for _, dir := range searchDirs {
-			candidate := filepath.Join(dir, tool)
-			if f, err := sandbox.VerifyBinary(e, candidate); err == nil {
-				_ = f.Close()
-				return e, candidate, true
-			}
-		}
-	}
-	return sandbox.Entry{}, "", false
+	return sandbox.LookupVerifiedBinary(m, tool, "offline", searchDirs)
 }
 
 // Run executes the sandboxed offline Gitleaks repository adapter.
 func Run(ctx context.Context, req Request) Output {
-	entry, hostPath, ok := findVerifiedBinary("gitleaks", req.BinSearchDirs)
-	if !ok {
+	entry, hostPath, status := findVerifiedBinary("gitleaks", req.BinSearchDirs)
+	if status != "enabled" {
 		return Output{Check: findings.Check{
 			ID: checkID, Version: "1", Target: req.RepoDir,
-			State: findings.Skipped, Reason: "binary_unavailable",
+			State: findings.Skipped, Reason: status,
 		}}
 	}
 	if req.Runner == nil {

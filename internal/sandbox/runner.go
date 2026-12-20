@@ -9,19 +9,70 @@ import (
 	"time"
 )
 
+// EgressCapability explicitly declares how an external sandboxed binary is
+// permitted to egress and which containment/DNS controls apply (SEC-REV-01/03).
+type EgressCapability struct {
+	Transport          string // "none", "unix-connect", "http-connect-loopback", "provider-https-relay"
+	ProxyMechanism     string // "disabled", "unix-socket", "loopback-bridge"
+	DNSBehavior        string // "disabled", "proxy-enforced"
+	RedirectPolicy     string // "disabled", "validated"
+	RequiresProxyProof bool
+}
+
+// Validate checks that EgressCapability matches whether an egress socket is attached.
+func (c EgressCapability) Validate(hasSocket bool) (EgressCapability, bool, error) {
+	if !hasSocket {
+		if (c.Transport != "" && c.Transport != "none") ||
+			(c.ProxyMechanism != "" && c.ProxyMechanism != "disabled") {
+			return EgressCapability{}, false, fmt.Errorf("%w: egress capability declared without EgressSocket", ErrInjection)
+		}
+		return EgressCapability{
+			Transport:      "none",
+			ProxyMechanism: "disabled",
+			DNSBehavior:    "disabled",
+			RedirectPolicy: "disabled",
+		}, false, nil
+	}
+	if c == (EgressCapability{}) {
+		return EgressCapability{
+			Transport:          "unix-connect",
+			ProxyMechanism:     "unix-socket",
+			DNSBehavior:        "disabled",
+			RedirectPolicy:     "disabled",
+			RequiresProxyProof: true,
+		}, false, nil
+	}
+	switch c.Transport {
+	case "unix-connect":
+		if c.ProxyMechanism != "unix-socket" || (c.DNSBehavior != "disabled" && c.DNSBehavior != "proxy-enforced") || !c.RequiresProxyProof {
+			return EgressCapability{}, false, fmt.Errorf("%w: invalid unix-connect capability", ErrInjection)
+		}
+		return c, false, nil
+	case "http-connect-loopback", "provider-https-relay":
+		if c.ProxyMechanism != "loopback-bridge" || c.DNSBehavior != "proxy-enforced" ||
+			(c.RedirectPolicy != "disabled" && c.RedirectPolicy != "validated") || !c.RequiresProxyProof {
+			return EgressCapability{}, false, fmt.Errorf("%w: invalid loopback egress capability", ErrInjection)
+		}
+		return c, true, nil
+	default:
+		return EgressCapability{}, false, fmt.Errorf("%w: unsupported egress transport %q", ErrInjection, c.Transport)
+	}
+}
+
 // Spec describes one isolated execution of a manifest-verified external binary.
 type Spec struct {
-	Entry        Entry
-	HostPath     string
-	Flags        []string // fixed planner-derived flags only; never user free-form
-	DataArgs     []string // validated via ValidateDataArg (must not start with '-')
-	Env          map[string]string
-	InputDir     string // optional read-only bind directory (/input)
-	RepoDir      string // optional read-only noexec repository tree (/repo, M4-S)
-	EgressSocket string // optional host active-egress Unix socket (/run/egress.sock, M4-S)
-	Limits       Limits
-	Timeout      time.Duration
-	HelperBinary string // path to binary exposing EnterInit (defaults to os.Executable in Linux runner)
+	Entry            Entry
+	HostPath         string
+	Flags            []string // fixed planner-derived flags only; never user free-form
+	DataArgs         []string // validated via ValidateDataArg (must not start with '-')
+	Env              map[string]string
+	InputDir         string // optional read-only bind directory (/input)
+	RepoDir          string // optional read-only noexec repository tree (/repo, M4-S)
+	EgressSocket     string // optional host egress Unix socket (/run/egress.sock, M4-S)
+	EgressCapability EgressCapability
+	Limits           Limits
+	Timeout          time.Duration
+	HelperBinary     string // path to binary exposing EnterInit (defaults to os.Executable in Linux runner)
 }
 
 // Result is the bounded output of one sandboxed execution.
@@ -89,6 +140,11 @@ func (Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 			return Result{}, err
 		}
 	}
+	_, loopBridge, err := spec.EgressCapability.Validate(spec.EgressSocket != "")
+	if err != nil {
+		return Result{}, err
+	}
+	_ = loopBridge
 	if spec.EgressSocket != "" {
 		cleanSock := filepath.Clean(spec.EgressSocket)
 		if !filepath.IsAbs(cleanSock) || cleanSock != spec.EgressSocket {

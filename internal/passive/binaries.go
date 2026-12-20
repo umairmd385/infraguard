@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/umairmd385/infraguard/internal/sandbox"
@@ -17,38 +15,34 @@ type BinAdapter struct {
 	tool string
 }
 
+// EgressCapabilityForPassive declares the mandatory provider relay containment
+// contract for isolated passive discovery binaries (SEC-REV-03).
+func EgressCapabilityForPassive() sandbox.EgressCapability {
+	return sandbox.EgressCapability{
+		Transport:          "provider-https-relay",
+		ProxyMechanism:     "loopback-bridge",
+		DNSBehavior:        "proxy-enforced",
+		RedirectPolicy:     "disabled",
+		RequiresProxyProof: true,
+	}
+}
+
 func (a BinAdapter) Describe() Descriptor {
 	return Descriptor{ID: "discovery." + a.tool, Provider: a.tool, Class: "passive", Version: "1", Binary: true}
 }
 
-func (a BinAdapter) findVerifiedEntry(req Request) (sandbox.Entry, string, bool) {
+func (a BinAdapter) findVerifiedEntry(req Request) (sandbox.Entry, string, string) {
 	m, err := sandbox.EmbeddedManifest()
 	if err != nil {
-		return sandbox.Entry{}, "", false
+		return sandbox.Entry{}, "", "binary_unavailable"
 	}
-	plat := runtime.GOOS + "/" + runtime.GOARCH
-	for _, e := range m.Entries {
-		if e.Name != a.tool || e.Platform != plat || e.Class != "passive" {
-			continue
-		}
-		dirs := req.BinSearchDirs
-		if len(dirs) == 0 {
-			dirs = []string{"/usr/local/bin", "/usr/bin"}
-		}
-		for _, dir := range dirs {
-			candidate := filepath.Join(dir, a.tool)
-			if f, err := sandbox.VerifyBinary(e, candidate); err == nil {
-				_ = f.Close()
-				return e, candidate, true
-			}
-		}
-	}
-	return sandbox.Entry{}, "", false
+	return sandbox.LookupVerifiedBinary(m, a.tool, "passive", req.BinSearchDirs)
 }
 
 func (a BinAdapter) Preflight(req Request) (bool, string, error) {
-	if _, _, ok := a.findVerifiedEntry(req); !ok {
-		return false, "binary_unavailable", nil
+	_, _, status := a.findVerifiedEntry(req)
+	if status != "enabled" {
+		return false, status, nil
 	}
 	if req.Runner == nil {
 		return false, "", errors.New("missing sandbox runner")
@@ -57,9 +51,9 @@ func (a BinAdapter) Preflight(req Request) (bool, string, error) {
 }
 
 func (a BinAdapter) Plan(req Request, _ int, _ string) (PlanStep, error) {
-	entry, path, ok := a.findVerifiedEntry(req)
-	if !ok {
-		return PlanStep{}, errors.New("binary disappeared before plan")
+	entry, path, status := a.findVerifiedEntry(req)
+	if status != "enabled" {
+		return PlanStep{}, errors.New("binary unavailable or disabled before plan")
 	}
 	if err := sandbox.ValidateDataArg(req.Target); err != nil {
 		return PlanStep{}, err
@@ -82,12 +76,17 @@ func (a BinAdapter) Plan(req Request, _ int, _ string) (PlanStep, error) {
 }
 
 func (a BinAdapter) Execute(ctx context.Context, req Request, step PlanStep) (int, []byte, bool, error) {
-	res, err := req.Runner.Run(ctx, sandbox.Spec{
+	spec := sandbox.Spec{
 		Entry:    step.Entry,
 		HostPath: step.HostBinary,
 		Flags:    step.Flags,
 		DataArgs: step.DataArgs,
-	})
+	}
+	if req.EgressSocket != "" {
+		spec.EgressSocket = req.EgressSocket
+		spec.EgressCapability = EgressCapabilityForPassive()
+	}
+	res, err := req.Runner.Run(ctx, spec)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrOutputLimit) {
 			return res.ExitCode, res.Stdout, true, nil

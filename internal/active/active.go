@@ -2,12 +2,13 @@
 package active
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
-	"path/filepath"
-	"runtime"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,30 @@ var specByCheck = map[string]struct {
 	"active.service-detection": {tool: "nmap", activity: "service-detection"},
 	"active.vuln-check":        {tool: "nuclei", activity: "vuln-check-reviewed"},
 	"active.web-passive":       {tool: "zap", activity: "web-passive-scan"},
+}
+
+// EgressCapabilityFor declares the mandatory network containment contract per active check.
+func EgressCapabilityFor(checkID string) sandbox.EgressCapability {
+	switch checkID {
+	case "active.port-scan", "active.service-detection":
+		return sandbox.EgressCapability{
+			Transport:          "unix-connect",
+			ProxyMechanism:     "unix-socket",
+			DNSBehavior:        "disabled",
+			RedirectPolicy:     "disabled",
+			RequiresProxyProof: true,
+		}
+	case "active.vuln-check", "active.web-passive":
+		return sandbox.EgressCapability{
+			Transport:          "http-connect-loopback",
+			ProxyMechanism:     "loopback-bridge",
+			DNSBehavior:        "proxy-enforced",
+			RedirectPolicy:     "disabled",
+			RequiresProxyProof: true,
+		}
+	default:
+		return sandbox.EgressCapability{}
+	}
 }
 
 // SandboxRunner runs active tools inside M4-S namespaces.
@@ -62,7 +87,7 @@ func GrantPermits(checkID string, grantedActivities []string) bool {
 }
 
 // Run enforces grant activity permission, verifies active binary manifest entry,
-// constructs closed arguments from Snapshot ports/targets, and parses bounded output.
+// constructs closed arguments from Snapshot ports/targets, and parses bounded native output.
 func Run(ctx context.Context, req Request) Output {
 	sp, ok := specByCheck[req.CheckID]
 	if !ok {
@@ -81,11 +106,11 @@ func Run(ctx context.Context, req Request) Output {
 		}
 		scanTarget = req.ScanTarget
 	}
-	entry, hostPath, found := findVerifiedActiveBinary(sp.tool, req.BinSearchDirs)
-	if !found {
+	entry, hostPath, status := findVerifiedActiveBinary(sp.tool, req.BinSearchDirs)
+	if status != "enabled" {
 		return Output{Check: findings.Check{
 			ID: req.CheckID, Version: "1", Target: req.Target,
-			State: findings.Skipped, Reason: "binary_unavailable",
+			State: findings.Skipped, Reason: status,
 		}}
 	}
 	if req.Runner == nil || req.EgressSocket == "" {
@@ -94,11 +119,12 @@ func Run(ctx context.Context, req Request) Output {
 
 	flags := buildFlags(req.CheckID, req.GrantPorts)
 	res, err := req.Runner.Run(ctx, sandbox.Spec{
-		Entry:        entry,
-		HostPath:     hostPath,
-		Flags:        flags,
-		DataArgs:     []string{scanTarget},
-		EgressSocket: req.EgressSocket,
+		Entry:            entry,
+		HostPath:         hostPath,
+		Flags:            flags,
+		DataArgs:         []string{scanTarget},
+		EgressSocket:     req.EgressSocket,
+		EgressCapability: EgressCapabilityFor(req.CheckID),
 	})
 	if err != nil {
 		if errors.Is(err, sandbox.ErrOutputLimit) {
@@ -112,7 +138,7 @@ func Run(ctx context.Context, req Request) Output {
 	if res.ExitCode != 0 {
 		return errorOut(req.CheckID, req.Target, "failed")
 	}
-	return parseOutput(req.CheckID, sp.tool, req.Target, req.AssetKind, req.ResolvedIPs, res.Stdout, req.Now)
+	return parseOutput(req.CheckID, sp.tool, req.Target, req.AssetKind, req.ResolvedIPs, res.Stdout, req.GrantPorts)
 }
 
 func buildFlags(checkID string, ports []uint16) []string {
@@ -135,40 +161,27 @@ func buildFlags(checkID string, ports []uint16) []string {
 	}
 }
 
-func findVerifiedActiveBinary(tool string, searchDirs []string) (sandbox.Entry, string, bool) {
+func findVerifiedActiveBinary(tool string, searchDirs []string) (sandbox.Entry, string, string) {
 	m, err := sandbox.EmbeddedManifest()
 	if err != nil {
-		return sandbox.Entry{}, "", false
+		return sandbox.Entry{}, "", "binary_unavailable"
 	}
-	plat := runtime.GOOS + "/" + runtime.GOARCH
-	if len(searchDirs) == 0 {
-		searchDirs = []string{"/usr/local/bin", "/usr/bin"}
-	}
-	for _, e := range m.Entries {
-		if e.Name != tool || e.Platform != plat || e.Class != "active" {
-			continue
-		}
-		for _, dir := range searchDirs {
-			candidate := filepath.Join(dir, tool)
-			if f, err := sandbox.VerifyBinary(e, candidate); err == nil {
-				_ = f.Close()
-				return e, candidate, true
-			}
-		}
-	}
-	return sandbox.Entry{}, "", false
+	return sandbox.LookupVerifiedBinary(m, tool, "active", searchDirs)
 }
 
-// ParseOutput decodes bounded structured JSON lines from an active adapter.
+type parsedRecord struct {
+	Key      string
+	Severity string
+	Title    string
+}
+
+// ParseOutput decodes bounded native output formats (`nmap` XML, `nuclei` JSONL, `zap` JSON).
 func ParseOutput(checkID, tool, target, assetKind string, raw []byte, now time.Time) Output {
-	return parseOutput(checkID, tool, target, assetKind, nil, raw, now)
+	_ = now
+	return parseOutput(checkID, tool, target, assetKind, nil, raw, nil)
 }
 
-func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, raw []byte, now time.Time) Output {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	_ = now
+func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, raw []byte, grantPorts []uint16) Output {
 	if assetKind == "" {
 		assetKind = "domain"
 	}
@@ -176,34 +189,34 @@ func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, 
 	if len(trimmed) == 0 {
 		return passOut(checkID, target, tool)
 	}
-	var records []struct {
-		Key      string `json:"key"`
-		Severity string `json:"severity"`
-		Title    string `json:"title"`
+
+	var (
+		records []parsedRecord
+		perr    error
+	)
+	switch checkID {
+	case "active.port-scan", "active.service-detection":
+		records, perr = parseNmapXML(checkID, trimmed, grantPorts)
+	case "active.vuln-check":
+		records, perr = parseNucleiJSONL(trimmed)
+	case "active.web-passive":
+		records, perr = parseZAPJSON(trimmed)
+	default:
+		return errorOut(checkID, target, "not_implemented")
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	if err := dec.Decode(&records); err != nil {
-		return errorOut(checkID, target, "failed")
-	}
-	if dec.More() {
-		return errorOut(checkID, target, "failed")
-	}
-	var extra any
-	if err := dec.Decode(&extra); err == nil {
+	if perr != nil {
 		return errorOut(checkID, target, "failed")
 	}
 	if len(records) == 0 {
 		return passOut(checkID, target, tool)
 	}
+
 	var finds []findings.Finding
 	for _, rec := range records {
 		if len(finds) >= findings.MaxFindingsPerCheck {
 			return partialOut(checkID, target, tool, "scanner_limit_reached")
 		}
-		sev := rec.Severity
-		if sev == "" {
-			sev = "info"
-		}
+		sev := normalizeSeverity(rec.Severity)
 		f, err := findings.New(findings.Input{
 			CheckID: checkID, CheckVersion: "1", Key: rec.Key, State: findings.Warning,
 			Asset:    findings.Asset{Kind: assetKind, Name: target, ResolvedIPs: resolvedIPs},
@@ -223,6 +236,146 @@ func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, 
 			Observations: []findings.Observation{{ID: "sandbox:" + tool, Status: findings.Observed}},
 		},
 		Findings: finds,
+	}
+}
+
+func parseNmapXML(checkID string, raw []byte, grantPorts []uint16) ([]parsedRecord, error) {
+	// Reject DTD / external entity declarations upfront to prevent XXE/billion-laughs.
+	if bytes.Contains(raw, []byte("<!DOCTYPE")) || bytes.Contains(raw, []byte("<!ENTITY")) {
+		return nil, errors.New("xml declarations refused")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Entity = map[string]string{}
+	var doc struct {
+		XMLName xml.Name `xml:"nmaprun"`
+		Hosts   []struct {
+			Ports []struct {
+				Protocol string `xml:"protocol,attr"`
+				PortID   int    `xml:"portid,attr"`
+				State    struct {
+					State string `xml:"state,attr"`
+				} `xml:"state"`
+				Service struct {
+					Name    string `xml:"name,attr"`
+					Product string `xml:"product,attr"`
+					Version string `xml:"version,attr"`
+				} `xml:"service"`
+			} `xml:"ports>port"`
+		} `xml:"host"`
+	}
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing xml tokens")
+	}
+	var out []parsedRecord
+	for _, h := range doc.Hosts {
+		for _, p := range h.Ports {
+			if p.State.State != "open" || p.PortID <= 0 || p.PortID > 65535 {
+				continue
+			}
+			if len(grantPorts) > 0 && !slices.Contains(grantPorts, uint16(p.PortID)) {
+				return nil, errors.New("ungranted port observed")
+			}
+			proto := p.Protocol
+			if proto == "" {
+				proto = "tcp"
+			}
+			key := proto + ":" + strconv.Itoa(p.PortID)
+			title := "Open port " + strconv.Itoa(p.PortID) + "/" + proto
+			if checkID == "active.service-detection" && p.Service.Name != "" {
+				key = "service:" + strconv.Itoa(p.PortID) + ":" + p.Service.Name
+				title = "Detected service " + p.Service.Name + " on port " + strconv.Itoa(p.PortID) + "/" + proto
+				if p.Service.Product != "" {
+					title += " (" + strings.TrimSpace(p.Service.Product+" "+p.Service.Version) + ")"
+				}
+			}
+			out = append(out, parsedRecord{Key: key, Severity: "info", Title: title})
+		}
+	}
+	return out, nil
+}
+
+func parseNucleiJSONL(raw []byte) ([]parsedRecord, error) {
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	var out []parsedRecord
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var item struct {
+			TemplateID string `json:"template-id"`
+			Matcher    string `json:"matcher-name,omitempty"`
+			Info       struct {
+				Name     string `json:"name"`
+				Severity string `json:"severity"`
+			} `json:"info"`
+		}
+		dec := json.NewDecoder(strings.NewReader(line))
+		if err := dec.Decode(&item); err != nil || item.TemplateID == "" || item.Info.Name == "" || dec.More() {
+			return nil, errors.New("malformed nuclei jsonl")
+		}
+		key := "nuclei:" + item.TemplateID
+		if item.Matcher != "" {
+			key += ":" + item.Matcher
+		}
+		out = append(out, parsedRecord{
+			Key:      key,
+			Severity: item.Info.Severity,
+			Title:    item.Info.Name,
+		})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func parseZAPJSON(raw []byte) ([]parsedRecord, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var doc struct {
+		Site []struct {
+			Alerts []struct {
+				PluginID string `json:"pluginid"`
+				Alert    string `json:"alert"`
+				RiskDesc string `json:"riskdesc"`
+			} `json:"alerts"`
+		} `json:"site"`
+	}
+	if err := dec.Decode(&doc); err != nil || dec.More() {
+		return nil, errors.New("malformed zap json")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err == nil {
+		return nil, errors.New("trailing zap json")
+	}
+	var out []parsedRecord
+	for _, s := range doc.Site {
+		for _, a := range s.Alerts {
+			if a.PluginID == "" || a.Alert == "" {
+				continue
+			}
+			out = append(out, parsedRecord{
+				Key:      "zap:" + a.PluginID,
+				Severity: normalizeSeverity(strings.Fields(a.RiskDesc)[0]),
+				Title:    a.Alert,
+			})
+		}
+	}
+	return out, nil
+}
+
+func normalizeSeverity(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical", "high", "medium", "low", "info":
+		return strings.ToLower(strings.TrimSpace(s))
+	case "informational":
+		return "info"
+	default:
+		return "info"
 	}
 }
 

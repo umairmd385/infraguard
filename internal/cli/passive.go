@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -35,6 +37,26 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 			shodanKey, _ = env.LookupEnv(settings.ShodanKeyEnv)
 		}
 		censysToken, _ = env.LookupEnv("INFRAGUARD_CENSYS_TOKEN")
+	}
+
+	var providerSock string
+	for _, c := range plan {
+		if a, ok := passive.Lookup(trimDiscoveryPrefix(c.ID)); ok && a.Describe().Binary {
+			if tmpDir, terr := os.MkdirTemp("", "ig-pe-*"); terr == nil {
+				if sockDir, serr := filepath.EvalSymlinks(tmpDir); serr == nil {
+					_ = os.Chmod(sockDir, 0o700)
+					if pe, perr := netguard.StartProviderEgress(ctx, sockDir, netguard.ProviderPolicy{
+						AllowedHosts:  netguard.DefaultPassiveBinaryHosts,
+						RatePerSecond: settings.Assessment.HTTPPerSecond,
+					}); perr == nil {
+						providerSock = pe.SocketPath
+						defer pe.Close()
+					}
+				}
+				defer func() { _ = os.RemoveAll(tmpDir) }()
+			}
+			break
+		}
 	}
 
 	for i, c := range plan {
@@ -80,6 +102,7 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 				Handle:          h,
 				Runner:          runner,
 				APIKey:          apiKey,
+				EgressSocket:    providerSock,
 				Now:             now,
 			})
 			cancel()

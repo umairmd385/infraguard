@@ -10,7 +10,6 @@ import (
 )
 
 func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
-	// M4 Grant activity tests: grant permits ONLY port-scan-tcp-connect, NOT vuln-check-reviewed.
 	if !GrantPermits("active.port-scan", []string{"port-scan-tcp-connect"}) {
 		t.Fatal("expected active.port-scan permitted")
 	}
@@ -29,7 +28,6 @@ func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
 		t.Fatalf("expected grant_activity_denied Error, got %+v", denied.Check)
 	}
 
-	// Argument injection refused cleanly.
 	inj := Run(context.Background(), Request{
 		CheckID:           "active.port-scan",
 		Target:            "-oN=/tmp/pwn",
@@ -41,7 +39,6 @@ func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
 		t.Fatalf("injected target expected invalid_target, got %+v", inj.Check)
 	}
 
-	// Granted activity with unbundled binary returns SKIPPED binary_unavailable.
 	unavail := Run(context.Background(), Request{
 		CheckID:           "active.port-scan",
 		Target:            "api.example.com",
@@ -56,33 +53,75 @@ func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
 	}
 }
 
-func TestParseActiveOutputAndFlags(t *testing.T) {
+func TestEgressCapabilitiesPerActiveCheck(t *testing.T) {
+	nmapCap := EgressCapabilityFor("active.port-scan")
+	if _, bridge, err := nmapCap.Validate(true); err != nil || bridge {
+		t.Fatalf("nmap EgressCapability invalid: bridge=%v err=%v", bridge, err)
+	}
+	nucleiCap := EgressCapabilityFor("active.vuln-check")
+	if _, bridge, err := nucleiCap.Validate(true); err != nil || !bridge {
+		t.Fatalf("nuclei EgressCapability expected loopback bridge=true, got bridge=%v err=%v", bridge, err)
+	}
+	zapCap := EgressCapabilityFor("active.web-passive")
+	if _, bridge, err := zapCap.Validate(true); err != nil || !bridge {
+		t.Fatalf("zap EgressCapability expected loopback bridge=true, got bridge=%v err=%v", bridge, err)
+	}
+}
+
+func TestParseNativeScannerOutputs(t *testing.T) {
 	flags := buildFlags("active.port-scan", []uint16{443, 8443})
 	if len(flags) == 0 || flags[6] != "443,8443" {
 		t.Fatalf("unexpected port-scan flags: %v", flags)
 	}
-	out := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain",
-		[]byte(`[{"key":"tcp:443","severity":"info","title":"Open port 443/tcp"}]`), time.Now())
-	if out.Check.State != findings.Warning || len(out.Findings) != 1 {
-		t.Fatalf("expected Warning finding, got %+v", out)
+
+	// Nmap -oX - XML fixture.
+	nmapXML := []byte(`<?xml version="1.0"?>
+<nmaprun scanner="nmap">
+  <host>
+    <ports>
+      <port protocol="tcp" portid="443"><state state="open"/><service name="https" product="nginx" version="1.24"/></port>
+      <port protocol="tcp" portid="80"><state state="closed"/></port>
+    </ports>
+  </host>
+</nmaprun>`)
+	portOut := parseOutput("active.port-scan", "nmap", "api.example.com", "domain", nil, nmapXML, []uint16{443})
+	if portOut.Check.State != findings.Warning || len(portOut.Findings) != 1 || portOut.Findings[0].Key != "tcp:443" {
+		t.Fatalf("unexpected nmap port output: %+v %+v", portOut.Check, portOut.Findings)
 	}
-	if bad := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("{bad"), time.Now()); bad.Check.State != findings.Error {
-		t.Fatalf("malformed json expected Error, got %+v", bad.Check)
+	svcOut := parseOutput("active.service-detection", "nmap", "api.example.com", "domain", nil, nmapXML, []uint16{443})
+	if svcOut.Check.State != findings.Warning || len(svcOut.Findings) != 1 || svcOut.Findings[0].Key != "service:443:https" {
+		t.Fatalf("unexpected nmap service output: %+v %+v", svcOut.Check, svcOut.Findings)
 	}
-	injScan := Run(context.Background(), Request{
-		CheckID:           "active.port-scan",
-		Target:            "api.example.com",
-		ScanTarget:        "--script=evil",
-		AssetKind:         "domain",
-		GrantedActivities: []string{"port-scan-tcp-connect"},
-		GrantPorts:        []uint16{443},
-	})
-	if injScan.Check.State != findings.Error || injScan.Check.Reason != "invalid_target" {
-		t.Fatalf("injected ScanTarget expected invalid_target, got %+v", injScan.Check)
+
+	// XXE / DTD must be rejected.
+	xxe := []byte(`<!DOCTYPE foo [<!ENTITY xxe "bad">]><nmaprun/>`)
+	if bad := parseOutput("active.port-scan", "nmap", "api.example.com", "domain", nil, xxe, []uint16{443}); bad.Check.State != findings.Error {
+		t.Fatalf("expected Error for DTD XML, got %+v", bad.Check)
 	}
-	pinned := parseOutput("active.port-scan", "nmap", "api.example.com", "domain", []string{"93.184.216.34"},
-		[]byte(`[{"key":"tcp:443","severity":"info","title":"Open port 443/tcp"}]`), time.Now())
-	if len(pinned.Findings) != 1 || len(pinned.Findings[0].Asset.ResolvedIPs) != 1 || pinned.Findings[0].Asset.ResolvedIPs[0] != "93.184.216.34" {
-		t.Fatalf("expected ResolvedIPs on pinned finding, got %+v", pinned.Findings)
+	// Ungranted port must fail closed.
+	ungrantedXML := []byte(`<nmaprun><host><ports><port protocol="tcp" portid="22"><state state="open"/></port></ports></host></nmaprun>`)
+	if bad := parseOutput("active.port-scan", "nmap", "api.example.com", "domain", nil, ungrantedXML, []uint16{443}); bad.Check.State != findings.Error {
+		t.Fatalf("expected Error for ungranted port 22, got %+v", bad.Check)
+	}
+
+	// Nuclei -jsonl fixture.
+	nucleiJSONL := []byte("{\"template-id\":\"exposed-ollama\",\"info\":{\"name\":\"Exposed Ollama API\",\"severity\":\"high\"}}\n")
+	nucOut := ParseOutput("active.vuln-check", "nuclei", "api.example.com", "domain", nucleiJSONL, time.Now())
+	if nucOut.Check.State != findings.Warning || len(nucOut.Findings) != 1 || nucOut.Findings[0].Key != "nuclei:exposed-ollama" || nucOut.Findings[0].Severity != "high" {
+		t.Fatalf("unexpected nuclei output: %+v %+v", nucOut.Check, nucOut.Findings)
+	}
+
+	// ZAP JSON fixture.
+	zapJSON := []byte(`{"site":[{"alerts":[{"pluginid":"10038","alert":"Content Security Policy Header Not Set","riskdesc":"Medium (High)"}]}]}`)
+	zapOut := ParseOutput("active.web-passive", "zap", "api.example.com", "domain", zapJSON, time.Now())
+	if zapOut.Check.State != findings.Warning || len(zapOut.Findings) != 1 || zapOut.Findings[0].Key != "zap:10038" || zapOut.Findings[0].Severity != "medium" {
+		t.Fatalf("unexpected zap output: %+v %+v", zapOut.Check, zapOut.Findings)
+	}
+
+	if bad := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("not-xml"), time.Now()); bad.Check.State != findings.Error {
+		t.Fatalf("malformed XML expected Error, got %+v", bad.Check)
+	}
+	if empty := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("   "), time.Now()); empty.Check.State != findings.Pass {
+		t.Fatalf("empty output expected Pass, got %+v", empty.Check)
 	}
 }

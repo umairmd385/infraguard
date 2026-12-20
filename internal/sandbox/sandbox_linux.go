@@ -16,22 +16,25 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
 const initArg = "--infraguard-sandbox-init"
 
 type initPayload struct {
-	Argv         []string `json:"argv"`
-	Env          []string `json:"env"`
-	InputDir     string   `json:"input_dir,omitempty"`
-	HasInput     bool     `json:"has_input"`
-	RepoDir      string   `json:"repo_dir,omitempty"`
-	HasRepo      bool     `json:"has_repo"`
-	EgressSocket string   `json:"egress_socket,omitempty"`
-	HasEgress    bool     `json:"has_egress"`
-	Limits       Limits   `json:"limits"`
-	CPUSeconds   uint64   `json:"cpu_seconds"`
-	BinaryMode   uint32   `json:"binary_mode"`
+	Argv           []string `json:"argv"`
+	Env            []string `json:"env"`
+	InputDir       string   `json:"input_dir,omitempty"`
+	HasInput       bool     `json:"has_input"`
+	RepoDir        string   `json:"repo_dir,omitempty"`
+	HasRepo        bool     `json:"has_repo"`
+	EgressSocket   string   `json:"egress_socket,omitempty"`
+	HasEgress      bool     `json:"has_egress"`
+	LoopbackBridge bool     `json:"loopback_bridge,omitempty"`
+	Limits         Limits   `json:"limits"`
+	CPUSeconds     uint64   `json:"cpu_seconds"`
+	BinaryMode     uint32   `json:"binary_mode"`
 }
 
 // openSafeBinary verifies symlink-free ancestor directories, regular file ownership
@@ -92,18 +95,20 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 			cpuSec = uint64((rem + time.Second - 1) / time.Second)
 		}
 	}
+	_, loopBridge, _ := spec.EgressCapability.Validate(spec.EgressSocket != "")
 	payload := initPayload{
-		Argv:         argv,
-		Env:          env,
-		InputDir:     spec.InputDir,
-		HasInput:     spec.InputDir != "",
-		RepoDir:      spec.RepoDir,
-		HasRepo:      spec.RepoDir != "",
-		EgressSocket: spec.EgressSocket,
-		HasEgress:    spec.EgressSocket != "",
-		Limits:       limits,
-		CPUSeconds:   cpuSec,
-		BinaryMode:   0o500,
+		Argv:           argv,
+		Env:            env,
+		InputDir:       spec.InputDir,
+		HasInput:       spec.InputDir != "",
+		RepoDir:        spec.RepoDir,
+		HasRepo:        spec.RepoDir != "",
+		EgressSocket:   spec.EgressSocket,
+		HasEgress:      spec.EgressSocket != "",
+		LoopbackBridge: loopBridge,
+		Limits:         limits,
+		CPUSeconds:     cpuSec,
+		BinaryMode:     0o500,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -336,6 +341,50 @@ func runInitChild() error {
 	}
 	if err := setRLimits(cfg.Limits, cfg.CPUSeconds); err != nil {
 		return err
+	}
+
+	if cfg.LoopbackBridge {
+		if !cfg.HasEgress {
+			return fmt.Errorf("loopback bridge requires egress socket")
+		}
+		proxyAddr, closeBridge, err := netguard.EnableLoopbackAndBridge("/run/egress.sock")
+		if err != nil {
+			return fmt.Errorf("start loopback bridge: %w", err)
+		}
+		defer closeBridge()
+		proxyURL := "http://" + proxyAddr
+		childEnv := append([]string(nil), cfg.Env...)
+		childEnv = append(childEnv,
+			"HTTP_PROXY="+proxyURL,
+			"HTTPS_PROXY="+proxyURL,
+			"http_proxy="+proxyURL,
+			"https_proxy="+proxyURL,
+			"NO_PROXY=",
+			"no_proxy=",
+		)
+		devNull, err := os.OpenFile("/dev/null", os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = devNull.Close() }()
+		p, err := os.StartProcess("/bin/target", cfg.Argv, &os.ProcAttr{
+			Env:   childEnv,
+			Files: []*os.File{devNull, os.Stdout, os.Stderr},
+			Sys: &syscall.SysProcAttr{
+				Pdeathsig: unix.SIGKILL,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		ps, werr := p.Wait()
+		if werr != nil {
+			return werr
+		}
+		if ps.ExitCode() != 0 {
+			os.Exit(ps.ExitCode())
+		}
+		return nil
 	}
 
 	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
