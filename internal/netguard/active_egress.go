@@ -217,7 +217,8 @@ func (a *ActiveEgress) handleConn(client net.Conn) {
 	defer stop()
 
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
-	req, err := http.ReadRequest(bufio.NewReader(io.LimitReader(client, 16<<10)))
+	br := bufio.NewReader(io.LimitReader(client, 16<<10))
+	req, err := http.ReadRequest(br)
 	_ = client.SetReadDeadline(time.Time{})
 	if err != nil {
 		return
@@ -279,20 +280,25 @@ func (a *ActiveEgress) handleConn(client net.Conn) {
 		return
 	}
 
+	clientSrc := io.MultiReader(io.LimitReader(br, int64(br.Buffered())), client)
+	closeWrite := func(c net.Conn) {
+		if cw, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}
 	done := make(chan struct{}, 2)
 	go func() {
-		_, _ = io.Copy(remote, client)
-		if tc, ok := remote.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
+		_, _ = io.Copy(remote, clientSrc)
+		closeWrite(remote)
 		done <- struct{}{}
 	}()
 	go func() {
 		_, _ = io.Copy(client, remote)
+		closeWrite(client)
 		done <- struct{}{}
 	}()
 	<-done
+	<-done
 	_ = remote.Close()
 	_ = client.Close()
-	<-done
 }

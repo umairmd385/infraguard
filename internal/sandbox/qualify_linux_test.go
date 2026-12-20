@@ -519,8 +519,12 @@ func TestLinuxSandboxM4SActiveAndRepoQualification(t *testing.T) {
 	})
 
 	t.Run("active-egress-containment", func(t *testing.T) {
-		sockDir := filepath.Join(base, "sock")
-		if err := os.Mkdir(sockDir, 0o700); err != nil {
+		sockDir, err := os.MkdirTemp("", "ig-q-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+		if err := os.Chmod(sockDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		ae, err := netguard.StartActiveEgress(context.Background(), sockDir, netguard.ActivePolicy{
