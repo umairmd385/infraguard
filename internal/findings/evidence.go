@@ -128,7 +128,11 @@ func (e *Evidence) fit() error {
 }
 
 func clean(v string) string {
-	return output.Redact(output.Clean(urlQuery.ReplaceAllString(output.Clean(v), "$1")))
+	s := output.Clean(v)
+	if strings.Contains(s, "//") {
+		s = output.Clean(urlQuery.ReplaceAllString(s, "$1"))
+	}
+	return output.Redact(s)
 }
 
 func size(data map[string]string) int {

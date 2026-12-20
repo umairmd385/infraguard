@@ -264,8 +264,12 @@ func main() {
 			}
 			return line
 		}
-		if st := sendProxy("GET http://10.200.0.1/ HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "405") {
-			fmt.Fprintf(os.Stderr, "expected 405 for GET, got %q\n", st)
+		if st := sendProxy("GET / HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "405") {
+			fmt.Fprintf(os.Stderr, "expected 405 for non-absolute GET, got %q\n", st)
+			os.Exit(35)
+		}
+		if st := sendProxy("GET http://10.200.0.1/ HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "403") {
+			fmt.Fprintf(os.Stderr, "expected 403 for HTTP GET on disallowed port 80, got %q\n", st)
 			os.Exit(35)
 		}
 		if st := sendProxy("CONNECT 10.200.0.1:80 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {

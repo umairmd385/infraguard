@@ -129,6 +129,9 @@ func intents(t *testing.T, path string) (queries, connections int) {
 			connections++
 		}
 	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return queries, connections
 }
 

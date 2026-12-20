@@ -279,7 +279,8 @@ func RenderMarkdownDocs() string {
 		if len(c.Examples) > 0 {
 			b.WriteString("\n```sh\n")
 			for _, ex := range c.Examples {
-				b.WriteString(ex + "\n")
+				b.WriteString(ex)
+				b.WriteByte('\n')
 			}
 			b.WriteString("```\n")
 		}

@@ -36,23 +36,68 @@ var patterns = []struct {
 	{regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}\b`), mask},
 }
 
-// Redact masks recognisable secret shapes.
+// Redact masks recognisable secret shapes in exact pattern order.
 func Redact(s string) string {
-	for _, p := range patterns {
-		s = p.re.ReplaceAllString(s, p.with)
+	hasColon := strings.IndexByte(s, ':') >= 0
+	hasEq := strings.IndexByte(s, '=') >= 0
+	if strings.Contains(s, "-----BEGIN ") {
+		s = patterns[0].re.ReplaceAllString(s, patterns[0].with)
+	}
+	if hasColon || hasEq {
+		s = patterns[1].re.ReplaceAllString(s, patterns[1].with)
+	}
+	if hasColon {
+		s = patterns[2].re.ReplaceAllString(s, patterns[2].with)
+	}
+	if hasColon || hasEq {
+		s = patterns[3].re.ReplaceAllString(s, patterns[3].with)
+	}
+	if containsASCIIFold(s, "bearer") {
+		s = patterns[4].re.ReplaceAllString(s, patterns[4].with)
+	}
+	if hasColon && strings.Contains(s, "://") && strings.IndexByte(s, '@') >= 0 {
+		s = patterns[5].re.ReplaceAllString(s, patterns[5].with)
+	}
+	if strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") {
+		s = patterns[6].re.ReplaceAllString(s, patterns[6].with)
+	}
+	if strings.Contains(s, "sk-proj-") || strings.Contains(s, "sk-ant-") {
+		s = patterns[7].re.ReplaceAllString(s, patterns[7].with)
+	}
+	if strings.Contains(s, "hf_") {
+		s = patterns[8].re.ReplaceAllString(s, patterns[8].with)
 	}
 	return s
+}
+
+func containsASCIIFold(s, sub string) bool {
+	n := len(sub)
+	if len(s) < n || n == 0 {
+		return false
+	}
+	first := sub[0] | 0x20
+	for i := 0; i <= len(s)-n; i++ {
+		if s[i]|0x20 == first && strings.EqualFold(s[i:i+n], sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // Clean replaces control, format and invalid characters so text cannot drive a
 // terminal or forge extra lines.
 func Clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
-			return ' '
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return strings.Map(func(r rune) rune {
+				if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+					return ' '
+				}
+				return r
+			}, s)
 		}
-		return r
-	}, s)
+	}
+	return s
 }
 
 // Sink writes bounded, redacted, single lines and remembers the first failure.

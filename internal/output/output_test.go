@@ -173,3 +173,34 @@ func TestAITokenRedactionAndPromptInjectionDefense(t *testing.T) {
 		t.Fatalf("unexpected sanitization result: flagged=%v sanitized=%q", flagged, sanitized)
 	}
 }
+
+func TestRedactMatchesSequentialPatternsIdentically(t *testing.T) {
+	samples := []string{
+		"",
+		"normal printable ASCII without secrets or symbols",
+		strings.Repeat("v ", 500),
+		"bEaReR verylongtoken12345",
+		"Bearer short",
+		"https://alice@example.com/path",
+		"user:secret@host",
+		"ASIA0123456789ABCDEF",
+		"AKIA0123456789ABCDEF",
+		"sk-proj-abcdefghijklmnopqrstuvwxyz1234",
+		"sk-ant-api03-abcdefghijklmnopqrstu1234",
+		"hf_abcdefghijklmnopqrstuvwxyz1234",
+		"-----BEGIN EC PRIVATE KEY-----\nSECRET\n-----END EC PRIVATE KEY-----",
+		"Authorization: Bearer token1234567890",
+		"Cookie: session=abc",
+		"password=\"quoted\\\"value\"; token='single'",
+		"unicode control \x07 and bidi \u202e text",
+	}
+	for _, in := range samples {
+		want := in
+		for _, p := range patterns {
+			want = p.re.ReplaceAllString(want, p.with)
+		}
+		if got := Redact(in); got != want {
+			t.Fatalf("Redact mismatch for %q:\n got:  %q\n want: %q", in, got, want)
+		}
+	}
+}

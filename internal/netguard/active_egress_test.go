@@ -64,10 +64,11 @@ func TestActiveEgressPolicyValidationAndRefusals(t *testing.T) {
 		return line
 	}
 
-	if st := send("GET http://93.184.216.34/ HTTP/1.1\r\nHost: 93.184.216.34\r\n\r\n"); !strings.Contains(st, "405") {
-		t.Fatalf("expected 405 for GET, got %q", st)
+	if st := send("GET / HTTP/1.1\r\nHost: 93.184.216.34\r\n\r\n"); !strings.Contains(st, "405") {
+		t.Fatalf("expected 405 for non-absolute GET, got %q", st)
 	}
 	for _, bad := range []string{
+		"GET http://93.184.216.34/ HTTP/1.1\r\nHost: 93.184.216.34\r\n\r\n",
 		"CONNECT evil.example:443 HTTP/1.1\r\nHost: x\r\n\r\n",
 		"CONNECT 93.184.216.34:8080 HTTP/1.1\r\nHost: x\r\n\r\n",
 		"CONNECT 198.51.100.10:443 HTTP/1.1\r\nHost: x\r\n\r\n",
@@ -173,9 +174,12 @@ func TestActiveEgressPolicyAddressPortAndRateContainment(t *testing.T) {
 		return line, echoed
 	}
 
-	// Refused: non-CONNECT, denied port, disallowed IP, hostname bypass attempt.
-	if st, _ := sendReq("GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", ""); !strings.Contains(st, "405") {
-		t.Fatalf("expected 405 for GET, got %q", st)
+	// Refused: non-absolute GET, disallowed HTTP/CONNECT port, disallowed IP, hostname bypass attempt.
+	if st, _ := sendReq("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", ""); !strings.Contains(st, "405") {
+		t.Fatalf("expected 405 for non-absolute GET, got %q", st)
+	}
+	if st, _ := sendReq("GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", ""); !strings.Contains(st, "403") {
+		t.Fatalf("expected 403 for HTTP GET on disallowed port 80, got %q", st)
 	}
 	if st, _ := sendReq("CONNECT 127.0.0.1:"+itoa(int(denyPort))+" HTTP/1.1\r\nHost: x\r\n\r\n", ""); !strings.Contains(st, "403") {
 		t.Fatalf("expected 403 for denied port, got %q", st)

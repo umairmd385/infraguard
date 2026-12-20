@@ -84,6 +84,9 @@ func systemResolver() (netip.AddrPort, error) {
 		}
 		return ap, nil
 	}
+	if err := lines.Err(); err != nil {
+		return none, fmt.Errorf("%w: %v", ErrResolver, err)
+	}
 	return none, ErrResolver
 }
 
