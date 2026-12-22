@@ -45,6 +45,7 @@ type ActionGroup struct {
 // Correlate groups findings per asset and orders them by remediation
 // dependencies, severity, check ID, stable key, and finding ID. Accepted
 // findings need no remediation and are returned separately, in report order.
+// They still count as unmet prerequisites of the live findings on their asset.
 func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.Finding) {
 	type bucket struct {
 		kind  string
@@ -54,6 +55,7 @@ func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.F
 		disc  []findings.DiscoveredAsset
 	}
 	byKey := map[string]*bucket{}
+	acceptedOn := map[string][]findings.Finding{}
 	ensure := func(kind, asset string) *bucket {
 		k := kind + "\x00" + asset
 		b, ok := byKey[k]
@@ -67,6 +69,8 @@ func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.F
 	for _, f := range rep.Findings {
 		if f.Acceptance != nil {
 			accepted = append(accepted, f)
+			k := f.Asset.Kind + "\x00" + f.Asset.Name
+			acceptedOn[k] = append(acceptedOn[k], f)
 			continue
 		}
 		b := ensure(f.Asset.Kind, f.Asset.Name)
@@ -93,19 +97,24 @@ func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.F
 		hasCertDiff, hasEmail := false, false
 		maxRank := 0
 		for _, f := range b.finds {
-			if r := severityRank[f.Severity]; r > maxRank {
-				maxRank = r
-			}
+			maxRank = max(maxRank, severityRank[f.Severity])
+		}
+		openTLS, openSPFOrDKIM, openCertDiff := false, false, false // accepted prerequisites
+		for _, f := range slices.Concat(b.finds, acceptedOn[b.kind+"\x00"+b.asset]) {
+			isAccepted := f.Acceptance != nil
 			switch {
 			case strings.HasPrefix(f.CheckID, "tls."):
 				hasTLS = true
+				openTLS = openTLS || isAccepted
 				if f.Key == "cert-differs-by-address" {
 					hasCertDiff = true
+					openCertDiff = openCertDiff || isAccepted
 				}
 			case f.CheckID == "http.response" && (f.Key == "hsts-missing" || strings.HasPrefix(f.Key, "cookie:") || strings.HasPrefix(f.Key, "cookie-")):
 				hasHSTSOrCookie = true
 			case f.CheckID == "email.spf" || f.CheckID == "email.dkim":
 				hasSPFOrDKIM = true
+				openSPFOrDKIM = openSPFOrDKIM || isAccepted
 				hasEmail = true
 			case f.CheckID == "email.dmarc":
 				hasDMARC = true
@@ -115,15 +124,22 @@ func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.F
 			}
 		}
 
+		stillOpen := func(accepted bool) string {
+			if accepted {
+				return " Part of this prerequisite is accepted but still open."
+			}
+			return ""
+		}
+
 		var notes []string
 		if hasTLS && hasHSTSOrCookie {
-			notes = append(notes, "TLS -> HSTS prerequisite: resolve TLS certificate and protocol findings before enforcing long-lived HSTS.")
+			notes = append(notes, "TLS -> HSTS prerequisite: resolve TLS certificate and protocol findings before enforcing long-lived HSTS."+stillOpen(openTLS))
 		}
 		if hasSPFOrDKIM && hasDMARC {
-			notes = append(notes, "Email auth staging: align SPF and DKIM before tightening DMARC policy to p=quarantine or p=reject.")
+			notes = append(notes, "Email auth staging: align SPF and DKIM before tightening DMARC policy to p=quarantine or p=reject."+stillOpen(openSPFOrDKIM))
 		}
 		if hasCertDiff {
-			notes = append(notes, "Origin consistency: synchronize certificates across all resolved IPs before renewing.")
+			notes = append(notes, "Origin consistency: synchronize certificates across all resolved IPs before renewing."+stillOpen(openCertDiff))
 		}
 
 		phase := func(f findings.Finding) int {
@@ -160,10 +176,16 @@ func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.F
 				note = "Prerequisite before enabling HSTS"
 			case hasTLS && hasHSTSOrCookie && phase(f) == 3:
 				note = "Apply after TLS prerequisite"
+				if openTLS {
+					note += " (part of it is accepted but still open)"
+				}
 			case hasSPFOrDKIM && hasDMARC && (f.CheckID == "email.spf" || f.CheckID == "email.dkim"):
 				note = "Prerequisite before strict DMARC"
 			case hasSPFOrDKIM && hasDMARC && f.CheckID == "email.dmarc":
 				note = "Enforce after SPF and DKIM align"
+				if openSPFOrDKIM {
+					note += " (part of it is accepted but still open)"
+				}
 			}
 			steps[i] = Step{Order: i + 1, Finding: f, Note: note}
 		}

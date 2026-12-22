@@ -186,7 +186,7 @@ func TestAuditWithExceptions(t *testing.T) // end to end on a host snapshot, as 
 // 2. copy each finding's fingerprint, check_id, asset, stable_key from report.json into exceptions.yaml: exit 0,
 //    output contains "accepted: N", report outcome is still "findings", ledger has "exception" records
 // 3. audit --no-exceptions: exit 5
-// 4. one extra entry that matches nothing: output contains "exception EX-9 matched no finding"
+// 4. one extra entry that matches nothing: output contains "exception EX-9 was not applied to any finding"
 ```
 
 - [ ] **Step 2: Run** `go test ./internal/engine ./internal/cli`. Expected: FAIL.

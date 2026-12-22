@@ -44,9 +44,22 @@ type groupView struct {
 type view struct {
 	Report       findings.Report
 	Groups       []groupView
-	Accepted     []findings.Finding
+	Accepted     []findingView
 	HasGapBanner bool
 	GapSummary   string
+}
+
+func evidenceRows(f findings.Finding) []evidenceRow {
+	er := make([]evidenceRow, len(f.Evidence))
+	for i, ev := range f.Evidence {
+		kvs := make([]kvRow, 0, len(ev.Data))
+		for k, v := range ev.Data {
+			kvs = append(kvs, kvRow{Key: k, Val: v})
+		}
+		slices.SortFunc(kvs, func(a, b kvRow) int { return cmp.Compare(a.Key, b.Key) })
+		er[i] = evidenceRow{Type: ev.Type, Fields: kvs}
+	}
+	return er
 }
 
 func buildView(rep findings.Report) view {
@@ -55,18 +68,14 @@ func buildView(rep findings.Report) view {
 	for i, g := range groups {
 		sv := make([]findingView, len(g.Steps))
 		for j, st := range g.Steps {
-			er := make([]evidenceRow, len(st.Finding.Evidence))
-			for k, ev := range st.Finding.Evidence {
-				kvs := make([]kvRow, 0, len(ev.Data))
-				for fk, fv := range ev.Data {
-					kvs = append(kvs, kvRow{Key: fk, Val: fv})
-				}
-				slices.SortFunc(kvs, func(a, b kvRow) int { return cmp.Compare(a.Key, b.Key) })
-				er[k] = evidenceRow{Type: ev.Type, Fields: kvs}
-			}
-			sv[j] = findingView{Order: st.Order, Note: st.Note, F: st.Finding, EvidenceRows: er}
+			sv[j] = findingView{Order: st.Order, Note: st.Note, F: st.Finding, EvidenceRows: evidenceRows(st.Finding)}
 		}
 		gv[i] = groupView{ActionGroup: g, StepViews: sv}
+	}
+
+	av := make([]findingView, len(accepted))
+	for i, f := range accepted {
+		av[i] = findingView{F: f, EvidenceRows: evidenceRows(f)}
 	}
 
 	var gap []string
@@ -88,7 +97,7 @@ func buildView(rep findings.Report) view {
 	return view{
 		Report:       rep,
 		Groups:       gv,
-		Accepted:     accepted,
+		Accepted:     av,
 		HasGapBanner: len(gap) > 0,
 		GapSummary:   strings.Join(gap, " | "),
 	}
@@ -110,7 +119,20 @@ func safeURL(raw string) string {
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"safeURL": safeURL,
 	"join":    strings.Join,
-}).Parse(`<!DOCTYPE html>
+}).Parse(`{{define "body"}}
+      <p><strong>Impact:</strong> {{.F.Impact}}</p>
+      <p><strong>Remediation:</strong> {{.F.Remediation.General}}</p>
+      {{if .F.Remediation.PlatformSpecific}}<ul>{{range .F.Remediation.PlatformSpecific}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+      {{if .F.Verification}}<p><strong>Verify:</strong> {{.F.Verification}}</p>{{end}}
+      {{if .EvidenceRows}}
+      <details><summary class="muted">Redacted Evidence ({{len .EvidenceRows}})</summary>
+        <ul>{{range .EvidenceRows}}<li><code>{{.Type}}</code>: {{range .Fields}}<code>{{.Key}}={{.Val}}</code> {{end}}</li>{{end}}</ul>
+      </details>
+      {{end}}
+      {{if .F.References}}
+      <p class="muted">References: {{range .F.References}}{{$u := safeURL .}}{{if $u}}<a href="{{$u}}" rel="noreferrer noopener">{{.}}</a> {{else}}<code>{{.}}</code> {{end}}{{end}}</p>
+      {{end}}
+{{end}}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -158,18 +180,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
     {{range .StepViews}}
     <div style="margin-top:0.75rem; padding-top:0.65rem; border-top:1px solid var(--border);">
       <p><strong>Step {{.Order}}:</strong> <span class="badge sev-{{.F.Severity}}">{{.F.Severity}}</span> <strong>{{.F.Title}}</strong> <span class="muted">({{.F.CheckID}} / {{.F.ID}} / confidence {{.F.Confidence}})</span>{{if .Note}} &mdash; <em>{{.Note}}</em>{{end}}</p>
-      <p><strong>Impact:</strong> {{.F.Impact}}</p>
-      <p><strong>Remediation:</strong> {{.F.Remediation.General}}</p>
-      {{if .F.Remediation.PlatformSpecific}}<ul>{{range .F.Remediation.PlatformSpecific}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
-      {{if .F.Verification}}<p><strong>Verify:</strong> {{.F.Verification}}</p>{{end}}
-      {{if .EvidenceRows}}
-      <details><summary class="muted">Redacted Evidence ({{len .EvidenceRows}})</summary>
-        <ul>{{range .EvidenceRows}}<li><code>{{.Type}}</code>: {{range .Fields}}<code>{{.Key}}={{.Val}}</code> {{end}}</li>{{end}}</ul>
-      </details>
-      {{end}}
-      {{if .F.References}}
-      <p class="muted">References: {{range .F.References}}{{$u := safeURL .}}{{if $u}}<a href="{{$u}}" rel="noreferrer noopener">{{.}}</a> {{else}}<code>{{.}}</code> {{end}}{{end}}</p>
-      {{end}}
+      {{template "body" .}}
     </div>
     {{end}}
     {{if .Discovered}}
@@ -183,14 +194,16 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 <section class="card">
   <h2>Accepted ({{len .Accepted}})</h2>
   <p class="muted">Covered by a finding exception. Still present; not part of the remediation order.</p>
-  <table>
-    <thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th><th>Exception</th><th>Approved by</th><th>Reference</th><th>Not after</th></tr></thead>
-    <tbody>
-    {{range .Accepted}}
-      <tr><td>{{.Severity}}</td><td><code>{{.Asset.Name}}</code></td><td><code>{{.CheckID}}</code></td><td>{{.Title}}</td><td><code>{{.Acceptance.ExceptionID}}</code></td><td>{{.Acceptance.ApprovedBy}}</td><td>{{.Acceptance.Reference}}</td><td>{{.Acceptance.NotAfter}}</td></tr>
-    {{end}}
-    </tbody>
-  </table>
+  {{range .Accepted}}
+  <article class="card">
+    <p><span class="badge sev-{{.F.Severity}}">{{.F.Severity}}</span> <strong>{{.F.Title}}</strong> [{{.F.Asset.Kind}}] <code>{{.F.Asset.Name}}</code></p>
+    <p class="muted">{{.F.CheckID}} / {{.F.ID}} / key <code>{{.F.Key}}</code> / confidence {{.F.Confidence}}</p>
+    <p>Exception <code>{{.F.Acceptance.ExceptionID}}</code> &middot; approved by {{.F.Acceptance.ApprovedBy}} &middot; reference {{.F.Acceptance.Reference}} &middot; not after {{.F.Acceptance.NotAfter}}</p>
+    <details><summary class="muted">Impact, remediation and evidence</summary>
+      {{template "body" .}}
+    </details>
+  </article>
+  {{end}}
 </section>
 {{end}}
 

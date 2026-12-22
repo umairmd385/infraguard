@@ -276,6 +276,11 @@ func TestHTMLListsAcceptedSeparately(t *testing.T) {
 	rep.Digests["exceptions"] = strings.Repeat("2", 64)
 	live := makeFinding(t, "email.spf", "spf-missing", "low", "SPF missing", "No sender policy.", "Publish SPF.", nil, nil, nil)
 	accepted := makeFinding(t, "email.dmarc", "dmarc-none", "high", "DMARC p=none", "Spoofing.", "Tighten DMARC.", nil, nil, nil)
+	ev, err := findings.NewEvidence("dns_record", map[string]string{"name": "example.com", "value": "<i>record</i>"}, rep.Start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted.Evidence = []findings.Evidence{ev}
 	accepted.Acceptance = &findings.Acceptance{ExceptionID: "EX-7", NotAfter: "2027-01-01T00:00:00Z", ApprovedBy: "<b>lead</b>", Reference: "T-1"}
 	rep.Checks = rep.Checks[:3]
 	rep.Coverage = findings.Coverage{Status: "sufficient", Conclusive: 3, Applicable: 3, Ratio: 1}
@@ -283,7 +288,8 @@ func TestHTMLListsAcceptedSeparately(t *testing.T) {
 
 	groups, set := Correlate(rep)
 	if len(groups) != 1 || len(groups[0].Steps) != 1 || groups[0].Steps[0].Finding.ID != live.ID ||
-		groups[0].HighestSev != "low" || len(groups[0].Notes) != 0 {
+		groups[0].HighestSev != "low" || len(groups[0].Notes) != 1 ||
+		!strings.Contains(groups[0].Notes[0], "Email auth staging") {
 		t.Fatalf("accepted finding must stay out of the action groups: %+v", groups)
 	}
 	if len(set) != 1 || set[0].ID != accepted.ID {
@@ -299,7 +305,9 @@ func TestHTMLListsAcceptedSeparately(t *testing.T) {
 		return playbooks, section
 	}
 	playbooks, section := render()
-	for _, want := range []string{"DMARC p=none", "EX-7", "&lt;b&gt;lead&lt;/b&gt;", "2027-01-01T00:00:00Z", "T-1"} {
+	for _, want := range []string{"DMARC p=none", "EX-7", "&lt;b&gt;lead&lt;/b&gt;", "2027-01-01T00:00:00Z", "T-1",
+		accepted.ID, "dmarc-none", "confidence high", "Spoofing.", "Tighten DMARC.", "nginx: add_header",
+		"&lt;i&gt;record&lt;/i&gt;", "Re-run infraguard audit."} {
 		if !strings.Contains(section, want) {
 			t.Errorf("Accepted section missing %q", want)
 		}
@@ -316,5 +324,49 @@ func TestHTMLListsAcceptedSeparately(t *testing.T) {
 	playbooks, _ = render()
 	if strings.Contains(playbooks, "No findings recorded") {
 		t.Error("page claims no findings while one is accepted")
+	}
+}
+
+// Accepting a risk does not satisfy a remediation prerequisite.
+func TestAcceptedPrerequisiteStillWarns(t *testing.T) {
+	mk := func(checkID, key string) findings.Finding {
+		return makeFinding(t, checkID, key, "medium", key, "I.", "Fix.", nil, nil, nil)
+	}
+	accept := func(f findings.Finding) findings.Finding {
+		f.Acceptance = &findings.Acceptance{ExceptionID: "EX-1"}
+		return f
+	}
+	cases := []struct {
+		name, note, stepNote string
+		prereq, live         findings.Finding
+	}{
+		{"tls", "TLS -> HSTS", "Apply after TLS prerequisite", mk("tls.certificate", "cert-expired"), mk("http.response", "hsts-missing")},
+		{"spf", "Email auth staging", "Enforce after SPF and DKIM align", mk("email.spf", "spf-missing"), mk("email.dmarc", "dmarc-none")},
+		{"dkim", "Email auth staging", "Enforce after SPF and DKIM align", mk("email.dkim", "dkim-missing"), mk("email.dmarc", "dmarc-none")},
+		{"cert", "Origin consistency", "", mk("tls.certificate", "cert-differs-by-address"), mk("http.response", "server-banner")},
+	}
+	const open = "accepted but still open"
+	for _, tc := range cases {
+		for _, accepted := range []bool{false, true} {
+			prereq := tc.prereq
+			if accepted {
+				prereq = accept(prereq)
+			}
+			groups, _ := Correlate(findings.Report{Findings: []findings.Finding{prereq, tc.live}})
+			if len(groups) != 1 {
+				t.Fatalf("%s: %+v", tc.name, groups)
+			}
+			notes := strings.Join(groups[0].Notes, "\n")
+			if !strings.Contains(notes, tc.note) || strings.Contains(notes, open) != accepted {
+				t.Errorf("%s accepted=%t: notes %q", tc.name, accepted, notes)
+			}
+			if tc.stepNote == "" {
+				continue
+			}
+			last := groups[0].Steps[len(groups[0].Steps)-1]
+			if last.Finding.ID != tc.live.ID || !strings.Contains(last.Note, tc.stepNote) || strings.Contains(last.Note, open) != accepted {
+				t.Errorf("%s accepted=%t: step %q", tc.name, accepted, last.Note)
+			}
+		}
 	}
 }
