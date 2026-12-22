@@ -2,6 +2,7 @@ package findings
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,23 @@ const (
 // eligibleChecks are the check ID prefixes whose stable keys name one problem.
 // Anything else (active.*, repo.*, passive.*) could cover a new one silently.
 var eligibleChecks = []string{"aws.", "k8s.", "host.", "dns.", "email.", "tls.", "http."}
+
+// bundledKeys are stable keys, without any "#" or ":" suffix, of findings that
+// list several items: accepting one would silently accept items added later.
+var bundledKeys = []string{
+	"cookie-no-secure", "cookie-no-httponly", "cookie-no-samesite", "csp-unsafe",
+	"disclosure-server-version", "disclosure-debug",
+	"spf-broad-range", "mx-target-is-ip",
+	"caa-unknown-critical", "soa-timers",
+}
+
+var exceptionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func bundledKey(key string) bool {
+	key, _, _ = strings.Cut(key, "#")
+	key, _, _ = strings.Cut(key, ":")
+	return slices.Contains(bundledKeys, key)
+}
 
 // Exception is one approved acceptance of one finding.
 type Exception struct {
@@ -53,14 +71,18 @@ func NewExceptionSet(list []Exception, activity string, at time.Time) (Exception
 		var problem string
 		_, duplicate := s.byFingerprint[e.Fingerprint]
 		switch {
-		case e.ID == "":
-			problem = "has no id"
+		case !exceptionID.MatchString(e.ID):
+			problem = "has an invalid id"
 		case ids[e.ID]:
 			problem = "repeats an id"
 		case duplicate:
 			problem = "repeats a fingerprint"
+		case e.Activity == "":
+			problem = "has no activity"
 		case !slices.ContainsFunc(eligibleChecks, func(p string) bool { return strings.HasPrefix(e.CheckID, p) }):
 			problem = "names a check that cannot be excepted"
+		case bundledKey(e.StableKey):
+			problem = "names a finding that covers a list of items, so it cannot be excepted"
 		case e.Fingerprint != Fingerprint(e.CheckID, e.AssetKind, e.Asset, e.StableKey):
 			problem = "has a fingerprint that does not match its check_id, asset_kind, asset and stable_key"
 		case !slices.Contains(severities, e.MaxSeverity):

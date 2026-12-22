@@ -3,6 +3,7 @@ package findings
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -195,5 +196,94 @@ func TestWarningsCoverExpiredRevokedAndExpiringWithin14Days(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestExceptionSetRefusesBundledKeys(t *testing.T) {
+	for checkID, keys := range map[string][]string{
+		"http.response": {"cookie-no-secure", "cookie-no-httponly", "cookie-no-samesite", "csp-unsafe",
+			"disclosure-server-version", "disclosure-debug", "cookie-no-secure#0123456789abcdef", "csp-unsafe:x"},
+		"email.spf": {"spf-broad-range"},
+		"email.mx":  {"mx-target-is-ip"},
+		"dns.caa":   {"caa-unknown-critical"},
+		"dns.zone":  {"soa-timers"},
+	} {
+		for _, key := range keys {
+			e := entry(accepted(t, "k", "critical"))
+			e.CheckID, e.AssetKind, e.Asset, e.StableKey = checkID, "domain", "example.com", key
+			e.Fingerprint = Fingerprint(e.CheckID, e.AssetKind, e.Asset, e.StableKey)
+			if _, err := NewExceptionSet([]Exception{e}, "baseline", exceptionAt); err == nil {
+				t.Errorf("%s %s: accepted", checkID, key)
+			}
+		}
+	}
+}
+
+func TestExceptionSetChecksIDAndActivity(t *testing.T) {
+	f := accepted(t, "k", "critical")
+	for _, id := range []string{"-EX", ".EX", "EX 1", "EX/1", "EX-1\n", "é", strings.Repeat("a", 65)} {
+		e := entry(f)
+		e.ID = id
+		if _, err := NewExceptionSet([]Exception{e}, "kubernetes", exceptionAt); err == nil {
+			t.Errorf("id %q: accepted", id)
+		}
+	}
+	for _, id := range []string{"a", "9._-Z", strings.Repeat("a", 64)} {
+		e := entry(f)
+		e.ID = id
+		exceptionSet(t, "kubernetes", e)
+	}
+	e := entry(f)
+	e.Activity = ""
+	if _, err := NewExceptionSet([]Exception{e}, "kubernetes", exceptionAt); err == nil {
+		t.Error("empty activity: accepted")
+	}
+}
+
+func TestExceptionBoundsThatStillAccept(t *testing.T) {
+	medium := accepted(t, "k", "medium")
+	e := entry(medium)
+	e.MaxSeverity = "high"
+	if exceptionSet(t, "kubernetes", e).Accept(medium).Acceptance == nil {
+		t.Error("max high did not accept a medium finding")
+	}
+	e = entry(medium)
+	e.NotBefore = exceptionAt
+	if exceptionSet(t, "kubernetes", e).Accept(medium).Acceptance == nil {
+		t.Error("run time equal to not_before: not accepted")
+	}
+}
+
+func TestExpiryWarningBoundaryIsExactly14Days(t *testing.T) {
+	for after, want := range map[time.Duration]int{ExceptionWarnWindow: 1, ExceptionWarnWindow + time.Second: 0} {
+		e := entry(accepted(t, "k", "critical"))
+		e.NotAfter = exceptionAt.Add(after)
+		if got := exceptionSet(t, "kubernetes", e).Warnings(); len(got) != want {
+			t.Errorf("expiry in %v: warnings %q, want %d", after, got, want)
+		}
+	}
+}
+
+func TestEveryEligiblePrefixCanBeAccepted(t *testing.T) {
+	for checkID, asset := range map[string]Asset{
+		"aws.iam":         {Kind: "aws_account", Name: "123456789012"},
+		"k8s.rbac":        {Kind: "k8s_cluster", Name: "stage-cluster"},
+		"host.ssh":        {Kind: "host", Name: "web-1"},
+		"dns.zone":        {Kind: "domain", Name: "example.com"},
+		"email.spf":       {Kind: "domain", Name: "example.com"},
+		"tls.certificate": {Kind: "domain", Name: "example.com"},
+		"http.response":   {Kind: "domain", Name: "example.com"},
+	} {
+		f, err := New(Input{
+			CheckID: checkID, CheckVersion: "1", Key: "k", Asset: asset,
+			State: Fail, Severity: "low", Confidence: "high",
+			Title: "t", Remediation: Remediation{General: "r"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exceptionSet(t, "kubernetes", entry(f)).Accept(f).Acceptance == nil {
+			t.Errorf("%s: not accepted", checkID)
+		}
 	}
 }
