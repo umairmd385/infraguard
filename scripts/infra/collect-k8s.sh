@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only Kubernetes cluster posture snapshot collector matching M8 K8sSnapshot schema.
-# Reads only the 7 allowlisted resources in internal/infra/k8s_readonly_clusterrole.yaml
+# Reads only the allowlisted resources in internal/infra/k8s_readonly_clusterrole.yaml
 # and aggregates identical controller replicas (DaemonSet/Deployment/StatefulSet/Job) so
 # bounded audit reports retain maximum unique workload signal.
 set -euo pipefail
@@ -13,7 +13,7 @@ import datetime, json, os, re, subprocess, sys
 
 out_path = sys.argv[1]
 
-def kget(res, all_ns=True):
+def kget(res, all_ns=True, stderr=None):
     cmd = ["kubectl"]
     # Every read names the same context, even if the current one is switched.
     if os.environ.get("INFRAGUARD_KUBE_CONTEXT"):
@@ -22,8 +22,22 @@ def kget(res, all_ns=True):
     if all_ns:
         cmd.append("-A")
     cmd.extend(["-o", "json"])
-    raw = subprocess.check_output(cmd)
+    raw = subprocess.check_output(cmd, stderr=stderr)
     return json.loads(raw).get("items", [])
+
+incomplete = []
+
+def optional(section, res, crd=False):
+    """Items, [] when the CRD is not installed, or None (section incomplete)."""
+    try:
+        return kget(res, True, subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        err = (exc.stderr or b"").decode(errors="replace")
+        if crd and "doesn't have a resource type" in err:
+            return []
+        sys.stderr.write(f"WARNING: {res} not read: {err}")
+        incomplete.append(section)
+        return None
 
 namespaces = kget("namespaces", False)
 pods = kget("pods", True)
@@ -98,6 +112,7 @@ for p in pods:
         for port in (c.get("ports") or [])
     )
 
+    sa_name = spec.get("serviceAccountName") or "default"
     gkey = (ns, okind, oname)
     cur = grouped.get(gkey)
     if cur is None:
@@ -115,9 +130,11 @@ for p in pods:
             "automount_sa_token": automount,
             "writable_rootfs": writable_rootfs,
             "exposed_ai_port": exposed_ai,
+            "service_account_names": [sa_name],
         }
     else:
         cur["replicas"] += 1
+        cur["service_account_names"] = sorted(set(cur["service_account_names"]) | {sa_name})
         cur["privileged"] = cur["privileged"] or privileged
         cur["host_namespace"] = cur["host_namespace"] or host_ns
         cur["run_as_non_root"] = cur["run_as_non_root"] and run_as_non_root
@@ -187,16 +204,133 @@ for np in netpols:
     ns = np["metadata"].get("namespace", "default")
     np_counts[ns] = np_counts.get(ns, 0) + 1
 
+def ref(obj):
+    meta = obj.get("metadata", {})
+    return {"namespace": meta.get("namespace", "default"), "name": meta.get("name", "")}
+
+def only(obj, wanted):
+    """Keeps the annotations the evaluator reads; others may hold anything."""
+    return {k: v for k, v in sorted((obj.get("metadata", {}).get("annotations") or {}).items()) if wanted(k)}
+
+INGRESS_ANNOTATIONS = ("kubernetes.io/ingress.class", "kubernetes.io/ingress.allow-http",
+                       "traefik.ingress.kubernetes.io/router.entrypoints",
+                       "nginx.ingress.kubernetes.io/ssl-redirect", "nginx.ingress.kubernetes.io/force-ssl-redirect",
+                       "alb.ingress.kubernetes.io/listen-ports", "alb.ingress.kubernetes.io/ssl-redirect",
+                       "alb.ingress.kubernetes.io/actions.ssl-redirect", "alb.ingress.kubernetes.io/certificate-arn",
+                       "alb.ingress.kubernetes.io/scheme", "alb.ingress.kubernetes.io/group.name")
+SERVICE_ANNOTATIONS = ("service.beta.kubernetes.io/aws-load-balancer-scheme",
+                       "service.beta.kubernetes.io/aws-load-balancer-internal",
+                       "service.beta.kubernetes.io/aws-load-balancer-type",
+                       "service.beta.kubernetes.io/load-balancer-source-ranges",
+                       "service.beta.kubernetes.io/azure-load-balancer-internal",
+                       "networking.gke.io/load-balancer-type", "cloud.google.com/load-balancer-type")
+
+extra = {}
+
+# Secrets are never read; a ServiceAccount's role annotation is all that is kept.
+items = optional("service_accounts", "serviceaccounts")
+if items is not None:
+    extra["service_accounts"] = []
+    for sa in items:
+        arn = (sa.get("metadata", {}).get("annotations") or {}).get("eks.amazonaws.com/role-arn")
+        if arn:
+            extra["service_accounts"].append(dict(ref(sa), role_arn=arn))
+
+items = optional("services", "services")
+if items is not None:
+    extra["services"] = []
+    for svc in items:
+        spec = svc.get("spec", {})
+        selector = spec.get("selector") or {}
+        r = ref(svc)
+        images = sorted({
+            c["image"]
+            for p in pods
+            if selector and p.get("metadata", {}).get("namespace", "default") == r["namespace"]
+            and selector.items() <= (p["metadata"].get("labels") or {}).items()
+            for c in p.get("spec", {}).get("containers") or []
+            if c.get("image")
+        })
+        extra["services"].append(dict(
+            r, type=spec.get("type", "ClusterIP"), load_balancer_class=spec.get("loadBalancerClass", ""),
+            source_ranges=spec.get("loadBalancerSourceRanges") or [],
+            annotations=only(svc, lambda k: k in SERVICE_ANNOTATIONS), images=images))
+
+items = optional("ingresses", "ingresses.networking.k8s.io")
+if items is not None:
+    extra["ingresses"] = []
+    for ing in items:
+        spec = ing.get("spec", {})
+        annotations = only(ing, lambda k: k in INGRESS_ANNOTATIONS)
+        backends = [spec.get("defaultBackend") or {}]
+        for rule in spec.get("rules") or []:
+            backends += [p.get("backend") or {} for p in (rule.get("http") or {}).get("paths") or []]
+        extra["ingresses"].append(dict(
+            ref(ing), tls=bool(spec.get("tls")), annotations=annotations,
+            backends=sorted({b["service"]["name"] for b in backends if (b.get("service") or {}).get("name")}),
+            **{"class": spec.get("ingressClassName") or annotations.get("kubernetes.io/ingress.class", "")}))
+
+items = optional("gateways", "gateways.gateway.networking.k8s.io", crd=True)
+if items is not None:
+    extra["gateways"] = []
+    for g in items:
+        spec = g.get("spec", {})
+        annotations = dict((spec.get("infrastructure") or {}).get("annotations") or {},
+                           **(g.get("metadata", {}).get("annotations") or {}))
+        extra["gateways"].append(dict(
+            ref(g), **{"class": spec.get("gatewayClassName", "")},
+            annotations={k: v for k, v in sorted(annotations.items()) if k in SERVICE_ANNOTATIONS},
+            listeners=[{"name": l.get("name", ""), "protocol": l.get("protocol", ""), "port": l.get("port", 0)}
+                       for l in spec.get("listeners") or []]))
+
+def redirects_https(rule):
+    return any(f.get("type") == "RequestRedirect" and (f.get("requestRedirect") or {}).get("scheme") == "https"
+               for f in rule.get("filters") or [])
+
+items = optional("http_routes", "httproutes.gateway.networking.k8s.io", crd=True)
+if items is not None:
+    extra["http_routes"] = []
+    for route in items:
+        spec = route.get("spec", {})
+        r = ref(route)
+        rules = spec.get("rules") or []
+        parents = []
+        for p in spec.get("parentRefs") or []:
+            if p.get("kind", "Gateway") != "Gateway":
+                continue
+            parent = {"name": p.get("name", "")}
+            for src, dst in (("namespace", "namespace"), ("sectionName", "section_name"), ("port", "port")):
+                if p.get(src):
+                    parent[dst] = p[src]
+            parents.append(parent)
+        backends = sorted({
+            (b.get("namespace") or r["namespace"], b["name"])
+            for rule in rules for b in rule.get("backendRefs") or []
+            if b.get("kind", "Service") == "Service" and b.get("name")
+        })
+        extra["http_routes"].append(dict(
+            r, parents=parents, https_redirect=bool(rules) and all(redirects_https(x) for x in rules),
+            backends=[{"namespace": n, "name": s} for n, s in backends]))
+
 metadata = {"exported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 # The name this cluster has in scope.clusters; kubectl context names differ.
 if os.environ.get("INFRAGUARD_CLUSTER"):
     metadata["target"] = os.environ["INFRAGUARD_CLUSTER"]
 
+if incomplete:
+    metadata["incomplete"] = incomplete
+
 snap = {
     "metadata": metadata,
+    "namespaces": [
+        {"name": n["metadata"]["name"],
+         "pod_security_enforce": (n["metadata"].get("labels") or {}).get("pod-security.kubernetes.io/enforce", "")}
+        for n in namespaces
+    ],
     "workloads": workloads,
     "rbac_bindings": rbac_bindings,
     "network_policies": [{"namespace": ns, "policy_count": c} for ns, c in sorted(np_counts.items())],
+    **extra,
 }
 
 parent = os.path.dirname(os.path.abspath(out_path))

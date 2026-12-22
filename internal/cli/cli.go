@@ -19,6 +19,8 @@ import (
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/sandbox"
+	infrascripts "github.com/umairmd385/infraguard/scripts/infra"
 )
 
 // Exit codes used by this build.
@@ -47,9 +49,14 @@ type Env struct {
 	Hostname   func() (string, error)
 	HasDocker  func() bool
 	Executable func() (string, error) // the binary run.sh calls by default
+	// Geteuid, Scanners and ScannerDirs are nil outside tests: the process's
+	// own UID, the embedded manifest and the usual binary directories.
+	Geteuid     func() int
+	Scanners    func() (sandbox.Manifest, error)
+	ScannerDirs []string
 }
 
-const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
+const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | help"
 
 // command is a parsed command line.
 type command struct {
@@ -66,7 +73,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -108,7 +115,7 @@ func parse(args []string) (command, bool) {
 		d, rid, v, ok := parseAnchorFlags(args[1:])
 		c.dir, c.runID, c.verify = d, rid, v
 		return c, ok
-	case "version", "doctor":
+	case "version", "doctor", "discover-script":
 		return c, len(args) == 1
 	case "help", "--help", "-h":
 		if len(args) == 1 {
@@ -197,7 +204,7 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("refusing to report: %s", err)
 			return ExitUnmet
 		}
-		return runReport(c.input, output.Document(stdout), diag)
+		return runReport(c.input, c.format, output.Document(stdout), diag)
 	case "correlate":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to correlate: %s", err)
@@ -226,6 +233,8 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		return runAnchor(c.dir, c.runID, c.verify, output.Document(stdout), diag)
 	case "version":
 		version(out)
+	case "discover-script":
+		return discoverScript(output.Document(stdout), diag)
 	case "doctor":
 		return doctor(out, env)
 	default:
@@ -420,6 +429,20 @@ func plan(out *output.Sink, s *authz.Run) {
 	}
 }
 
+// discoverScript prints the embedded discovery script for the user to read or
+// to pipe to bash. The binary runs nothing.
+func discoverScript(stdout io.Writer, diag *output.Sink) int {
+	script, err := infrascripts.Collectors.ReadFile("discover.sh")
+	if err == nil {
+		_, err = stdout.Write(script)
+	}
+	if err != nil {
+		diag.Line("internal error: output could not be written")
+		return ExitInternal
+	}
+	return ExitOK
+}
+
 func version(out *output.Sink) {
 	revision, modified := "unknown", ""
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -445,11 +468,47 @@ func doctor(out *output.Sink, env Env) int {
 		}
 		out.Line("%-4s %s: %s", status, r.Name, r.Detail)
 	}
-	out.Line("external dependencies: none declared, none executed")
-	out.Line("scope: probes ran in a temporary directory only")
+	scanners := doctorScanners(out, env)
+	out.Line("scope: probes ran in a temporary directory only; no scanner was executed")
 	out.Line("not qualified by doctor: report output filesystem (checked when a run is created), scanner sandbox (M3-S)")
-	if !platform.Passed(results) {
+	if !platform.Passed(results) || !scanners {
 		return ExitUnmet
 	}
 	return ExitOK
+}
+
+// doctorScanners verifies the binary of every manifest entry without running
+// it, and reports false if an enabled one fails.
+func doctorScanners(out *output.Sink, env Env) bool {
+	load := env.Scanners
+	if load == nil {
+		load = sandbox.EmbeddedManifest
+	}
+	m, err := load()
+	if err != nil {
+		out.Line("FAIL scanner manifest: %s", err)
+		return false
+	}
+	health := sandbox.Inspect(m, env.ScannerDirs)
+	switch {
+	case len(m.Entries) == 0:
+		out.Line("scanners: the embedded manifest is empty; no external scanner can run in this build")
+	case len(health) == 0:
+		out.Line("scanners: the manifest has no entry for this platform")
+	}
+	passed := true
+	for _, h := range health {
+		status, note := "ok", ""
+		switch {
+		case !h.Entry.Enabled:
+			status, note = "off", " (disabled)"
+		case h.Status != "ok":
+			status, passed = "FAIL", false
+		}
+		if h.Detail != "" {
+			note += ": " + h.Detail
+		}
+		out.Line("%-4s scanner %s %s: %s%s", status, h.Entry.Name, h.Entry.Version, h.Status, note)
+	}
+	return passed
 }

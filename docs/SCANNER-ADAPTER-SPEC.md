@@ -4,11 +4,18 @@
 external scanner runs. Native Shodan and Censys clients do not need a binary. No
 qualification run or independent review is recorded. **Not met in code**, to be fixed
 before any manifest entry is added:
-- Preflight has no canary.
 - Nuclei and ZAP are switched off (no template allowlist; ZAP's quick scan is not passive). Both
   need those before they can be turned on.
-- Gitleaks is run without options that ignore the repository's own `.gitleaks.toml` or
-  `.gitleaksignore`.
+
+**Canary:** before the first scanner of a run starts, probes inside a sandbox must fail to write
+to the read-only trees and to reach a listener on the host's loopback; otherwise no scanner
+starts. It runs in the runner, not in the adapter's `Preflight`, and builds only the no-egress
+profile: the egress-proxy profile of active scanners is not probed.
+
+**Gitleaks:** it is given its own configuration (built-in rules only) and ignore path, and
+`gitleaks:allow` comments are ignored. A `.gitleaksignore` at the top of the tree is masked with
+an empty file; if it is not a regular file, the check is `SKIPPED repository_ignore_file`. This
+has been checked against the Gitleaks source and fake binaries only, not a real Gitleaks.
 
 Status: Accepted at M0 (2026-12-04). Boundary and qualification: ADR-0003. **No external program
 runs before its sandbox class is qualified (M3-S offline and passive; M4-S active).**

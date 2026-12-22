@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/umairmd385/infraguard/internal/findings"
 )
@@ -22,7 +24,10 @@ type AWSSnapshot struct {
 		Principal string `json:"principal"`
 		Action    string `json:"action"`
 	} `json:"iam_escalation_paths,omitempty"`
-	EC2Instances []struct {
+	// IAMAdminRoles names roles with administrator access, service-linked
+	// ones excepted. Older snapshots lack it.
+	IAMAdminRoles []string `json:"iam_admin_roles,omitempty"`
+	EC2Instances  []struct {
 		ID            string `json:"id"`
 		IMDSv1Enabled bool   `json:"imdsv1_enabled"`
 		PublicIP      bool   `json:"public_ip,omitempty"`
@@ -62,6 +67,26 @@ func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
 		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	return s, nil
+}
+
+// Roles of IAM Identity Center are managed by AWS, so administrator access on
+// one is no finding. The check notes them for correlate.
+const ssoReservedPrefix = "AWSReservedSSO_"
+
+// AdminRoleObservation prefixes the observation of such a role.
+const AdminRoleObservation = "iam-admin-role:"
+
+var observableRole = regexp.MustCompile(`^AWSReservedSSO_[A-Za-z0-9_.-]{1,93}$`)
+
+// observeSSOAdmins notes what fits: a role whose name an observation cannot
+// carry, or one beyond the limit, is left out.
+func observeSSOAdmins(c *findings.Check, roles []string) {
+	for _, role := range roles {
+		o := findings.Observation{ID: AdminRoleObservation + role, Status: findings.Observed}
+		if observableRole.MatchString(role) && len(c.Observations) < findings.MaxObservations && !slices.Contains(c.Observations, o) {
+			c.Observations = append(c.Observations, o)
+		}
+	}
 }
 
 // EvaluateAWS produces deterministic findings for selected M7 AWS modules.
@@ -134,10 +159,28 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
+		// An admin role is normally intended: it is listed so that correlate can
+		// link it to a workload that assumes it.
+		for _, role := range snap.IAMAdminRoles {
+			if strings.HasPrefix(role, ssoReservedPrefix) {
+				continue
+			}
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.iam", CheckVersion: "1", Key: "iam-admin-role:" + role, Asset: asset,
+				State: findings.Warning, Severity: "info", Confidence: "high",
+				Title:        "IAM role " + role + " has administrator access",
+				Impact:       "Whatever can assume this role controls the account.",
+				Verification: "Review the trust policy and attached policies of role " + role + ".",
+				Remediation:  findings.Remediation{General: "Confirm that every principal trusted by this role needs administrator access."},
+			}); err == nil {
+				mf = append(mf, f)
+			}
+		}
 		addCheck("aws.iam", map[string]bool{
 			"root_mfa_enabled": snap.RootMFAEnabled != nil, "root_access_keys_active": snap.RootAccessKeysActive != nil,
 			"iam_users": snap.IAMUsers != nil, "iam_escalation_paths": true,
 		}, mf)
+		observeSSOAdmins(&checks[len(checks)-1], snap.IAMAdminRoles)
 	}
 
 	if slices.Contains(modules, "aws-s3") {

@@ -50,7 +50,7 @@ func TestSandboxCannotRegainWriteAccess(t *testing.T) {
 	in, repo := hardenDirs(t, base)
 	for _, action := range []string{"caps", "remount", "nested"} {
 		t.Run(action, func(t *testing.T) {
-			res, err := Runner{}.Run(context.Background(), Spec{
+			res, err := testRunner().Run(context.Background(), Spec{
 				Entry: entry, HostPath: binPath, DataArgs: []string{action},
 				InputDir: in, RepoDir: repo, Timeout: 15 * time.Second,
 			})
@@ -66,7 +66,7 @@ func TestSandboxProcessLimitEnforced(t *testing.T) {
 	binPath, entry, _ := compileHostileProbe(t)
 	for _, limit := range []int{40, 100} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			res, err := Runner{}.Run(context.Background(), Spec{
+			res, err := testRunner().Run(context.Background(), Spec{
 				Entry: entry, HostPath: binPath, DataArgs: []string{"forks"},
 				Limits: Limits{Procs: limit}, Timeout: 15 * time.Second,
 			})
@@ -125,7 +125,7 @@ func TestSandboxBridgeTargetIsUnprivileged(t *testing.T) {
 	entry.Class = "active"
 	in, repo := hardenDirs(t, base)
 	sock, _ := stubProxy(t)
-	res, err := Runner{}.Run(context.Background(), Spec{
+	res, err := testRunner().Run(context.Background(), Spec{
 		Entry: entry, HostPath: binPath, DataArgs: []string{"bridge"}, RepoDir: repo, EgressSocket: sock,
 		EgressCapability: EgressCapability{
 			Transport: "http-connect-loopback", ProxyMechanism: "loopback-bridge",
@@ -180,7 +180,7 @@ func TestSandboxSubmountsAreReadOnly(t *testing.T) {
 		t.Fatalf("mount fixture: %v", err)
 	}
 	defer func() { _ = unix.Unmount(sub, unix.MNT_DETACH) }()
-	res, err := Runner{}.Run(context.Background(), Spec{
+	res, err := testRunner().Run(context.Background(), Spec{
 		Entry: entry, HostPath: binPath, DataArgs: []string{"submount"}, RepoDir: repo, Timeout: 15 * time.Second,
 	})
 	if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "submount-ok") {
@@ -208,7 +208,7 @@ func TestSandboxAllowsOnlyTheSocketFamiliesOfTheRun(t *testing.T) {
 		"bridge":      {sock, bridged, "socket=2 socket=10 families-ok"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Runner{}.Run(context.Background(), Spec{
+			res, err := testRunner().Run(context.Background(), Spec{
 				Entry: entry, HostPath: binPath, DataArgs: []string{"families"},
 				EgressSocket: c.sock, EgressCapability: c.cap, Timeout: 15 * time.Second,
 			})
@@ -272,7 +272,7 @@ func TestSandboxCannotReachASocketInItsInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			spec := spec
 			spec.EgressSocket, spec.EgressCapability = c.sock, c.cap
-			res, err := Runner{}.Run(context.Background(), spec)
+			res, err := testRunner().Run(context.Background(), spec)
 			if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "hostsock-ok") {
 				t.Errorf("err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
 			}
@@ -283,7 +283,7 @@ func TestSandboxCannotReachASocketInItsInput(t *testing.T) {
 		for _, dirs := range [][2]string{{in, ""}, {"", repo}} {
 			spec := spec
 			spec.EgressSocket, spec.InputDir, spec.RepoDir = sock, dirs[0], dirs[1]
-			if res, err := (Runner{}).Run(context.Background(), spec); !errors.Is(err, ErrInjection) || len(res.Stdout) != 0 {
+			if res, err := testRunner().Run(context.Background(), spec); !errors.Is(err, ErrInjection) || len(res.Stdout) != 0 {
 				t.Errorf("%q: err=%v exit=%d stderr=%s", dirs, err, res.ExitCode, res.Stderr)
 			}
 		}

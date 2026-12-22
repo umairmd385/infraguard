@@ -48,7 +48,7 @@ var commandDocs = []CommandDoc{
 			{Name: "--reference TEXT", Required: false, Description: "Ticket or change reference, for the grant."},
 			{Name: "--valid-days N", Required: false, Description: "How long the grant lasts, 1 to 90."},
 			{Name: "--dns-resolver ADDR", Required: false, Description: "Resolver for domain checks, IP or IP:port."},
-			{Name: "--project NAME", Required: false, Description: "Project name in the configuration. Default infraguard."},
+			{Name: "--project NAME", Required: false, Description: "Project name in the configuration. Default derived from the workspace directory name."},
 			{Name: "--environment NAME", Required: false, Description: "Environment name in the configuration. Default staging."},
 		},
 		Examples: []string{
@@ -100,16 +100,17 @@ var commandDocs = []CommandDoc{
 	},
 	{
 		Name:      "report",
-		Synopsis:  "infraguard report --input FILE --format html",
-		Summary:   "Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML to stdout.",
+		Synopsis:  "infraguard report --input FILE --format html|sarif",
+		Summary:   "Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML, or SARIF 2.1.0, to stdout. SARIF results are about assets, not files: each names its asset as a logical location and carries the placeholder file URI infraguard/<asset kind>/<asset> (escaped), because GitHub code scanning requires one. Accepted findings are marked suppressed; for an incomplete or aborted run the SARIF is still written and reports the run as unsuccessful, but a warning goes to stderr and the exit status is 4, because GitHub code scanning may treat results missing from it as fixed.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
 			{Name: "--input FILE", Required: true, Description: "Path to a published InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, or v1.4)."},
-			{Name: "--format FORMAT", Required: true, Description: "Output format. Must be html."},
+			{Name: "--format FORMAT", Required: true, Description: "Output format. html or sarif."},
 		},
 		Examples: []string{
 			"infraguard report --input reports/<run_id>/report.json --format html > report.html",
+			"infraguard report --input reports/<run_id>/report.json --format sarif > report.sarif",
 		},
 	},
 	{
@@ -187,7 +188,7 @@ var commandDocs = []CommandDoc{
 	{
 		Name:      "doctor",
 		Synopsis:  "infraguard doctor",
-		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing unverified programs.",
+		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Examples: []string{
@@ -202,6 +203,18 @@ var commandDocs = []CommandDoc{
 		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
 		Examples: []string{
 			"infraguard version",
+		},
+	},
+	{
+		Name:      "discover-script",
+		Synopsis:  "infraguard discover-script",
+		Summary:   "Print the read-only discovery script, which suggests an init command. InfraGuard runs nothing and writes no file; piped to bash, the script reads your kubectl context, AWS caller identity and host names, and resolves names.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard discover-script > discover.sh",
+			"infraguard discover-script | bash",
+			"infraguard discover-script | bash -s -- --no-resolve",
 		},
 	},
 	{

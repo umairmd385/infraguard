@@ -163,7 +163,8 @@ var accountWideAWSActions = []string{
 }
 
 var allowedK8sResources = []string{
-	"namespaces", "pods", "networkpolicies",
+	"namespaces", "pods", "networkpolicies", "services", "serviceaccounts",
+	"ingresses", "gateways", "httproutes",
 	"roles", "clusterroles", "rolebindings", "clusterrolebindings",
 }
 

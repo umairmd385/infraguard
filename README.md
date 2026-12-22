@@ -83,7 +83,7 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 | **Active network & web exposure** (**not yet usable**) | `active` (`public`, `private`) | `port-scan`, `service-detection`, `vuln-check`, `web-passive` | Designed for a sandbox behind a constrained egress proxy with grant port list and DNS TXT control proof; no scanner is enabled |
 | **Repository secrets** (**not yet usable**) | `repository` (`offline`) | `repo-secrets` | Designed for a read-only offline sandbox; no scanner is enabled |
 | **AWS posture** | `cloud` (`provider`) | `aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published least-privilege IAM policy; detects root/wildcard/PassRole escalation, IMDSv1, open admin & AI/vector ports (`11434`, `8000`, `6333`, `8888`, etc.) |
-| **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published `get`/`list` ClusterRole; checks privileged pods, `hostPath`, SA tokens, writable rootfs, RBAC, NetworkPolicies, and exposed AI ports |
+| **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published `get`/`list` ClusterRole; checks privileged pods, `hostPath`, SA tokens, writable rootfs, RBAC, NetworkPolicies, exposed AI ports, Pod Security Admission labels, IRSA roles, and external exposure (admin UIs, plain HTTP, open LoadBalancers) |
 | **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot ([collectors](#snapshot-collectors)) + read-only host path allowlist & freshness enforcement |
 | **Correlation, reporting & history** | Offline | `report` (HTML playbooks), `correlate` (cross-layer attack chains & chokepoints), `diff`, `history` | Reads verified reports and immutable ledgers only; flags indirect prompt-injection strings |
 | **Supply chain & release** | Offline | `sbom` (CycloneDX 1.5 + OSI license policy), `anchor` (`ig-anchor-1`), Ed25519 detached signatures | Go stdlib cryptography only; zero bundled cloud SDKs |
@@ -161,6 +161,14 @@ infraguard init
 ~/infraguard-workspace/run.sh
 ```
 
+To have the other targets suggested, run the read-only discovery script, review the `init` command it prints, and run that yourself:
+
+```bash
+infraguard discover-script | bash
+```
+
+It reads your current kubectl context, AWS caller identity and host names, and resolves names with your system resolver (`| bash -s -- --no-resolve` skips that).
+
 `init` works offline. It creates a private workspace (default `~/infraguard-workspace`), writes the configuration, copies in the read-only collectors and writes `run.sh`, which collects fresh snapshots and audits them. It never overwrites a file. The report paths are printed at the end of the run.
 
 Add other targets in the same command, using an empty `--dir`. Use `--web-domain` for API and web hosts that send no mail, and `--private-domain` with `--cidr` for internal hosts. Each workspace also gets an empty `exceptions.yaml` for findings you later decide to accept.
@@ -180,9 +188,12 @@ To look at the results:
 
 ```bash
 infraguard report --input ./reports/<profile>/<run_id>/report.json --format html > report.html
+infraguard report --input ./reports/<profile>/<run_id>/report.json --format sarif > report.sarif
 infraguard diff --previous <old>/report.json --current <new>/report.json
 infraguard history --dir ./reports/<profile>
 ```
+
+SARIF output has not been validated against the schema or uploaded to GitHub code scanning; see [limits](docs/LIMITATIONS.md#assessment--protocol-coverage).
 
 To write configuration by hand instead, start from [configs/example.yaml](configs/example.yaml) and [CONFIG-SPECIFICATION.md](docs/CONFIG-SPECIFICATION.md), then run `infraguard validate` and `infraguard plan`.
 
@@ -212,13 +223,14 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 | `validate --config FILE` | Validate YAML schema, scope, grants, and approval SHA-256 offline |
 | `plan --config FILE` | Print effective settings, target scope, checks, coverage set, and blockers |
 | `audit --config FILE [--no-exceptions]` | Execute authorized checks under guardrails and write tamper-evident JSON/HTML reports |
-| `report --input FILE --format html` | Render correlated findings and dependency-ordered remediation playbooks offline |
+| `report --input FILE --format html\|sarif` | Render correlated findings and remediation playbooks (HTML), or SARIF 2.1.0, offline |
 | `correlate --reports FILE[,FILE...]` | Synthesize cross-layer attack chains, remediation chokepoints, and prompt-injection warnings across reports |
 | `diff --previous FILE --current FILE` | Compare two verified runs conservatively (`text`, `json`, or `html`) |
 | `history --dir DIR` | Inspect and list verified run directories chronologically |
 | `sbom` | Emit a verified CycloneDX 1.5 JSON SBOM and enforce the OSI license allowlist |
 | `anchor --dir DIR --run ID` | Export or `--verify` an external `ig-anchor-1` audit-ledger/report anchor receipt |
-| `doctor` | Check Linux kernel and platform readiness (it does not hash scanner binaries) |
+| `doctor` | Check Linux kernel and platform readiness and the digests of manifest scanner binaries (none in this build) |
+| `discover-script` | Print the read-only discovery script that suggests an `init` command |
 | `version` / `help` | Print build/schema metadata or command help |
 
 ### Exit codes

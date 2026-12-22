@@ -30,6 +30,8 @@ if ! command -v "$infraguard" >/dev/null 2>&1; then
   echo "infraguard not found at '$infraguard'; run: INFRAGUARD=/path/to/infraguard $self" >&2
   exit 1
 fi
+log=""
+trap 'rm -f -- "$log"' EXIT
 trap 'echo "interrupted" >&2; exit 130' INT
 trap 'echo "terminated" >&2; exit 143' TERM
 
@@ -65,7 +67,7 @@ needs() { # config tool...
 }
 
 audit() {
-  local log rc path
+  local rc path
   echo "== audit $1"
   log="$(mktemp)" || exit 1
   "$infraguard" audit --config "$PWD/$1" | tee -i "$log"
@@ -135,8 +137,8 @@ kube_cluster
 	}
 	if o.Account != "" {
 		b.WriteString(`
-# The audit refuses a snapshot taken from any other account.
-if needs aws.yaml aws python3 && allowed aws.yaml && collect aws.yaml aws bash collect/collect-aws.sh; then
+# The collector stops at once if the credentials belong to another account.
+if needs aws.yaml aws python3 && allowed aws.yaml && collect aws.yaml aws env INFRAGUARD_ACCOUNT=` + o.Account + ` bash collect/collect-aws.sh; then
   audit aws.yaml
 fi
 `)

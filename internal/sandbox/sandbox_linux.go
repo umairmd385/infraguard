@@ -36,6 +36,8 @@ type initPayload struct {
 	Limits         Limits   `json:"limits"`
 	CPUSeconds     uint64   `json:"cpu_seconds"`
 	BinaryMode     uint32   `json:"binary_mode"`
+	MaskFiles      []string `json:"mask_files,omitempty"`
+	CanaryPort     int      `json:"canary_port,omitempty"`
 }
 
 // openSafeBinary verifies symlink-free ancestor directories, regular file ownership
@@ -118,6 +120,8 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 		Limits:         limits,
 		CPUSeconds:     cpuSec,
 		BinaryMode:     0o500,
+		MaskFiles:      spec.MaskFiles,
+		CanaryPort:     spec.canaryPort,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -310,6 +314,9 @@ func runInitChild() error {
 			return fmt.Errorf("repo mount: %w", err)
 		}
 	}
+	if err := maskFiles(newRoot, cfg.MaskFiles); err != nil {
+		return fmt.Errorf("mask: %w", err)
+	}
 	if cfg.HasEgress {
 		dstSock := filepath.Join(newRoot, "run", "egress.sock")
 		sf, err := os.OpenFile(dstSock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -352,6 +359,10 @@ func runInitChild() error {
 		return err
 	}
 	limitCPUs(cfg.Limits.Procs)
+
+	if cfg.CanaryPort != 0 {
+		return runCanaryProbes(cfg.CanaryPort)
+	}
 
 	if cfg.LoopbackBridge {
 		if !cfg.HasEgress {
@@ -446,6 +457,27 @@ func setRLimits(l Limits, cpuSec uint64) error {
 		lim := unix.Rlimit{Cur: r.val, Max: r.val}
 		if err := unix.Setrlimit(r.res, &lim); err != nil {
 			return fmt.Errorf("setrlimit %d: %w", r.res, err)
+		}
+	}
+	return nil
+}
+
+// maskFiles binds an empty read-only file over each named file of the tree.
+func maskFiles(newRoot string, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	empty := filepath.Join(newRoot, "run", "empty")
+	if err := os.WriteFile(empty, nil, 0o400); err != nil {
+		return err
+	}
+	for _, name := range names {
+		target := filepath.Join(newRoot, "repo", name)
+		if st, err := os.Lstat(target); err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", name)
+		}
+		if err := bindReadOnlyDir(empty, target); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -327,6 +327,13 @@ func main() {
 		tryWrite("/input")
 		fmt.Println("remount-ok")
 
+	case "empty":
+		if b, err := os.ReadFile(os.Args[2]); err != nil || len(b) != 0 {
+			fmt.Fprintln(os.Stderr, "not empty:", string(b), err)
+			os.Exit(40)
+		}
+		fmt.Println("empty-ok")
+
 	case "submount":
 		var st syscall.Statfs_t
 		if err := syscall.Statfs("/repo/sub", &st); err != nil || st.Type != 0x01021994 { // TMPFS_MAGIC
@@ -545,7 +552,7 @@ func TestLinuxSandboxADR0003Qualification(t *testing.T) {
 	}
 
 	t.Setenv("INFRAGUARD_TEST_HOST_SECRET", "top-secret-canary")
-	r := Runner{}
+	r := testRunner()
 
 	for _, action := range []string{"env", "fds", "net", "fs", "priv"} {
 		t.Run(action, func(t *testing.T) {
@@ -667,7 +674,7 @@ func TestLinuxSandboxADR0003Qualification(t *testing.T) {
 func TestLinuxSandboxM4SActiveAndRepoQualification(t *testing.T) {
 	binPath, entry, base := compileHostileProbe(t)
 	entry.Class = "active"
-	r := Runner{}
+	r := testRunner()
 
 	t.Run("repo-isolation", func(t *testing.T) {
 		repoDir := filepath.Join(base, "repo")

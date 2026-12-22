@@ -22,6 +22,10 @@ def aws_json(args):
 
 # Verify active credentials and fail closed cleanly if MFA / IAM read permissions are absent.
 account = aws_json(["sts", "get-caller-identity"])["Account"]
+expected = os.environ.get("INFRAGUARD_ACCOUNT", "")
+if expected and account != expected:
+    sys.stderr.write(f"ERROR: these AWS credentials are for account {account}, not {expected}; nothing else was read\n")
+    sys.exit(6)
 try:
     summary = (aws_json(["iam", "get-account-summary"])).get("SummaryMap", {})
 except RuntimeError as exc:
@@ -62,7 +66,7 @@ ESCALATIONS = (
     "iam:UpdateAssumeRolePolicy", "iam:AddUserToGroup", "sts:AssumeRole",
 )
 
-iam_users, escalations = [], []
+iam_users, escalations, admin_roles = [], [], []
 try:
     details = aws_json(["iam", "get-account-authorization-details"])
 except RuntimeError as exc:
@@ -111,7 +115,11 @@ for u in details.get("UserDetailList", []):
         add_escalations("user/" + u["UserName"], statements)
 for r in details.get("RoleDetailList", []):
     statements = statements_of(r, "RolePolicyList")
-    if not r.get("Path", "/").startswith("/aws-service-role/") and not is_admin(statements):
+    if r.get("Path", "/").startswith("/aws-service-role/"):
+        continue
+    if is_admin(statements):
+        admin_roles.append(r["RoleName"])
+    else:
         add_escalations("role/" + r["RoleName"], statements)
 
 def missing_config(exc, code):
@@ -240,6 +248,7 @@ snap = {
     "root_access_keys_active": root_keys,
     "iam_users": iam_users,
     "iam_escalation_paths": escalations,
+    "iam_admin_roles": sorted(admin_roles),
     "ec2_instances": ec2_instances,
     "s3_buckets": s3_buckets,
     "security_groups": sec_groups,

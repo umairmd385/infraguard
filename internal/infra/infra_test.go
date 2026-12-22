@@ -125,8 +125,8 @@ func TestEvaluateK8sPosture(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks, finds := EvaluateK8s("prod-eks", []string{"k8s-workloads", "k8s-rbac", "k8s-network"}, snap)
-	if len(checks) != 3 {
-		t.Fatalf("got %d checks, want 3", len(checks))
+	if len(checks) != 6 {
+		t.Fatalf("got %d checks, want 6", len(checks))
 	}
 	keys := findingKeys(finds)
 	for _, want := range []string{

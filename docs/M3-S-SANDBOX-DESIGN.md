@@ -27,4 +27,5 @@ InfraGuard selects **rootless Linux namespaces + `pivot_root` + `PR_SET_NO_NEW_P
 
 - Rule during M3-S: `internal/sandbox` is **not imported** by `cmd/infraguard` or `internal/cli` (no longer true). The shipped command must still import no `os/exec` (`TestShippedBinaryNetworksOnlyThroughNetguard`).
 - **Not met:** wiring `internal/sandbox` into `cmd/infraguard` for external passive adapters (`M3`) requires green execution of `qualify_linux_test.go` on `linux/amd64` and `linux/arm64` plus independent security review per [DEVELOPMENT-ROADMAP](DEVELOPMENT-ROADMAP.md).
+- **Canary:** before the first scanner of a run, probes in a sandbox must fail to write to the read-only trees and to reach a host loopback listener, or no scanner starts. It covers the no-egress profile only and does not replace the qualification above.
 - **Process limit:** `RLIMIT_NPROC` set to `Limits.Procs`. From Linux 5.14 it is counted per user namespace; on older kernels it counts all of the user's tasks. Capabilities are dropped and a seccomp denylist is installed before the target starts.

@@ -1,5 +1,5 @@
 # CLI specification
-Status: Accepted at M0 (2026-12-04). These commands are implemented; the generated flag reference is [CLI-REFERENCE.md](CLI-REFERENCE.md). Gaps are marked **not met**.
+Status: Accepted at M0 (2026-12-04). These commands are implemented; the generated flag reference is [CLI-REFERENCE.md](CLI-REFERENCE.md).
 
 | Command | Does | Network | Since |
 |---|---|---|---|
@@ -7,14 +7,15 @@ Status: Accepted at M0 (2026-12-04). These commands are implemented; the generat
 | `validate --config F` | Parse; check scope, grant, document digest | None (control proof is not checked) | M1-A, grants M1-B |
 | `plan --config F` | Effective config, targets, checks, mandatory set, limits, blockers | None | M1-B |
 | `version` | Print version and build information | None | M1-A |
-| `doctor` | Platform features; hashes of declared dependencies (hashing **not met**, below) | None | M1-A, M3-S |
+| `doctor` | Platform features; digests of the manifest's scanner binaries | None | M1-A, M3-S |
 | `audit --config F [--no-exceptions]` | Run; repository scanning is `activity: repository`; `--no-exceptions` applies no finding exceptions but still validates them | Yes | M1-D, checks M2 |
-| `report --input R --format html` | Render | None | M5 |
+| `report --input R --format html\|sarif` | Render HTML, or SARIF 2.1.0 | None | M5; SARIF post-M10 |
 | `correlate --reports R1[,R2...] [--format text\|json]` | Synthesize cross-layer attack chains, chokepoints, and injection warnings | None | Post-M10 |
 | `diff --previous A --current B` | Compare | None | M6 |
 | `history --dir D [--format text\|json]` | Inspect verified run directories chronologically | None | M6 |
 | `sbom` | Emit CycloneDX 1.5 JSON SBOM and enforce OSI license allowlist | None | M10 |
 | `anchor --dir D --run ID [--verify F]` | Export or verify external `ig-anchor-1` audit-ledger/report anchor | None | M10 |
+| `discover-script` | Print the read-only discovery script; InfraGuard runs nothing | None | Post-M10 |
 | `help [COMMAND]` | Show usage | None | M1-A |
 
 The earlier `secrets` command is removed: a repository path must come from config.
@@ -23,8 +24,14 @@ The earlier `secrets` command is removed: a repository path must come from confi
 unverified one. Version queries run only inside a qualified sandbox; before M3-S it
 only hashes.
 
-**Not met:** `doctor` declares no external dependencies and hashes nothing. A scanner's
-digest is checked only when an adapter looks it up, and no scanner is enabled in this build.
+`doctor` checks every manifest entry for this platform without running it, and exits 6 if an
+enabled scanner is missing or does not match. The shipped manifest is empty, so this build has
+no scanner to check.
+
+`report --format sarif` results are about assets, not files: each carries a synthetic artifact
+path (`infraguard/<asset kind>/<asset>`). For a run that was not successful the SARIF is still
+written, with a warning on stderr and exit 4. The output has not been validated against the
+SARIF schema or uploaded to GitHub code scanning.
 
 ## Exit codes
 | Code | Meaning |

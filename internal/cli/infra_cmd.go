@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
@@ -99,11 +100,13 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			modChecks, modFinds = infra.EvaluateHost(pc.Target, []string{pc.Module}, hostSnap)
 		}
 		guard.Release(h)
-		if len(modChecks) == 1 {
-			checks[i] = modChecks[0]
+		// A module may hold several checks; this plan entry is one of them.
+		if n := slices.IndexFunc(modChecks, func(c findings.Check) bool { return c.ID == pc.ID }); n >= 0 {
+			checks[i] = modChecks[n]
 		} else {
 			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "internal"}
 		}
+		modFinds = slices.DeleteFunc(modFinds, func(f findings.Finding) bool { return f.CheckID != pc.ID })
 		addCollectedFindings(&collector, &internal, modFinds)
 	}
 

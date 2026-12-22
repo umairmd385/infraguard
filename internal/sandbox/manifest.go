@@ -40,9 +40,15 @@ var (
 	ErrUnsupportedPlatform = errors.New("scanner sandbox requires Linux namespaces")
 	// ErrOutputLimit reports stdout/stderr exceeding resource limits.
 	ErrOutputLimit = errors.New("scanner output exceeded resource limit")
+	// ErrUnrecorded reports a start that could not be put on record first.
+	ErrUnrecorded = errors.New("scanner start could not be recorded")
+	// ErrCanary reports that containment could not be proven before a scanner ran.
+	ErrCanary = errors.New("sandbox canary could not prove containment")
 	// ErrRoot reports a refusal to run external scanners as root.
 	ErrRoot = errors.New("external scanners are refused when InfraGuard runs as root")
 )
+
+var defaultSearchDirs = []string{"/usr/local/bin", "/usr/bin"}
 
 var (
 	sha256HexRe             = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -226,7 +232,7 @@ func VerifyBinary(entry Entry, hostPath string) (*os.File, error) {
 func LookupVerifiedBinary(m Manifest, tool, class string, searchDirs []string) (Entry, string, string) {
 	plat := runtime.GOOS + "/" + runtime.GOARCH
 	if len(searchDirs) == 0 {
-		searchDirs = []string{"/usr/local/bin", "/usr/bin"}
+		searchDirs = defaultSearchDirs
 	}
 	foundDisabled := false
 	for _, e := range m.Entries {
@@ -249,4 +255,42 @@ func LookupVerifiedBinary(m Manifest, tool, class string, searchDirs []string) (
 		return Entry{}, "", "binary_disabled"
 	}
 	return Entry{}, "", "binary_unavailable"
+}
+
+// Health is what one manifest entry's binary looks like on this host.
+type Health struct {
+	Entry  Entry
+	Status string // "ok", "missing" or "mismatch"
+	Detail string // why a mismatch
+}
+
+// Inspect verifies the binary of every entry for this platform, with the same
+// search order and checks as LookupVerifiedBinary. Nothing is executed.
+func Inspect(m Manifest, searchDirs []string) []Health {
+	if len(searchDirs) == 0 {
+		searchDirs = defaultSearchDirs
+	}
+	var out []Health
+	for _, e := range m.Entries {
+		if e.Platform != runtime.GOOS+"/"+runtime.GOARCH {
+			continue
+		}
+		h := Health{Entry: e, Status: "missing"}
+		for _, dir := range searchDirs {
+			candidate := filepath.Join(dir, e.Name)
+			if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			f, err := VerifyBinary(e, candidate)
+			if err != nil {
+				h.Status, h.Detail = "mismatch", err.Error()
+				continue
+			}
+			_ = f.Close()
+			h.Status, h.Detail = "ok", ""
+			break
+		}
+		out = append(out, h)
+	}
+	return out
 }

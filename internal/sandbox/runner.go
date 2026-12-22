@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -61,6 +62,7 @@ func (c EgressCapability) Validate(hasSocket bool) (EgressCapability, bool, erro
 
 // Spec describes one isolated execution of a manifest-verified external binary.
 type Spec struct {
+	CheckID          string // the check this start serves; recorded
 	Entry            Entry
 	HostPath         string
 	Flags            []string // fixed planner-derived flags only; never user free-form
@@ -73,6 +75,20 @@ type Spec struct {
 	Limits           Limits
 	Timeout          time.Duration
 	HelperBinary     string // path to binary exposing EnterInit (defaults to os.Executable in Linux runner)
+	// MaskFiles names regular files at the top of RepoDir that the target sees
+	// as empty.
+	MaskFiles []string
+
+	canaryPort int // set only for the canary: run the probes instead of a target
+}
+
+// Start is what is put on record before a scanner starts. It holds no
+// environment names or values.
+type Start struct {
+	Tool    string
+	SHA256  string
+	CheckID string
+	Args    []string // without the program name
 }
 
 // Result is the bounded output of one sandboxed execution.
@@ -85,6 +101,11 @@ type Result struct {
 
 // Runner executes verified external binaries inside the OS sandbox.
 type Runner struct {
+	// Record makes a Start durable. Without it, or if it fails, nothing starts.
+	Record func(Start) error
+	// Canary holds the proof of containment shared by the scanners of one run.
+	// Nil proves it again before every scanner.
+	Canary *Canary
 	// ids reports the real and effective UID; nil uses the process's own.
 	ids func() (ruid, euid int)
 }
@@ -152,6 +173,14 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 			return Result{}, err
 		}
 	}
+	for _, name := range spec.MaskFiles {
+		if spec.RepoDir == "" || name != filepath.Base(name) || name == "." || name == ".." {
+			return Result{}, fmt.Errorf("%w: invalid masked file name", ErrInjection)
+		}
+		if err := checkNoSymlinks(filepath.Join(spec.RepoDir, name), false); err != nil {
+			return Result{}, err
+		}
+	}
 	_, loopBridge, err := spec.EgressCapability.Validate(spec.EgressSocket != "")
 	if err != nil {
 		return Result{}, err
@@ -181,8 +210,24 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	canary := r.Canary
+	if canary == nil {
+		canary = &Canary{}
+	}
+	if err := canary.check(ctx, spec.HelperBinary); err != nil {
+		return Result{}, err
+	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	// On record first: what cannot be written down does not start.
+	if r.Record == nil {
+		return Result{}, ErrUnrecorded
+	}
+	if err := r.Record(Start{Tool: spec.Entry.Name, SHA256: spec.Entry.SHA256, CheckID: spec.CheckID,
+		Args: slices.Clone(argv[1:])}); err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrUnrecorded, err)
+	}
 
 	return runSandboxed(rctx, spec, binFile, argv, env, limits)
 }

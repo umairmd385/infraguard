@@ -1,6 +1,10 @@
 package netguard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/findings"
@@ -27,6 +31,20 @@ func (g *Guard) RecordExceptions(applied []findings.Exception) error {
 		}
 	}
 	return nil
+}
+
+// RecordSubprocess puts a scanner start on record before the process exists. An
+// error means it must not start. The arguments are recorded as a JSON list, cut
+// at the ledger's value limit, and as the digest of the whole list.
+func (g *Guard) RecordSubprocess(checkID, tool, binarySHA256 string, args []string) error {
+	list, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(list)
+	return g.record("subprocess", map[string]string{"check_id": checkID, "tool": tool,
+		"binary_sha256": binarySHA256, "argc": strconv.Itoa(len(args)), "args": string(list),
+		"args_sha256": hex.EncodeToString(sum[:])})
 }
 
 // Publish writes the run's report and returns its digest. The resolver and

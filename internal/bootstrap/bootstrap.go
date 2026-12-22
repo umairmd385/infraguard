@@ -88,12 +88,15 @@ var (
 	eksARN      = regexp.MustCompile(`^arn:aws[a-z-]*:eks:[a-z0-9-]+:[0-9]{12}:cluster/([A-Za-z0-9][A-Za-z0-9_-]{0,99})$`)
 	projectName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	unsafeName  = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+	nonProject  = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 const (
 	maxDocument  = 10 << 20
 	maxValidDays = 90
 	maxTargets   = 1000
+	// defaultTargets is what config allows without assessment.max_targets.
+	defaultTargets = 100
 )
 
 // Create validates o completely, then writes the workspace.
@@ -136,7 +139,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	}
 	res.Dir = dir
 	if o.Project == "" {
-		o.Project = "infraguard"
+		o.Project = defaultProject(dir)
 	}
 	if o.Environment == "" {
 		o.Environment = "staging"
@@ -196,6 +199,14 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	}
 	if len(private) > 0 != (len(cidrs) > 0) {
 		return fail(refuse(ErrInput, "--private-domain and --cidr go together: the names to assess and the private ranges they resolve to"))
+	}
+	for _, g := range []struct {
+		flag  string
+		count int
+	}{{"--domain", len(domains)}, {"--web-domain", len(web)}} {
+		if g.count > maxTargets {
+			return fail(refuse(ErrInput, "%s lists %d hosts; one assessment takes at most %d, so split them across several workspaces", g.flag, g.count, maxTargets))
+		}
 	}
 	// Every address of a range counts as a target (assessment.max_targets).
 	targets := len(private)
@@ -308,7 +319,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	var errs []error
 	if len(domains) > 0 {
 		c := config{Scope: scope{Domains: domains},
-			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"}}}
+			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"}, MaxTargets: hostTargets(len(domains))}}
 		if o.Resolver != "" {
 			c.DNS = &dns{o.Resolver}
 		}
@@ -324,7 +335,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	}
 	if len(web) > 0 {
 		c := config{Scope: scope{Domains: web},
-			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "tls", "http"}}}
+			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "tls", "http"}, MaxTargets: hostTargets(len(web))}}
 		if o.Resolver != "" {
 			c.DNS = &dns{o.Resolver}
 		}
@@ -393,10 +404,33 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	return res, files, dirs, nil
 }
 
+// hostTargets is the assessment.max_targets that n names need: zero leaves the
+// default of config.
+func hostTargets(n int) int {
+	if n > defaultTargets {
+		return n
+	}
+	return 0
+}
+
+// defaultProject labels reports after the workspace directory.
+func defaultProject(dir string) string {
+	name := nonProject.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-")
+	name = strings.TrimLeft(name, "-")
+	name = strings.TrimRight(name[:min(len(name), 64)], "-")
+	if name == "" {
+		return "infraguard"
+	}
+	return name
+}
+
 // readDocument takes the operator's approval from wherever it is. Only its
 // bytes matter: they are copied unchanged and hashed.
 func readDocument(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return nil, refuse(ErrInput, "--approval-document is a symbolic link; give the real path")
+	}
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxDocument {
 		return nil, refuse(ErrInput, "--approval-document must be a readable, non-empty file of at most 10 MiB")
 	}
@@ -405,6 +439,10 @@ func readDocument(path string) ([]byte, error) {
 		return nil, refuse(ErrInput, "--approval-document cannot be read")
 	}
 	defer func() { _ = f.Close() }()
+	// The path may have been swapped since it was checked.
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return nil, refuse(ErrInput, "--approval-document cannot be read")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxDocument+1))
 	if err != nil || len(data) > maxDocument {
 		return nil, refuse(ErrInput, "--approval-document cannot be read")

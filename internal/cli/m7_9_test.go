@@ -76,8 +76,10 @@ grants:
 	write("k8s.json", `{
   "workloads": [{"namespace": "prod", "name": "api", "privileged": true, "run_as_non_root": false}],
   "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true}],
-  "network_policies": [{"namespace": "prod", "policy_count": 0}]
+  "network_policies": [{"namespace": "prod", "policy_count": 0}],
+  "namespaces": [{"name": "prod"}], "service_accounts": [], "ingresses": [], "gateways": [], "http_routes": [], "services": []
 }`)
+	write("k8s_old.json", `{"workloads": [], "rbac_bindings": [], "network_policies": []}`)
 	write("host_bad.json", `{
   "containers": [],
   "docker_daemon": {"unencrypted_tcp": true, "no_new_privileges": false},
@@ -106,6 +108,14 @@ assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8
 infra: {snapshot_file: k8s.json}
 authorization: {grants_file: grants.yaml, grant_id: G-K8S}
 reporting: {output_directory: ./reports-k8s}
+`)
+	k8sOldCfg := write("k8s_old.yaml", `version: 1
+project: {name: k8s-posture, environment: production}
+scope: {clusters: [prod-eks]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac, k8s-network]}
+infra: {snapshot_file: k8s_old.json}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+reporting: {output_directory: ./reports-k8s-old}
 `)
 	hostBadCfg := write("host_bad.yaml", `version: 1
 project: {name: host-posture, environment: production}
@@ -163,6 +173,11 @@ assessment: {activity: cloud, network: provider, modules: [aws-iam]}
 				t.Fatalf("expected HTML report alongside JSON at %s: %v", htmlPath, err)
 			}
 		}
+	}
+
+	// A snapshot from before the newer sections stays readable but cannot pass.
+	if code, out, errs := run(env(nil), "audit", "--config", k8sOldCfg); code != engine.ExitIncomplete || !strings.Contains(out, "UNKNOWN snapshot_incomplete") {
+		t.Fatalf("old k8s snapshot: exit %d\nout=%s\nerr=%s", code, out, errs)
 	}
 
 	if code, out, errs := run(env(nil), "audit", "--config", hostCleanCfg); code != 0 {

@@ -34,3 +34,5 @@ func runSandboxed(context.Context, Spec, *os.File, []string, []string, Limits) (
 
 // EnterInit is a no-op outside Linux namespaces.
 func EnterInit([]string) (bool, int) { return false, 0 }
+
+func proveContainment(context.Context, string) error { return ErrUnsupportedPlatform }

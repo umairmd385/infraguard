@@ -4,7 +4,8 @@ package infrascripts
 
 import "embed"
 
-// Collectors holds collect-aws.sh, collect-k8s.sh and collect-snapshots.sh.
+// Collectors holds collect-aws.sh, collect-k8s.sh, collect-snapshots.sh and
+// discover.sh.
 //
-//go:embed collect-aws.sh collect-k8s.sh collect-snapshots.sh
+//go:embed collect-aws.sh collect-k8s.sh collect-snapshots.sh discover.sh
 var Collectors embed.FS

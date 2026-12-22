@@ -31,6 +31,8 @@ out = {
      {"UserName": "dev", "Path": "/", "GroupList": [], "UserPolicyList": [{"PolicyDocument": {"Statement": allow("iam:PassRole")}}], "AttachedManagedPolicies": []}],
    "GroupDetailList": [{"GroupName": "admins", "GroupPolicyList": [{"PolicyDocument": {"Statement": [allow("*")]}}], "AttachedManagedPolicies": []}],
    "RoleDetailList": [{"RoleName": "ci", "Path": "/", "RolePolicyList": [], "AttachedManagedPolicies": [{"PolicyArn": "arn:p"}]},
+                      {"RoleName": "root-like", "Path": "/", "RolePolicyList": [{"PolicyDocument": {"Statement": [allow("*")]}}], "AttachedManagedPolicies": []},
+                      {"RoleName": "linked", "Path": "/aws-service-role/y/", "RolePolicyList": [{"PolicyDocument": {"Statement": [allow("*")]}}], "AttachedManagedPolicies": []},
                       {"RoleName": "svc", "Path": "/aws-service-role/x/", "RolePolicyList": [{"PolicyDocument": {"Statement": [allow("sts:AssumeRole")]}}], "AttachedManagedPolicies": []}],
    "Policies": [{"Arn": "arn:p", "PolicyVersionList": [{"IsDefaultVersion": True, "Document": {"Statement": [allow(["iam:CreatePolicyVersion"]), allow("sts:AssumeRole", Condition={"x": 1})]}}]}]},
  "list-buckets": {"Buckets": [{"Name": "b1"}]},
@@ -89,6 +91,7 @@ class Collectors(unittest.TestCase):
         self.assertEqual({u["name"]: u["wildcard_admin"] for u in s["iam_users"]}, {"boss": True, "dev": False, "ops": False})
         self.assertEqual(sorted((p["principal"], p["action"]) for p in s["iam_escalation_paths"]),
                          [("role/ci", "iam:CreatePolicyVersion"), ("user/dev", "iam:PassRole"), ("user/ops", "iam:*")])
+        self.assertEqual(s["iam_admin_roles"], ["root-like"])
         self.assertEqual(len(s["cloud_trails"]), 1)
 
     def test_aws_denied_reads_are_marked_incomplete(self):
@@ -119,6 +122,71 @@ class Collectors(unittest.TestCase):
         self.assertEqual(sorted(w["name"] for w in s["workloads"]), [
             "cronjob/backup", "deployment/api", "replicaset/web-backend", "replicaset/web-frontend",
             "rollout/canary", "staticpod/etcd", "staticpod/kube-apiserver"])
+
+    def fake_kubectl(self, items, errors=None):
+        write(os.path.join(self.bin, "kubectl"), "#!/usr/bin/env python3\nimport json, sys\n"
+              "a = sys.argv\nres = a[a.index('get') + 1].split('.')[0]\n"
+              f"if res in {errors or {}!r}:\n    sys.stderr.write({errors or {}!r}[res]); sys.exit(1)\n"
+              f"print(json.dumps({{'items': {items!r}.get(res, [])}}))\n", 0o755)
+
+    def test_k8s_admission_exposure_and_identity(self):
+        def meta(name, ns="a", **kw):
+            return dict({"name": name, "namespace": ns}, **kw)
+        arn = "arn:aws:iam::123456789012:role/ci"
+        self.fake_kubectl({
+            "namespaces": [{"metadata": {"name": "a", "labels": {"pod-security.kubernetes.io/enforce": "baseline"}}},
+                           {"metadata": {"name": "b"}}],
+            "pods": [{"metadata": meta("p1", labels={"app": "db"}),
+                      "spec": {"serviceAccountName": "api", "containers": [{"image": "dpage/pgadmin4:8"}]}},
+                     {"metadata": meta("p2"), "spec": {"containers": [{"image": "nginx"}]}}],
+            "serviceaccounts": [{"metadata": meta("api", annotations={"eks.amazonaws.com/role-arn": arn, "other": "x"})},
+                                {"metadata": meta("default")}],
+            "services": [{"metadata": meta("db", annotations={"secret-ish": "x", "service.beta.kubernetes.io/aws-load-balancer-scheme": "internal"}),
+                          "spec": {"type": "LoadBalancer", "selector": {"app": "db"}, "loadBalancerSourceRanges": ["10.0.0.0/8"]}},
+                         {"metadata": meta("headless"), "spec": {}}],
+            "ingresses": [{"metadata": meta("i", annotations={"kubernetes.io/ingress.class": "nginx", "junk": "x"}),
+                           "spec": {"tls": [{}], "defaultBackend": {"service": {"name": "fallback"}},
+                                    "rules": [{"http": {"paths": [{"backend": {"service": {"name": "db"}}}]}}]}}],
+            "gateways": [{"metadata": meta("gw", annotations={"junk": "x"}), "spec": {"gatewayClassName": "gke-l7-rilb",
+                          "infrastructure": {"annotations": {"networking.gke.io/load-balancer-type": "Internal", "junk": "y"}}, "listeners": [{"name": "web", "protocol": "HTTP", "port": 80}]}}],
+            "httproutes": [
+                {"metadata": meta("redirect"), "spec": {"parentRefs": [{"name": "gw", "sectionName": "web"}],
+                    "rules": [{"filters": [{"type": "RequestRedirect", "requestRedirect": {"scheme": "https"}}]}]}},
+                {"metadata": meta("app"), "spec": {"parentRefs": [{"name": "gw"}, {"kind": "Service", "name": "mesh"}],
+                    "rules": [{"backendRefs": [{"name": "db"}, {"name": "x", "namespace": "b"}, {"kind": "Other", "name": "n"}]}]}}],
+        })
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual(s["metadata"].get("incomplete", []), [])
+        self.assertEqual(s["namespaces"], [{"name": "a", "pod_security_enforce": "baseline"}, {"name": "b", "pod_security_enforce": ""}])
+        self.assertEqual(sorted(n for w in s["workloads"] for n in w["service_account_names"]), ["api", "default"])
+        self.assertEqual(s["service_accounts"], [{"namespace": "a", "name": "api", "role_arn": arn}])
+        db = s["services"][0]
+        self.assertEqual((db["images"], db["source_ranges"], list(db["annotations"])),
+                         (["dpage/pgadmin4:8"], ["10.0.0.0/8"], ["service.beta.kubernetes.io/aws-load-balancer-scheme"]))
+        self.assertEqual(s["services"][1]["images"], [])
+        self.assertEqual(s["ingresses"], [{"namespace": "a", "name": "i", "class": "nginx", "tls": True,
+                                           "annotations": {"kubernetes.io/ingress.class": "nginx"}, "backends": ["db", "fallback"]}])
+        self.assertEqual(s["gateways"][0]["listeners"], [{"name": "web", "protocol": "HTTP", "port": 80}])
+        self.assertEqual((s["gateways"][0]["class"], s["gateways"][0]["annotations"]),
+                         ("gke-l7-rilb", {"networking.gke.io/load-balancer-type": "Internal"}))
+        redirect, app = s["http_routes"]
+        self.assertEqual((redirect["https_redirect"], app["https_redirect"]), (True, False))
+        self.assertEqual(app["parents"], [{"name": "gw"}])
+        self.assertEqual(app["backends"], [{"namespace": "a", "name": "db"}, {"namespace": "b", "name": "x"}])
+
+    def test_k8s_missing_crd_is_empty_but_unreadable_is_incomplete(self):
+        self.fake_kubectl({}, {"gateways": 'error: the server doesn\'t have a resource type "gateways"\n',
+                               "httproutes": 'error: the server doesn\'t have a resource type "httproutes"\n'})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual((s["gateways"], s["http_routes"], s["metadata"].get("incomplete", [])), ([], [], []))
+        denied = "Error from server (Forbidden): forbidden\n"
+        self.fake_kubectl({}, {"gateways": denied, "httproutes": denied, "ingresses": denied, "services": denied,
+                               "serviceaccounts": denied})
+        s = self.collect("collect-k8s.sh")
+        missing = ["gateways", "http_routes", "ingresses", "service_accounts", "services"]
+        self.assertEqual(sorted(s["metadata"]["incomplete"]), missing)
+        for section in missing:
+            self.assertNotIn(section, s)
 
     def host_files(self, sshd="", daemon=None):
         write(os.path.join(self.root, "etc/ssh/sshd_config"), sshd)

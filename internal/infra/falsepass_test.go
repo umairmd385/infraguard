@@ -62,7 +62,8 @@ func TestEmptySnapshotNeverPasses(t *testing.T) {
 }
 
 func TestPresentEmptySectionsPass(t *testing.T) {
-	k, err := ParseK8sSnapshot([]byte(`{"workloads":[],"rbac_bindings":[],"network_policies":[]}`))
+	k, err := ParseK8sSnapshot([]byte(`{"workloads":[],"rbac_bindings":[],"network_policies":[],"namespaces":[],
+		"service_accounts":[],"ingresses":[],"gateways":[],"http_routes":[],"services":[]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

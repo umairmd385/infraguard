@@ -53,6 +53,8 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 		return ExitUnmet
 	}
 
+	warnRoot(env, run.Activity(), diag.Line)
+
 	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
 	ctx, cancel := assessment.Context(), assessment.Cancel
 	defer cancel()
@@ -183,6 +185,19 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 	code = maybeWriteAuditHTML(settings.Reporting.Formats, root, run.RunID(), published.Report, out, say, code)
 	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")
 	return code
+}
+
+// warnRoot says so when built-in checks run as root. External scanners are
+// refused as root by the sandbox, so active and repository runs are not warned.
+func warnRoot(env Env, activity string, warn func(string, ...any)) {
+	euid := env.Geteuid
+	if euid == nil {
+		euid = os.Geteuid
+	}
+	if activity == "active" || activity == "repository" || euid() != 0 {
+		return
+	}
+	warn("warning: running as root; the built-in checks do not need it, so use an unprivileged account")
 }
 
 // watchSignals makes the first signal cancel the run and the second end the

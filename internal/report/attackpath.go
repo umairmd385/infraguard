@@ -213,6 +213,12 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		})
 	}
 
+	found := make(map[string]findings.Finding, len(all))
+	for _, it := range all {
+		found[it.f.ID] = it.f
+	}
+	chains = append(chains, irsaChains(found, ssoAdminRoles(reports))...)
+
 	chainCount := map[string]int{}
 	for i, c := range chains {
 		for _, id := range c.EvidenceIDs {

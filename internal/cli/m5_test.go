@@ -113,7 +113,7 @@ reporting: {output_directory: ./reports, formats: [json, html]}
 		t.Fatalf("unsupported report platform got %d, want %d", c, ExitUnmet)
 	}
 	var diagBuf bytes.Buffer
-	if c := runReport(reportJSON, errWriter{}, output.New(&diagBuf)); c != ExitInternal {
+	if c := runReport(reportJSON, "html", errWriter{}, output.New(&diagBuf)); c != ExitInternal {
 		t.Fatalf("stdout write failure got %d, want %d", c, ExitInternal)
 	}
 

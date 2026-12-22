@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
 	htmlreport "github.com/umairmd385/infraguard/internal/report"
@@ -32,7 +33,7 @@ func parseReportFlags(args []string) (input, format string, ok bool) {
 			return "", "", false
 		}
 	}
-	return input, format, input != "" && format == "html"
+	return input, format, input != "" && (format == "html" || format == "sarif")
 }
 
 func readReportFile(label, path string, diag *output.Sink) (findings.Report, int) {
@@ -52,13 +53,17 @@ func readReportFile(label, path string, diag *output.Sink) (findings.Report, int
 	return rep, ExitOK
 }
 
-func runReport(inputPath string, stdout io.Writer, diag *output.Sink) int {
+func runReport(inputPath, format string, stdout io.Writer, diag *output.Sink) int {
 	rep, code := readReportFile("report", inputPath, diag)
 	if code != ExitOK {
 		return code
 	}
 	var buf bytes.Buffer
-	if err := htmlreport.RenderHTML(&buf, rep); err != nil {
+	render := htmlreport.RenderHTML
+	if format == "sarif" {
+		render = htmlreport.RenderSARIF
+	}
+	if err := render(&buf, rep); err != nil {
 		diag.Line("report: render failed: %s", err)
 		return ExitInternal
 	}
@@ -66,6 +71,10 @@ func runReport(inputPath string, stdout io.Writer, diag *output.Sink) int {
 	if werr != nil || n != buf.Len() {
 		diag.Line("internal error: output could not be written")
 		return ExitInternal
+	}
+	if format == "sarif" && htmlreport.SARIFIncomplete(rep) {
+		diag.Line("report: warning: the scan was incomplete, so a consumer such as GitHub code scanning may treat missing results as fixed; do not upload this as a clean run")
+		return engine.ExitIncomplete
 	}
 	return ExitOK
 }

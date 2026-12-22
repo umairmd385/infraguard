@@ -10,7 +10,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `validate` | `infraguard validate --config FILE` | None | linux/amd64, linux/arm64 |
 | `plan` | `infraguard plan --config FILE` | None | linux/amd64, linux/arm64 |
 | `audit` | `infraguard audit --config FILE [--no-exceptions]` | Authorized targets/providers/resolvers only (none for offline repository audits) | linux/amd64, linux/arm64 |
-| `report` | `infraguard report --input FILE --format html` | None | linux/amd64, linux/arm64 |
+| `report` | `infraguard report --input FILE --format html|sarif` | None | linux/amd64, linux/arm64 |
 | `correlate` | `infraguard correlate --reports FILE[,FILE...] [--format text|json]` | None | linux/amd64, linux/arm64 |
 | `diff` | `infraguard diff --previous FILE --current FILE [--format text|json|html]` | None | linux/amd64, linux/arm64 |
 | `history` | `infraguard history --dir DIR [--format text|json]` | None | linux/amd64, linux/arm64 |
@@ -18,6 +18,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `anchor` | `infraguard anchor --dir DIR --run ID [--verify FILE]` | None | linux/amd64, linux/arm64 |
 | `doctor` | `infraguard doctor` | None | linux/amd64, linux/arm64 |
 | `version` | `infraguard version` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
+| `discover-script` | `infraguard discover-script` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 | `help` | `infraguard help [COMMAND]` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 
 ## `init`
@@ -44,7 +45,7 @@ Create a private workspace offline: configuration, grants for your approval, rea
 | `--reference TEXT` | No | Ticket or change reference, for the grant. |
 | `--valid-days N` | No | How long the grant lasts, 1 to 90. |
 | `--dns-resolver ADDR` | No | Resolver for domain checks, IP or IP:port. |
-| `--project NAME` | No | Project name in the configuration. Default infraguard. |
+| `--project NAME` | No | Project name in the configuration. Default derived from the workspace directory name. |
 | `--environment NAME` | No | Environment name in the configuration. Default staging. |
 
 ```sh
@@ -105,19 +106,20 @@ infraguard audit --config docs/examples/public-baseline.yaml --no-exceptions
 
 ## `report`
 
-Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML to stdout.
+Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML, or SARIF 2.1.0, to stdout. SARIF results are about assets, not files: each names its asset as a logical location and carries the placeholder file URI infraguard/<asset kind>/<asset> (escaped), because GitHub code scanning requires one. Accepted findings are marked suppressed; for an incomplete or aborted run the SARIF is still written and reports the run as unsuccessful, but a warning goes to stderr and the exit status is 4, because GitHub code scanning may treat results missing from it as fixed.
 
-- **Usage:** `infraguard report --input FILE --format html`
+- **Usage:** `infraguard report --input FILE --format html|sarif`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
 | Flag | Required | Description |
 |---|---|---|
 | `--input FILE` | Yes | Path to a published InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, or v1.4). |
-| `--format FORMAT` | Yes | Output format. Must be html. |
+| `--format FORMAT` | Yes | Output format. html or sarif. |
 
 ```sh
 infraguard report --input reports/<run_id>/report.json --format html > report.html
+infraguard report --input reports/<run_id>/report.json --format sarif > report.sarif
 ```
 
 ## `correlate`
@@ -208,7 +210,7 @@ infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef --verif
 
 ## `doctor`
 
-Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing unverified programs.
+Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match.
 
 - **Usage:** `infraguard doctor`
 - **Network:** None
@@ -228,6 +230,20 @@ Print InfraGuard version, commit/build info, target OS/architecture, and report 
 
 ```sh
 infraguard version
+```
+
+## `discover-script`
+
+Print the read-only discovery script, which suggests an init command. InfraGuard runs nothing and writes no file; piped to bash, the script reads your kubectl context, AWS caller identity and host names, and resolves names.
+
+- **Usage:** `infraguard discover-script`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard discover-script > discover.sh
+infraguard discover-script | bash
+infraguard discover-script | bash -s -- --no-resolve
 ```
 
 ## `help`

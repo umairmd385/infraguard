@@ -4,6 +4,7 @@ package passive
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"sync"
@@ -159,6 +160,10 @@ func Run(ctx context.Context, a Adapter, req Request) CheckOutput {
 		}
 		status, body, trunc, execErr := a.Execute(ctx, req, step)
 		if execErr != nil {
+			if errors.Is(execErr, sandbox.ErrCanary) {
+				return CheckOutput{Check: findings.Check{ID: desc.ID, Version: desc.Version, Target: req.Target,
+					State: findings.Skipped, Reason: "sandbox_canary_failed"}}
+			}
 			if ctx.Err() != nil {
 				return errorCheck(desc, req.Target, "timeout", nil)
 			}

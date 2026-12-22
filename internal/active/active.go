@@ -142,6 +142,7 @@ func prepare(req Request) (spec sandbox.Spec, out Output, ready bool) {
 		return skipped(status)
 	}
 	return sandbox.Spec{
+		CheckID:          req.CheckID,
 		Entry:            entry,
 		HostPath:         hostPath,
 		Flags:            flags(req.GrantPorts),
@@ -164,6 +165,9 @@ func Run(ctx context.Context, req Request) Output {
 	tool := specByCheck[req.CheckID].tool
 	res, err := req.Runner.Run(ctx, spec)
 	if err != nil {
+		if errors.Is(err, sandbox.ErrCanary) {
+			return Output{Check: findings.Check{ID: req.CheckID, Version: "1", Target: req.Target, State: findings.Skipped, Reason: "sandbox_canary_failed"}}
+		}
 		if errors.Is(err, sandbox.ErrOutputLimit) {
 			return partialOut(req.CheckID, req.Target, req.AssetKind, tool, "scanner_limit_reached")
 		}

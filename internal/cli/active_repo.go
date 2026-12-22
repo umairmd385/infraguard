@@ -27,6 +27,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		internal  bool
 	)
 
+	canary := &sandbox.Canary{}
 	// Verify live DNS control proof and CIDR pinning once per target before active scanning.
 	verifiedIPs := map[string][]string{}
 	verifiedTarget := map[string]bool{}
@@ -97,7 +98,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				ResolvedIPs:       resolved,
 				GrantedActivities: run.Activities(),
 				GrantPorts:        run.GrantPorts(),
-				Runner:            sandbox.Runner{},
+				Runner:            scannerRunner(guard, canary),
 				Now:               time.Now().UTC(),
 			}
 			// Preflight first: a check that cannot run needs no proxy.
@@ -136,6 +137,14 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
+}
+
+// scannerRunner starts scanners only when the start is on record and the
+// sandbox has proven itself once for the run.
+func scannerRunner(guard *netguard.Guard, canary *sandbox.Canary) sandbox.Runner {
+	return sandbox.Runner{Canary: canary, Record: func(s sandbox.Start) error {
+		return guard.RecordSubprocess(s.CheckID, s.Tool, s.SHA256, s.Args)
+	}}
 }
 
 // scannerProxy is the proxy of one check, in a private directory of its own.
@@ -207,6 +216,7 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 		collector = findings.Collector{Exceptions: exceptions}
 		internal  bool
 	)
+	canary := &sandbox.Canary{}
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
 	var wg sync.WaitGroup
 	for i, c := range plan {
@@ -228,7 +238,7 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 			cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
 			out := repo.Run(cctx, repo.Request{
 				RepoDir: pc.Target,
-				Runner:  sandbox.Runner{},
+				Runner:  scannerRunner(guard, canary),
 				Now:     time.Now().UTC(),
 			})
 			cancel()

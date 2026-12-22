@@ -16,7 +16,7 @@ import (
 )
 
 func runPassiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, env Env, settings config.Config, exceptions findings.ExceptionSet) (engine.Results, []findings.DiscoveredAsset, int) {
-	return runPassiveChecksWith(ctx, run, guard, guard, sandbox.Runner{}, plan, env, settings, exceptions, time.Now().UTC())
+	return runPassiveChecksWith(ctx, run, guard, guard, scannerRunner(guard, &sandbox.Canary{}), plan, env, settings, exceptions, time.Now().UTC())
 }
 
 func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.Guard, client passive.ProviderClient, runner passive.SandboxRunner, plan []planner.Check, env Env, settings config.Config, exceptions findings.ExceptionSet, now time.Time) (engine.Results, []findings.DiscoveredAsset, int) {

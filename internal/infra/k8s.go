@@ -26,6 +26,8 @@ type K8sSnapshot struct {
 		AutomountSAToken bool   `json:"automount_sa_token,omitempty"`
 		WritableRootFS   bool   `json:"writable_rootfs,omitempty"`
 		ExposedAIPort    bool   `json:"exposed_ai_port,omitempty"`
+		// ServiceAccountNames is a list: replicas can differ mid-rollout.
+		ServiceAccountNames []string `json:"service_account_names,omitempty"`
 	} `json:"workloads"`
 	RBACBindings []struct {
 		Name           string   `json:"name"`
@@ -40,6 +42,14 @@ type K8sSnapshot struct {
 		Namespace string `json:"namespace"`
 		Count     int    `json:"policy_count"`
 	} `json:"network_policies"`
+	// The sections below are nil in snapshots older than them, which makes the
+	// checks that read them UNKNOWN.
+	Namespaces      []k8sNamespace      `json:"namespaces,omitempty"`
+	ServiceAccounts []k8sServiceAccount `json:"service_accounts,omitempty"`
+	Ingresses       []k8sIngress        `json:"ingresses,omitempty"`
+	Gateways        []k8sGateway        `json:"gateways,omitempty"`
+	HTTPRoutes      []k8sHTTPRoute      `json:"http_routes,omitempty"`
+	Services        []k8sService        `json:"services,omitempty"`
 }
 
 // ParseK8sSnapshot strictly decodes an offline Kubernetes snapshot JSON blob.
@@ -87,6 +97,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 		for _, w := range snap.Workloads {
 			ref := w.Namespace + "/" + w.Name
 			label := ref
+			tag := systemTag(w.Namespace)
 			if w.Replicas > 1 {
 				label = fmt.Sprintf("%s (x%d pods)", ref, w.Replicas)
 			}
@@ -94,7 +105,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-privileged-pod:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "critical", Confidence: "high",
-					Title:        "Privileged workload " + label,
+					Title:        tag + "Privileged workload " + label,
 					Impact:       "Privileged containers bypass Linux capability isolation and can escape to the node.",
 					Verification: "Inspect PodSpec securityContext.privileged on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set securityContext.privileged: false and drop unnecessary capabilities."},
@@ -106,7 +117,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-host-namespace-shared:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + label + " shares host PID/IPC/network namespace",
+					Title:        tag + "Workload " + label + " shares host PID/IPC/network namespace",
 					Impact:       "Sharing host namespaces exposes node processes, sockets, and traffic across pods.",
 					Verification: "Verify hostNetwork, hostPID, and hostIPC are false on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Disable hostNetwork, hostPID, and hostIPC under Pod Security Restricted baseline."},
@@ -118,7 +129,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-root-container:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "medium",
-					Title:        "Workload " + label + " may run as UID 0 (runAsNonRoot disabled)",
+					Title:        tag + "Workload " + label + " may run as UID 0 (runAsNonRoot disabled)",
 					Impact:       "Container escape or volume bugs executed as root carry elevated blast radius.",
 					Verification: "Inspect securityContext.runAsNonRoot on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Enforce runAsNonRoot: true and a non-zero runAsUser."},
@@ -130,7 +141,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-hostpath-mount:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:  "Workload " + label + " mounts node hostPath volumes",
+					Title:  tag + "Workload " + label + " mounts node hostPath volumes",
 					Impact: "Writable or sensitive hostPath mounts allow node filesystem tampering and kubelet credential theft.",
 					Verification: verification("Inspect spec.volumes[*].hostPath on pods in the namespace named above.",
 						"kubectl get pods -n "+w.Namespace+" -o jsonpath='{.items[*].spec.volumes[*].hostPath}'", w.Namespace),
@@ -146,7 +157,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "high",
-					Title:        "Workload " + label + " automatically mounts a ServiceAccount token",
+					Title:        tag + "Workload " + label + " automatically mounts a ServiceAccount token",
 					Impact:       "Compromised application pods can query the Kubernetes API directly using mounted JWT tokens.",
 					Verification: "Inspect spec.automountServiceAccountToken on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set automountServiceAccountToken: false unless the workload intentionally calls the Kubernetes API."},
@@ -158,7 +169,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-writable-rootfs:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "low", Confidence: "high",
-					Title:        "Workload " + label + " allows writes to root filesystem",
+					Title:        tag + "Workload " + label + " allows writes to root filesystem",
 					Impact:       "Attackers exploiting app bugs can drop tools or modify runtime scripts in place.",
 					Verification: "Inspect securityContext.readOnlyRootFilesystem on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set securityContext.readOnlyRootFilesystem: true and mount explicit emptyDir volumes where needed."},
@@ -170,7 +181,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-exposed-ai-service:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + label + " exposes AI/ML inference or vector port without isolation",
+					Title:        tag + "Workload " + label + " exposes AI/ML inference or vector port without isolation",
 					Impact:       "Unauthenticated AI/vector ports inside or outside the cluster permit model/data extraction and abuse.",
 					Verification: "Inspect Service/Ingress exposure and NetworkPolicies targeting " + ref + ".",
 					Remediation:  findings.Remediation{General: "Place AI services behind authenticated internal gateways and enforce namespace default-deny NetworkPolicies."},
@@ -180,6 +191,10 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 		}
 		addCheck("k8s.workloads", map[string]bool{"workloads": snap.Workloads != nil}, mf)
+		addCheck("k8s.admission", map[string]bool{"namespaces": snap.Namespaces != nil}, admissionFindings(asset, snap))
+		addCheck("k8s.identity", map[string]bool{
+			"workloads": snap.Workloads != nil, "service_accounts": snap.ServiceAccounts != nil,
+		}, identityFindings(asset, snap))
 	}
 
 	if slices.Contains(modules, "k8s-rbac") {
@@ -245,6 +260,10 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 		}
 		addCheck("k8s.network", map[string]bool{"network_policies": snap.NetworkPolicies != nil}, mf)
+		addCheck("k8s.exposure", map[string]bool{
+			"ingresses": snap.Ingresses != nil, "gateways": snap.Gateways != nil,
+			"http_routes": snap.HTTPRoutes != nil, "services": snap.Services != nil,
+		}, exposureFindings(asset, snap))
 	}
 
 	return checks, out

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -358,5 +359,103 @@ func TestInitRemovesWhatItCreatedWhenValidationFails(t *testing.T) {
 	}
 	if _, err := os.Stat(ws); err == nil {
 		t.Fatal("the workspace was left behind")
+	}
+}
+
+func TestInitRefusesASymlinkedApprovalDocument(t *testing.T) {
+	root := workspaceRoot(t)
+	doc, link, ws := filepath.Join(root, "a.txt"), filepath.Join(root, "link.txt"), filepath.Join(root, "ws")
+	if err := os.WriteFile(doc, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(doc, link); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := run(initEnv(nil), "init", "--dir", ws, "--account", "123456789012",
+		"--approval-document", link, "--approved-by", "a", "--reference", "r", "--valid-days", "1")
+	if code != ExitInvalid || !strings.Contains(errs, "symbolic link") {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if _, err := os.Stat(ws); err == nil {
+		t.Error("created the workspace")
+	}
+}
+
+func TestInitNamesTheProjectAfterTheWorkspace(t *testing.T) {
+	root := workspaceRoot(t)
+	for _, c := range []struct{ dir, flag, want string }{
+		{"My_Workspace (2)", "", "my-workspace-2"},
+		{"___", "", "infraguard"},
+		{strings.Repeat("a", 63) + "-b", "", strings.Repeat("a", 63)},
+		{"other", "chosen", "chosen"},
+	} {
+		ws := filepath.Join(root, c.dir)
+		args := []string{"init", "--dir", ws, "--host", "node-1"}
+		if c.flag != "" {
+			args = append(args, "--project", c.flag)
+		}
+		if code, out, errs := run(initEnv(nil), args...); code != ExitOK {
+			t.Fatalf("%q: exit %d: %s%s", c.dir, code, out, errs)
+		}
+		if cfg := read(t, filepath.Join(ws, "host.yaml")); !strings.Contains(cfg, "name: "+c.want+"\n") {
+			t.Errorf("%q: want project %q:\n%s", c.dir, c.want, cfg)
+		}
+	}
+}
+
+func TestRunScriptRemovesItsLogWhenInterrupted(t *testing.T) {
+	r := newScriptRun(t, "--domain", "example.com")
+	r.stub(t, "infraguard", `kill -TERM "$PPID"`)
+	tmp := filepath.Join(r.root, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code, _ := r.run("TMPDIR=" + tmp)
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 143 || len(left) != 0 {
+		t.Fatalf("exit %d, left %v\n%s", code, left, out)
+	}
+}
+
+func TestRunScriptStopsAtTheWrongAccount(t *testing.T) {
+	r := newScriptRun(t, "--account", "123456789012")
+	r.stub(t, "aws", `echo "aws $*" >> "`+r.root+`/calls"; echo '{"Account": "999999999999"}'`)
+	out, code, calls := r.run()
+	if code != engine.ExitIncomplete || strings.Contains(calls, "aws iam") || strings.Contains(calls, "audit ") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, calls)
+	}
+}
+
+func TestInitSizesMaxTargetsToTheHosts(t *testing.T) {
+	root := workspaceRoot(t)
+	hosts := func(prefix string, n int) string {
+		list := make([]string, n)
+		for i := range list {
+			list[i] = fmt.Sprintf("%s%d.example.com", prefix, i)
+		}
+		return strings.Join(list, ",")
+	}
+	ws := filepath.Join(root, "ws")
+	code, out, errs := run(initEnv(nil), "init", "--dir", ws, "--domain", hosts("b", 101), "--web-domain", hosts("w", 1000))
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	for name, want := range map[string]string{"baseline.yaml": "max_targets: 101\n", "web.yaml": "max_targets: 1000\n"} {
+		if cfg := read(t, filepath.Join(ws, name)); !strings.Contains(cfg, want) {
+			t.Errorf("%s lacks %q", name, want)
+		}
+	}
+	for _, flag := range []string{"--domain", "--web-domain"} {
+		other := filepath.Join(root, "big"+flag)
+		code, _, errs = run(initEnv(nil), "init", "--dir", other, flag, hosts("h", 1001))
+		if code != ExitInvalid || !strings.Contains(errs, "1000") || !strings.Contains(errs, flag) {
+			t.Fatalf("%s: exit %d: %s", flag, code, errs)
+		}
+		if _, err := os.Stat(other); err == nil {
+			t.Fatal("a refused init created the workspace")
+		}
 	}
 }

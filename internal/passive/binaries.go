@@ -77,6 +77,7 @@ func (a BinAdapter) Plan(req Request, _ int, _ string) (PlanStep, error) {
 
 func (a BinAdapter) Execute(ctx context.Context, req Request, step PlanStep) (int, []byte, bool, error) {
 	spec := sandbox.Spec{
+		CheckID:  a.Describe().ID,
 		Entry:    step.Entry,
 		HostPath: step.HostBinary,
 		Flags:    step.Flags,

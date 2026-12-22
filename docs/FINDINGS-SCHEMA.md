@@ -161,9 +161,10 @@ final hash and report digest are printed to stderr so CI logs hold an external c
 This detects partial edits; it does not prevent a rewrite (external anchoring:
 `infraguard anchor`).
 
-**Not met:** subprocess argv and binary digest are not recorded. The ledger has a
-`subprocess` record kind that nothing writes. No external scanner is enabled in this build,
-so none runs unrecorded today.
+A `subprocess` record is written before each scanner starts; if it cannot be written, the
+scanner does not start. It holds the check ID, tool, manifest SHA-256, argument count, the
+arguments as a JSON list (cut at the ledger's value limit) and the SHA-256 of the whole list,
+but no environment names or values. The shipped manifest is empty, so this build writes none.
 
 ## Implementation at M1-E
 Packages `findings`, `audit`, `store`. Examples (illustrative, not results):

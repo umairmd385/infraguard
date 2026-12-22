@@ -241,7 +241,7 @@ func TestRunnerValidationAndNonLinuxFailClosed(t *testing.T) {
 	binPath, hashHex := writePrivateBinary(t, dir, "tool", []byte("binary"), 0o700)
 	entry := validEntryForHost(hashHex)
 
-	r := Runner{}
+	r := Runner{Record: func(Start) error { return nil }}
 	_, err := r.Run(context.Background(), Spec{
 		Entry:    entry,
 		HostPath: binPath,

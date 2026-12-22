@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +55,14 @@ func findVerifiedBinary(tool string, searchDirs []string) (sandbox.Entry, string
 	return sandbox.LookupVerifiedBinary(m, tool, "offline", searchDirs)
 }
 
+// gitleaksConfig is the only configuration the scanner reads: its built-in
+// rules. A --config flag outranks GITLEAKS_CONFIG and the tree's own file.
+const gitleaksConfig = "title = \"infraguard\"\n[extend]\nuseDefault = true\n"
+
+// ignoreFile is loaded from the scanned tree by gitleaks whatever the flags
+// say, so the sandbox shows it as empty.
+const ignoreFile = ".gitleaksignore"
+
 // Run executes the sandboxed offline Gitleaks repository adapter.
 func Run(ctx context.Context, req Request) Output {
 	entry, hostPath, status := findVerifiedBinary("gitleaks", req.BinSearchDirs)
@@ -65,13 +75,46 @@ func Run(ctx context.Context, req Request) Output {
 	if req.Runner == nil {
 		return errorOut(req.RepoDir, "failed")
 	}
-	// Run completely offline with repository git/config hooks ignored (--no-git, stdout JSON report).
+	return scan(ctx, req, entry, hostPath)
+}
+
+// scan runs a verified gitleaks so that nothing in the tree can narrow the scan.
+func scan(ctx context.Context, req Request, entry sandbox.Entry, hostPath string) Output {
+	var mask []string
+	switch st, err := os.Lstat(filepath.Join(req.RepoDir, ignoreFile)); {
+	case errors.Is(err, os.ErrNotExist):
+	case err == nil && st.Mode().IsRegular():
+		mask = []string{ignoreFile}
+	default:
+		return Output{Check: findings.Check{
+			ID: checkID, Version: "1", Target: req.RepoDir,
+			State: findings.Skipped, Reason: "repository_ignore_file",
+		}}
+	}
+	configDir, err := writeConfig()
+	if err != nil {
+		return errorOut(req.RepoDir, "failed")
+	}
+	defer func() { _ = os.RemoveAll(configDir) }()
+
+	// Offline, on the files as they are: no git history, hooks or configuration.
 	res, err := req.Runner.Run(ctx, sandbox.Spec{
+		CheckID:  checkID,
 		Entry:    entry,
 		HostPath: hostPath,
-		Flags:    []string{"detect", "--no-git", "--source", "/repo", "--report-format", "json", "--report-path", "-", "--exit-code", "0"},
-		RepoDir:  req.RepoDir,
+		Flags: []string{"detect", "--no-git", "--source", "/repo",
+			"--config", "/input/gitleaks.toml", "--gitleaks-ignore-path", "/input", "--ignore-gitleaks-allow",
+			"--report-format", "json", "--report-path", "-", "--exit-code", "0"},
+		InputDir:  configDir,
+		RepoDir:   req.RepoDir,
+		MaskFiles: mask,
 	})
+	if errors.Is(err, sandbox.ErrCanary) {
+		return Output{Check: findings.Check{
+			ID: checkID, Version: "1", Target: req.RepoDir,
+			State: findings.Skipped, Reason: "sandbox_canary_failed",
+		}}
+	}
 	if err != nil {
 		if errors.Is(err, sandbox.ErrOutputLimit) {
 			return partialOut(req.RepoDir, "scanner_limit_reached", nil)
@@ -240,4 +283,21 @@ func cleanPath(p string) string {
 		return p[:200]
 	}
 	return p
+}
+
+// writeConfig puts the configuration in a private directory of its own.
+func writeConfig() (dir string, failed error) {
+	tmp, err := os.MkdirTemp("", "ig-gitleaks-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if failed != nil {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+	if dir, err = filepath.EvalSymlinks(tmp); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "gitleaks.toml"), []byte(gitleaksConfig), 0o400)
 }

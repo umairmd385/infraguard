@@ -1,7 +1,7 @@
 # Platform support
 Status: Accepted at M0 (2026-12-04), ADR-0009. Implemented; no platform is qualified (M1-Q pending). CI is configured to run the tests on Ubuntu 24.04, amd64 and arm64.
 
-Every command except `version`, `help` and `sbom` refuses (exit 6) outside linux/amd64 and
+Every command except `version`, `help`, `sbom` and `discover-script` refuses (exit 6) outside linux/amd64 and
 linux/arm64. amd64
 is the primary platform; arm64 is intended but **not runtime-qualified**; macOS and Windows
 are compile-only.
@@ -19,8 +19,8 @@ ownership and mode semantics) and refuses if absent. `doctor` and `audit` run th
 temporary directory, before anything is created; other commands refuse without `openat2`.
 There is no weaker fallback.
 External scanners additionally need Linux 5.12+ (5.14+ for an exact process limit).
-Running as root is warned for native checks; adapters never run as root. Adapters are refused
-as root. **Not met:** native checks give no warning.
+`audit` warns when built-in checks run as root (not for `active` or `repository` runs).
+External scanners are refused as root.
 
 ## Report storage filesystems (M1-E)
 Only the ext2/3/4 family is accepted (they share one identifier). tmpfs, overlay, XFS,
