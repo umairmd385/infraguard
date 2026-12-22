@@ -166,7 +166,7 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 	exceptionWarnings(out, exceptions)
 	// Of what was found, not of what an oversized report had room for.
 	for _, id := range exceptions.Unused(got.Findings) {
-		out.Line("exception %s matched no finding", id)
+		out.Line("exception %s was not applied to any finding", id)
 	}
 	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
 	out.Line("report digest sha256 %s", published.Digest)

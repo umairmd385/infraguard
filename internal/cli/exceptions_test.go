@@ -113,7 +113,7 @@ reporting: {output_directory: ./reports}
 		t.Fatalf("all accepted: exit %d\n%s%s", code, out, errs)
 	}
 	contains(t, out, fmt.Sprintf("findings: %d,", n), fmt.Sprintf("accepted: %d", n), "outcome: findings")
-	if strings.Contains(out, "warning:") || strings.Contains(out, "matched no finding") {
+	if strings.Contains(out, "warning:") || strings.Contains(out, "was not applied") {
 		t.Errorf("unexpected warning:\n%s", out)
 	}
 	rep := inspect(t, out)
@@ -171,7 +171,7 @@ reporting: {output_directory: ./reports}
 		t.Errorf("with a stray entry: exit %d\n%s", code, out)
 	}
 	expiring := "warning: exception EX-1 expires " + soon.UTC().Format("2006-01-02T15:04:05Z")
-	contains(t, out, fmt.Sprintf("exception EX-%d matched no finding", n+1), expiring)
+	contains(t, out, fmt.Sprintf("exception EX-%d was not applied to any finding", n+1), expiring)
 
 	// The offline commands say what is about to lapse, and plan names the file.
 	for _, name := range []string{"validate", "plan"} {
