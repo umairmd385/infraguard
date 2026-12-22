@@ -24,6 +24,7 @@ import (
 // connection count, and connection/packet pacing (M4-S, ADR-0003).
 type ActivePolicy struct {
 	CIDRs          []netip.Prefix
+	ExcludedCIDRs  []netip.Prefix
 	Ports          []uint16
 	Private        bool // false = enforce PublicDestination; true = enforce PrivateDestination(CIDRs)
 	RatePerSecond  int  // max connections per second (default 2, max 100)
@@ -47,6 +48,11 @@ func normalizeActivePolicy(p ActivePolicy) (ActivePolicy, error) {
 			return ActivePolicy{}, ErrActivePolicy
 		}
 		if !p.Private && netaddr.SpecialUse(c) {
+			return ActivePolicy{}, ErrActivePolicy
+		}
+	}
+	for _, ex := range p.ExcludedCIDRs {
+		if !ex.IsValid() || ex != ex.Masked() || ex.Addr().Is4In6() {
 			return ActivePolicy{}, ErrActivePolicy
 		}
 	}
@@ -179,6 +185,11 @@ func (a *ActiveEgress) allowAddrPort(addr netip.Addr, port uint16) bool {
 	if !inGrant {
 		return false
 	}
+	for _, ex := range a.policy.ExcludedCIDRs {
+		if ex.Contains(addr) {
+			return false
+		}
+	}
 	return a.destCheck(addr)
 }
 
@@ -279,6 +290,8 @@ func (a *ActiveEgress) handleConn(client net.Conn) {
 			return
 		}
 		defer func() { _ = remote.Close() }()
+		stopRemote := context.AfterFunc(a.ctx, func() { _ = remote.Close() })
+		defer stopRemote()
 		req.URL.Scheme, req.URL.Host, req.RequestURI, req.Close = "", "", "", true
 		req.Header.Del("Proxy-Connection")
 		if err := req.Write(remote); err != nil {

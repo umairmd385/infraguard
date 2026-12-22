@@ -9,12 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/audit"
 	"github.com/umairmd385/infraguard/internal/findings"
-	"github.com/umairmd385/infraguard/internal/safefile"
 	"github.com/umairmd385/infraguard/internal/store"
 )
 
@@ -149,16 +147,7 @@ func inspectAndReadRun(root, runID string) (auditRaw, reportRaw []byte, err erro
 	if !res.Published {
 		return nil, nil, fmt.Errorf("%w: run is not verified published (%s)", ErrAnchor, res.Reason)
 	}
-	runDir := filepath.Join(root, runID)
-	auditRaw, err = safefile.Read(filepath.Join(runDir, "audit.jsonl"), audit.MaxSize)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: read audit ledger: %v", ErrAnchor, err)
-	}
-	reportRaw, err = safefile.Read(filepath.Join(runDir, "report.json"), findings.MaxReport)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: read report: %v", ErrAnchor, err)
-	}
-	return auditRaw, reportRaw, nil
+	return res.LedgerRaw, res.ReportRaw, nil
 }
 
 // CreateAnchor inspects an immutable run directory via store.Inspect and

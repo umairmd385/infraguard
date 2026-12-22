@@ -12,8 +12,32 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/findings"
 	"go.yaml.in/yaml/v3"
 )
+
+func severityRank(s string) int {
+	switch s {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	default:
+		return 4
+	}
+}
+
+// sortBySeverity orders module findings critical-first so bounded Collectors
+// retain highest-risk items ahead of lower-severity warnings.
+func sortBySeverity(finds []findings.Finding) {
+	slices.SortStableFunc(finds, func(a, b findings.Finding) int {
+		return severityRank(a.Severity) - severityRank(b.Severity)
+	})
+}
 
 // MaxSnapshot bounds verified offline cloud/cluster/host snapshot inputs.
 const MaxSnapshot = 16 << 20
@@ -27,9 +51,55 @@ var (
 	ErrSnapshotStale = errors.New("infrastructure snapshot is stale")
 )
 
-// SnapshotMetadata records optional collection timestamp metadata.
+// SnapshotMetadata records when and from where a snapshot was collected.
 type SnapshotMetadata struct {
 	ExportedAt string `json:"exported_at,omitempty"`
+	// Target is the account, cluster or host the snapshot was read from.
+	Target string `json:"target,omitempty"`
+	// Incomplete names the sections the collector could not read in full.
+	Incomplete []string `json:"incomplete,omitempty"`
+	Regions    []string `json:"regions,omitempty"`
+}
+
+// CheckTarget says why a snapshot may not be evaluated for target; "" means it
+// may. A snapshot that names no target is accepted only when a run has one.
+func CheckTarget(snapshotTarget, target string, targets int) string {
+	switch {
+	case snapshotTarget == target, snapshotTarget == "" && targets <= 1:
+		return ""
+	case snapshotTarget == "":
+		return "snapshot_target_unknown"
+	}
+	return "snapshot_target_mismatch"
+}
+
+// moduleCheck builds the check for one evaluated module. present maps each
+// section the module reads to whether the snapshot carried it. A section that
+// is absent or marked incomplete can never yield a PASS.
+func moduleCheck(id, target, source string, meta *SnapshotMetadata, present map[string]bool, finds []findings.Finding) findings.Check {
+	complete := true
+	for section, ok := range present {
+		if !ok || meta != nil && slices.Contains(meta.Incomplete, section) {
+			complete = false
+		}
+	}
+	c := findings.Check{
+		ID: id, Version: "1", Target: target, State: findings.Pass,
+		Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
+		Observations: []findings.Observation{{ID: source, Status: findings.Observed}},
+	}
+	if !complete {
+		c.State, c.Completeness, c.Reason = findings.Unknown, findings.Partial, "snapshot_incomplete"
+		c.Observations = []findings.Observation{{ID: source, Status: findings.Incomplete, Reason: "unreported"}}
+	}
+	for _, f := range finds {
+		if f.State == findings.Fail {
+			c.State = findings.Fail
+			break
+		}
+		c.State = findings.Warning
+	}
+	return c
 }
 
 // CheckSnapshotFreshness enforces maxAge when configured (> 0) against exportedAt.
@@ -64,9 +134,29 @@ var allowedAWSActions = []string{
 	"iam:GetAccountSummary",
 	"iam:ListUsers",
 	"iam:ListUserPolicies",
+	"iam:ListAttachedUserPolicies",
+	"iam:GetAccountAuthorizationDetails",
 	"s3:ListAllMyBuckets",
-	"s3:GetPublicAccessBlock",
+	"s3:GetBucketPublicAccessBlock",
 	"s3:GetBucketPolicyStatus",
+	"ec2:DescribeRegions",
+	"ec2:DescribeInstances",
+	"ec2:DescribeSecurityGroups",
+	"ec2:DescribeVpcs",
+	"cloudtrail:DescribeTrails",
+	"cloudtrail:GetTrailStatus",
+}
+
+// accountWideAWSActions have no resource-level permissions in IAM, so only
+// "*" grants them.
+var accountWideAWSActions = []string{
+	"sts:GetCallerIdentity",
+	"iam:GetAccountSummary",
+	"iam:ListUsers",
+	"iam:GetAccountAuthorizationDetails",
+	"s3:ListAllMyBuckets",
+	"ec2:DescribeRegions",
+	"ec2:DescribeInstances",
 	"ec2:DescribeSecurityGroups",
 	"ec2:DescribeVpcs",
 	"cloudtrail:DescribeTrails",
@@ -80,6 +170,8 @@ var allowedK8sResources = []string{
 var allowedHostInspectPaths = []string{
 	"/etc/docker/daemon.json",
 	"/etc/ssh/sshd_config",
+	"/etc/ssh/sshd_config.d",
+	"/proc/*/cmdline",
 	"/proc/sys/net/ipv4/ip_forward",
 	"/proc/sys/kernel/kptr_restrict",
 	"/proc/sys/fs/suid_dumpable",
@@ -119,7 +211,13 @@ func VerifyAWSLeastPrivilege(raw []byte) error {
 			}
 		}
 		for _, res := range st.Resource {
-			if res == "*" || !strings.HasPrefix(res, "arn:aws:") {
+			if res == "*" {
+				for _, act := range st.Action {
+					if !slices.Contains(accountWideAWSActions, act) {
+						return fmt.Errorf("%w: AWS action %q must be scoped to a resource", ErrPolicyViolation, act)
+					}
+				}
+			} else if !strings.HasPrefix(res, "arn:aws:") {
 				return fmt.Errorf("%w: overly broad AWS resource %q", ErrPolicyViolation, res)
 			}
 		}

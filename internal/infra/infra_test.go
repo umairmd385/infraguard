@@ -3,6 +3,7 @@ package infra
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func TestLeastPrivilegeRejectsEscalation(t *testing.T) {
 		[]byte(`{"Version":"2012-10-17","Statement":[{"Sid":"W","Effect":"Allow","Action":["*"],"Resource":["arn:aws:iam::*:root"]}]}`),
 		[]byte(`{"Version":"2012-10-17","Statement":[{"Sid":"W","Effect":"Allow","Action":["s3:PutBucketPolicy"],"Resource":["arn:aws:s3:::*"]}]}`),
 		[]byte(`{"Version":"2012-10-17","Statement":[{"Sid":"S","Effect":"Allow","Action":["secretsmanager:GetSecretValue"],"Resource":["arn:aws:secretsmanager:*:*:secret:*"]}]}`),
-		[]byte(`{"Version":"2012-10-17","Statement":[{"Sid":"R","Effect":"Allow","Action":["s3:ListAllMyBuckets"],"Resource":["*"]}]}`),
+		[]byte(`{"Version":"2012-10-17","Statement":[{"Sid":"R","Effect":"Allow","Action":["s3:GetBucketPolicyStatus"],"Resource":["*"]}]}`),
 	}
 	for i, raw := range badAWS {
 		if err := VerifyAWSLeastPrivilege(raw); !errors.Is(err, ErrPolicyViolation) {
@@ -132,9 +133,9 @@ func TestEvaluateK8sPosture(t *testing.T) {
 		"k8s-privileged-pod:prod/api",
 		"k8s-host-namespace-shared:prod/api",
 		"k8s-root-container:prod/api",
-		"k8s-rbac-wildcard:dev-admin",
-		"k8s-cluster-admin-binding:dev-admin",
-		"k8s-rbac-secrets-access:dev-admin",
+		"k8s-rbac-wildcard:dev-admin:Group:devs",
+		"k8s-cluster-admin-binding:dev-admin:Group:devs",
+		"k8s-rbac-secrets-access:dev-admin:Group:devs",
 		"k8s-default-allow-namespace:prod",
 	} {
 		if !slices.Contains(keys, want) {
@@ -247,5 +248,57 @@ func TestShadowAIAndEscalationAndFreshness(t *testing.T) {
 	}
 	if err := CheckSnapshotFreshness("", 2*time.Hour, now); !errors.Is(err, ErrSnapshotStale) {
 		t.Fatalf("missing exported_at error=%v, want ErrSnapshotStale", err)
+	}
+}
+
+func TestEvaluateK8sSeverityOrderingAndMultiSubjectRBAC(t *testing.T) {
+	raw := []byte(`{
+		"workloads": [
+			{"namespace": "app", "name": "low-first", "run_as_non_root": true, "writable_rootfs": true},
+			{"namespace": "sys", "name": "crit-second", "run_as_non_root": true, "privileged": true}
+		],
+		"rbac_bindings": [
+			{"name": "crb/shared-admin", "subject": "User:alice", "cluster_admin": true, "wildcard_rules": true, "grants_secrets": true},
+			{"name": "crb/shared-admin", "subject": "User:bob", "cluster_admin": true, "wildcard_rules": true, "grants_secrets": true}
+		]
+	}`)
+	snap, err := ParseK8sSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds := EvaluateK8s("stage-eks", []string{"k8s-workloads", "k8s-rbac"}, snap)
+	var workloadSevs []string
+	var rbacKeys []string
+	for _, f := range finds {
+		switch f.CheckID {
+		case "k8s.workloads":
+			workloadSevs = append(workloadSevs, f.Severity)
+		case "k8s.rbac":
+			rbacKeys = append(rbacKeys, f.Key)
+		}
+	}
+	if len(workloadSevs) != 2 || workloadSevs[0] != "critical" || workloadSevs[1] != "low" {
+		t.Fatalf("expected critical before low in k8s.workloads, got %v", workloadSevs)
+	}
+	if len(rbacKeys) != 6 {
+		t.Fatalf("expected 6 distinct RBAC findings across 2 subjects, got %d (%v)", len(rbacKeys), rbacKeys)
+	}
+	seen := map[string]bool{}
+	for _, k := range rbacKeys {
+		if seen[k] {
+			t.Fatalf("duplicate RBAC finding key %q in %v", k, rbacKeys)
+		}
+		seen[k] = true
+	}
+	// Verify replica-aggregated workload titles include pod count while keeping key stable.
+	repSnap, err := ParseK8sSnapshot([]byte(`{
+		"workloads": [{"namespace": "kube-system", "name": "daemonset/aws-node", "owner_kind": "DaemonSet", "owner_name": "aws-node", "replicas": 4, "privileged": true, "run_as_non_root": true}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, repFinds := EvaluateK8s("stage-eks", []string{"k8s-workloads"}, repSnap)
+	if len(repFinds) != 1 || repFinds[0].Key != "k8s-privileged-pod:kube-system/daemonset/aws-node" || !strings.Contains(repFinds[0].Title, "x4 pods") {
+		t.Fatalf("unexpected replica-aggregated finding: %+v", repFinds)
 	}
 }

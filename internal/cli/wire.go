@@ -26,11 +26,11 @@ type guardClient interface {
 	Get(ctx context.Context, h netguard.Handle, addr netip.Addr) (netguard.Response, error)
 }
 
-func registerChecks(guard *netguard.Guard, selectors map[string][]string) (engine.Registry, error) {
-	return registerChecksWith(guard, selectors)
+func registerChecks(guard *netguard.Guard, selectors map[string][]string, domains ...string) (engine.Registry, error) {
+	return registerChecksWith(guard, selectors, domains...)
 }
 
-func registerChecksWith(client guardClient, selectors map[string][]string) (engine.Registry, error) {
+func registerChecksWith(client guardClient, selectors map[string][]string, domains ...string) (engine.Registry, error) {
 	return engine.NewRegistry(
 		engine.Registration{ID: "dns.resolution", Check: checkdns.NewResolution(client)},
 		engine.Registration{ID: "dns.zone", Check: checkdns.NewZone(client)},
@@ -38,7 +38,7 @@ func registerChecksWith(client guardClient, selectors map[string][]string) (engi
 		engine.Registration{ID: "dns.dnssec", Check: checkdns.NewDNSSEC(client)},
 		engine.Registration{ID: "email.mx", Check: checkemail.NewMX(client)},
 		engine.Registration{ID: "email.spf", Check: checkemail.NewSPF(client)},
-		engine.Registration{ID: "email.dmarc", Check: checkemail.NewDMARC(client)},
+		engine.Registration{ID: "email.dmarc", Check: checkemail.NewDMARC(client, domains...)},
 		engine.Registration{ID: "email.dkim", Check: checkemail.NewDKIM(client, selectors)},
 		engine.Registration{ID: "tls.certificate", Check: checktls.NewCertificate(client)},
 		engine.Registration{ID: "tls.protocols", Check: checktls.NewProtocols(client)},
@@ -74,7 +74,11 @@ func expectWithGuard(guard *netguard.Guard, selectors map[string][]string) func(
 		case "email.spf":
 			return &engine.Scope{Expected: []string{"dns:" + c.Target + ":TXT"}}
 		case "email.dmarc":
-			return &engine.Scope{Expected: []string{"dns:_dmarc." + c.Target + ":TXT"}}
+			members := filterObservedPrefix(h.ObservedMembers(), "dns:_dmarc.")
+			if len(members) == 0 {
+				members = []string{"dns:_dmarc." + c.Target + ":TXT"}
+			}
+			return &engine.Scope{Expected: members}
 		case "email.dkim":
 			sels := normalizeSelectors(selectors[c.Target])
 			if len(sels) == 0 {

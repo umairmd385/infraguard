@@ -3,6 +3,7 @@
 package netguard
 
 import (
+	"context"
 	"io"
 	"net"
 	"sync"
@@ -42,6 +43,7 @@ func startLoopbackBridge(unixSock string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -55,11 +57,15 @@ func startLoopbackBridge(unixSock string) (string, func(), error) {
 			go func(src net.Conn) {
 				defer wg.Done()
 				defer func() { _ = src.Close() }()
+				stopSrc := context.AfterFunc(ctx, func() { _ = src.Close() })
+				defer stopSrc()
 				dst, err := net.DialTimeout("unix", unixSock, 5*time.Second)
 				if err != nil {
 					return
 				}
 				defer func() { _ = dst.Close() }()
+				stopDst := context.AfterFunc(ctx, func() { _ = dst.Close() })
+				defer stopDst()
 				done := make(chan struct{}, 2)
 				go func() {
 					_, _ = io.Copy(dst, src)
@@ -81,6 +87,7 @@ func startLoopbackBridge(unixSock string) (string, func(), error) {
 		}
 	}()
 	return ln.Addr().String(), func() {
+		cancel()
 		_ = ln.Close()
 		wg.Wait()
 	}, nil

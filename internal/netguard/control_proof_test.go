@@ -108,4 +108,25 @@ func TestVerifyControlPublicActiveTXTOwnershipAndCIDRPinning(t *testing.T) {
 			t.Fatalf("audit ledger leaked verification_token: %s", rec)
 		}
 	}
+
+	// 4. Active CIDR target overlapping exclude_cidrs must fail closed with ErrBlocked.
+	cfgDir := filepath.Dir(cfgPath)
+	exCfg := `version: 1
+project: {name: m4-ex, environment: test}
+scope:
+  cidrs: [93.184.216.0/26]
+  exclude_cidrs: [93.184.216.8/29]
+assessment: {activity: active, network: public, modules: [port-scan], dns_timeout: 1s}
+authorization: {grants_file: grants.yaml, grant_id: GR-M4-01}
+dns: {resolver: "` + dnsSrv.addr + `"}
+`
+	exPath := filepath.Join(cfgDir, "ex.yaml")
+	if err := os.WriteFile(exPath, []byte(exCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g4, _, _, _ := newGuardAt(t, exPath)
+	h4 := passiveIssue(t, g4, "active.port-scan", "93.184.216.0/26", "control:verify", "active:egress")
+	if _, err := g4.VerifyControl(t.Context(), h4); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("excluded CIDR overlap got %v, want ErrBlocked", err)
+	}
 }

@@ -24,9 +24,10 @@ func runPassiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard
 func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.Guard, client passive.ProviderClient, runner passive.SandboxRunner, plan []planner.Check, env Env, settings config.Config, now time.Time) (engine.Results, []findings.DiscoveredAsset, int) {
 	checks := make([]findings.Check, len(plan))
 	var (
-		mu       sync.Mutex
-		allFinds []findings.Finding
-		rec      passive.Recorder
+		mu        sync.Mutex
+		collector findings.Collector
+		internal  bool
+		rec       passive.Recorder
 	)
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
 	var wg sync.WaitGroup
@@ -112,7 +113,7 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 			rec.Add(out.Discovered, out.Dropped)
 			if len(out.Findings) > 0 {
 				mu.Lock()
-				allFinds = append(allFinds, out.Findings...)
+				addCollectedFindings(&collector, &internal, out.Findings)
 				mu.Unlock()
 			}
 		}(i, c)
@@ -122,7 +123,9 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 	discovered, dropped := rec.Snapshot()
 	return engine.Results{
 		Checks:   checks,
-		Findings: allFinds,
+		Findings: collector.Findings(),
+		Omitted:  collector.Omitted(),
+		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}, discovered, dropped
 }

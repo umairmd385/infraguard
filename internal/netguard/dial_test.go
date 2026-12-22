@@ -284,12 +284,23 @@ func TestCancellationInterruptsHandshakeAndRead(t *testing.T) { // N37
 }
 
 func TestOpenRefusesEnvironmentThatChangesTLS(t *testing.T) {
-	for _, name := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		t.Run(name, func(t *testing.T) {
+	t.Run("GODEBUG", func(t *testing.T) {
+		run, _ := newRun(t, withResolver(unusedResolver))
+		t.Setenv("GODEBUG", "")
+		if _, err := Open(run, "unused"); !errors.Is(err, ErrEnvironment) {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		t.Run(name+"-ignored", func(t *testing.T) {
 			run, _ := newRun(t, withResolver(unusedResolver))
-			t.Setenv(name, "")
-			if _, err := Open(run, "unused"); !errors.Is(err, ErrEnvironment) {
-				t.Error(err)
+			t.Setenv(name, "/nonexistent/ca.pem")
+			g, err := Open(run, "unused")
+			if g != nil {
+				g.Close()
+			}
+			if errors.Is(err, ErrEnvironment) {
+				t.Errorf("%s should be ignored, got ErrEnvironment: %v", name, err)
 			}
 		})
 	}

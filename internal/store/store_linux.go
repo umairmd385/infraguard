@@ -651,7 +651,7 @@ func Inspect(root, runID string) (Result, error) {
 	if !evidenceIntact(dirfd, ledger) {
 		return no("an evidence file is missing or altered")
 	}
-	return Result{Published: true, Digest: digest, Report: &rep}, nil
+	return Result{Published: true, Digest: digest, Report: &rep, ReportRaw: body, LedgerRaw: ledger}, nil
 }
 
 // evidenceIntact checks every file the verified ledger recorded, against

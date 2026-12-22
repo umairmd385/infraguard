@@ -9,7 +9,7 @@ func isDNS(op string) bool { return strings.HasPrefix(op, "dns:") }
 
 // permitted is the capability matrix: which operations a module may perform on
 // an asset. Derived names are for queries only.
-func permitted(module, asset string, selectors, providers []string) func(string) bool {
+func permitted(module, asset string, selectors, providers, parents []string) func(string) bool {
 	return func(op string) bool {
 		if module == "discovery" {
 			if prov, ok := strings.CutPrefix(op, "provider:"); ok {
@@ -50,7 +50,8 @@ func permitted(module, asset string, selectors, providers []string) func(string)
 				derived := name == "_dmarc."+asset || slices.ContainsFunc(selectors, func(s string) bool {
 					return name == strings.ToLower(s)+"._domainkey."+asset
 				})
-				return name == asset && (typ == "MX" || typ == "TXT") || derived && typ == "TXT"
+				inherited := slices.ContainsFunc(parents, func(p string) bool { return name == "_dmarc."+p })
+				return name == asset && (typ == "MX" || typ == "TXT") || (derived || inherited) && typ == "TXT"
 			case "tls", "http":
 				return name == asset && (typ == "A" || typ == "AAAA")
 			}

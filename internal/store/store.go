@@ -60,6 +60,8 @@ type Result struct {
 	Reason    string // why not
 	Digest    string
 	Report    *findings.Report
+	ReportRaw []byte `json:"-"`
+	LedgerRaw []byte `json:"-"`
 }
 
 // Succeeded is true only for a verified, published report whose assessment

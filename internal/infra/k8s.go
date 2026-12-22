@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/umairmd385/infraguard/internal/findings"
 )
@@ -15,6 +16,9 @@ type K8sSnapshot struct {
 	Workloads []struct {
 		Namespace        string `json:"namespace"`
 		Name             string `json:"name"`
+		OwnerKind        string `json:"owner_kind,omitempty"`
+		OwnerName        string `json:"owner_name,omitempty"`
+		Replicas         int    `json:"replicas,omitempty"`
 		Privileged       bool   `json:"privileged"`
 		HostNamespace    bool   `json:"host_namespace"`
 		RunAsNonRoot     bool   `json:"run_as_non_root"`
@@ -55,26 +59,26 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 	return s, nil
 }
 
+// broadSubject reports built-in subjects that stand for anyone, or for every
+// service account, and so are never an expected system grant.
+func broadSubject(subject string) bool {
+	_, name, _ := strings.Cut(subject, ":")
+	switch name {
+	case "system:anonymous", "system:unauthenticated", "system:authenticated", "system:serviceaccounts":
+		return true
+	}
+	return false
+}
+
 // EvaluateK8s produces deterministic findings for selected M8 Kubernetes modules.
 func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings.Check, []findings.Finding) {
 	var checks []findings.Check
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "k8s_cluster", Name: cluster}
 
-	addCheck := func(id string, modFinds []findings.Finding) {
-		state := findings.Pass
-		for _, f := range modFinds {
-			if f.State == findings.Fail {
-				state = findings.Fail
-				break
-			}
-			state = findings.Warning
-		}
-		checks = append(checks, findings.Check{
-			ID: id, Version: "1", Target: cluster, State: state,
-			Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
-			Observations: []findings.Observation{{ID: "snapshot:k8s", Status: findings.Observed}},
-		})
+	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
+		sortBySeverity(modFinds)
+		checks = append(checks, moduleCheck(id, cluster, "snapshot:k8s", snap.Metadata, present, modFinds))
 		out = append(out, modFinds...)
 	}
 
@@ -82,11 +86,15 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 		var mf []findings.Finding
 		for _, w := range snap.Workloads {
 			ref := w.Namespace + "/" + w.Name
+			label := ref
+			if w.Replicas > 1 {
+				label = fmt.Sprintf("%s (x%d pods)", ref, w.Replicas)
+			}
 			if w.Privileged {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-privileged-pod:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "critical", Confidence: "high",
-					Title:        "Privileged workload " + ref,
+					Title:        "Privileged workload " + label,
 					Impact:       "Privileged containers bypass Linux capability isolation and can escape to the node.",
 					Verification: "Inspect PodSpec securityContext.privileged on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set securityContext.privileged: false and drop unnecessary capabilities."},
@@ -98,7 +106,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-host-namespace-shared:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + ref + " shares host PID/IPC/network namespace",
+					Title:        "Workload " + label + " shares host PID/IPC/network namespace",
 					Impact:       "Sharing host namespaces exposes node processes, sockets, and traffic across pods.",
 					Verification: "Verify hostNetwork, hostPID, and hostIPC are false on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Disable hostNetwork, hostPID, and hostIPC under Pod Security Restricted baseline."},
@@ -110,7 +118,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-root-container:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "medium",
-					Title:        "Workload " + ref + " may run as UID 0 (runAsNonRoot disabled)",
+					Title:        "Workload " + label + " may run as UID 0 (runAsNonRoot disabled)",
 					Impact:       "Container escape or volume bugs executed as root carry elevated blast radius.",
 					Verification: "Inspect securityContext.runAsNonRoot on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Enforce runAsNonRoot: true and a non-zero runAsUser."},
@@ -122,9 +130,9 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-hostpath-mount:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + ref + " mounts node hostPath volumes",
+					Title:        "Workload " + label + " mounts node hostPath volumes",
 					Impact:       "Writable or sensitive hostPath mounts allow node filesystem tampering and kubelet credential theft.",
-					Verification: "kubectl get pod -n " + w.Namespace + " " + w.Name + " -o jsonpath='{.spec.volumes[*].hostPath}'",
+					Verification: "kubectl get pods -n " + w.Namespace + " -o jsonpath='{.items[*].spec.volumes[*].hostPath}'",
 					Remediation: findings.Remediation{
 						General:          "Remove hostPath volumes and enforce Pod Security Restricted baseline.",
 						PlatformSpecific: []string{"kubectl label ns " + w.Namespace + " pod-security.kubernetes.io/enforce=restricted"},
@@ -137,7 +145,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "high",
-					Title:        "Workload " + ref + " automatically mounts a ServiceAccount token",
+					Title:        "Workload " + label + " automatically mounts a ServiceAccount token",
 					Impact:       "Compromised application pods can query the Kubernetes API directly using mounted JWT tokens.",
 					Verification: "Inspect spec.automountServiceAccountToken on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set automountServiceAccountToken: false unless the workload intentionally calls the Kubernetes API."},
@@ -149,7 +157,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-writable-rootfs:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "low", Confidence: "high",
-					Title:        "Workload " + ref + " allows writes to root filesystem",
+					Title:        "Workload " + label + " allows writes to root filesystem",
 					Impact:       "Attackers exploiting app bugs can drop tools or modify runtime scripts in place.",
 					Verification: "Inspect securityContext.readOnlyRootFilesystem on " + ref + ".",
 					Remediation:  findings.Remediation{General: "Set securityContext.readOnlyRootFilesystem: true and mount explicit emptyDir volumes where needed."},
@@ -161,7 +169,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-exposed-ai-service:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + ref + " exposes AI/ML inference or vector port without isolation",
+					Title:        "Workload " + label + " exposes AI/ML inference or vector port without isolation",
 					Impact:       "Unauthenticated AI/vector ports inside or outside the cluster permit model/data extraction and abuse.",
 					Verification: "Inspect Service/Ingress exposure and NetworkPolicies targeting " + ref + ".",
 					Remediation:  findings.Remediation{General: "Place AI services behind authenticated internal gateways and enforce namespace default-deny NetworkPolicies."},
@@ -170,18 +178,18 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				}
 			}
 		}
-		addCheck("k8s.workloads", mf)
+		addCheck("k8s.workloads", map[string]bool{"workloads": snap.Workloads != nil}, mf)
 	}
 
 	if slices.Contains(modules, "k8s-rbac") {
 		var mf []findings.Finding
 		for _, b := range snap.RBACBindings {
-			if b.SystemSubject {
+			if b.SystemSubject && !broadSubject(b.Subject) {
 				continue
 			}
 			if b.WildcardRules {
 				if f, err := findings.New(findings.Input{
-					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-rbac-wildcard:" + b.Name, Asset: asset,
+					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-rbac-wildcard:" + b.Name + ":" + b.Subject, Asset: asset,
 					State: findings.Fail, Severity: "critical", Confidence: "high",
 					Title:        "RBAC binding " + b.Name + " grants wildcard rules to " + b.Subject,
 					Impact:       "Wildcard RBAC permits creating privileged pods or reading cluster secrets.",
@@ -193,9 +201,9 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 			if b.ClusterAdmin {
 				if f, err := findings.New(findings.Input{
-					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-cluster-admin-binding:" + b.Name, Asset: asset,
+					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-cluster-admin-binding:" + b.Name + ":" + b.Subject, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Non-system subject " + b.Subject + " bound to cluster-admin (" + b.Name + ")",
+					Title:        "Subject " + b.Subject + " bound to cluster-admin (" + b.Name + ")",
 					Impact:       "Full cluster-admin privileges turn any pod compromise into total cluster takeover.",
 					Verification: "Inspect ClusterRoleBinding " + b.Name + ".",
 					Remediation:  findings.Remediation{General: "Remove cluster-admin binding and scope permissions to specific namespaces."},
@@ -205,7 +213,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 			if b.GrantsSecrets {
 				if f, err := findings.New(findings.Input{
-					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-rbac-secrets-access:" + b.Name, Asset: asset,
+					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-rbac-secrets-access:" + b.Name + ":" + b.Subject, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
 					Title:        "RBAC binding " + b.Name + " exposes Secrets to " + b.Subject,
 					Impact:       "Access to Kubernetes Secrets enables credential theft across workloads.",
@@ -216,7 +224,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				}
 			}
 		}
-		addCheck("k8s.rbac", mf)
+		addCheck("k8s.rbac", map[string]bool{"rbac_bindings": snap.RBACBindings != nil}, mf)
 	}
 
 	if slices.Contains(modules, "k8s-network") {
@@ -235,7 +243,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				}
 			}
 		}
-		addCheck("k8s.network", mf)
+		addCheck("k8s.network", map[string]bool{"network_policies": snap.NetworkPolicies != nil}, mf)
 	}
 
 	return checks, out

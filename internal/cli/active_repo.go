@@ -22,8 +22,9 @@ import (
 func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config) engine.Results {
 	checks := make([]findings.Check, len(plan))
 	var (
-		mu       sync.Mutex
-		allFinds []findings.Finding
+		mu        sync.Mutex
+		collector findings.Collector
+		internal  bool
 	)
 
 	tmpDir, err := os.MkdirTemp("", "ig-egress-*")
@@ -39,6 +40,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 
 	ae, err := netguard.StartActiveEgress(ctx, sockDir, netguard.ActivePolicy{
 		CIDRs:         run.GrantCIDRs(),
+		ExcludedCIDRs: run.ExcludedCIDRs(),
 		Ports:         run.GrantPorts(),
 		Private:       run.Network() == "private",
 		RatePerSecond: settings.Assessment.TCPPerSecond,
@@ -128,7 +130,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 			checks[idx] = out.Check
 			if len(out.Findings) > 0 {
 				mu.Lock()
-				allFinds = append(allFinds, out.Findings...)
+				addCollectedFindings(&collector, &internal, out.Findings)
 				mu.Unlock()
 			}
 		}(i, c)
@@ -137,7 +139,9 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 
 	return engine.Results{
 		Checks:   checks,
-		Findings: allFinds,
+		Findings: collector.Findings(),
+		Omitted:  collector.Omitted(),
+		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
 }
@@ -145,8 +149,9 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config) engine.Results {
 	checks := make([]findings.Check, len(plan))
 	var (
-		mu       sync.Mutex
-		allFinds []findings.Finding
+		mu        sync.Mutex
+		collector findings.Collector
+		internal  bool
 	)
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
 	var wg sync.WaitGroup
@@ -178,7 +183,7 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 			checks[idx] = out.Check
 			if len(out.Findings) > 0 {
 				mu.Lock()
-				allFinds = append(allFinds, out.Findings...)
+				addCollectedFindings(&collector, &internal, out.Findings)
 				mu.Unlock()
 			}
 		}(i, c)
@@ -187,7 +192,9 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 
 	return engine.Results{
 		Checks:   checks,
-		Findings: allFinds,
+		Findings: collector.Findings(),
+		Omitted:  collector.Omitted(),
+		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
 }

@@ -54,4 +54,13 @@ func TestParseRejectsMalformedAndMissingBinarySkips(t *testing.T) {
 	if unavail.Check.State != findings.Skipped || unavail.Check.Reason != "binary_unavailable" {
 		t.Fatalf("unbundled gitleaks expected SKIPPED binary_unavailable, got %+v", unavail.Check)
 	}
+
+	// Unhandled findings.New error must fail closed as Error, never Pass or zero-value Finding.
+	invalidTargetWithSecrets := `[{"RuleID":"tok","File":"/repo/a.env","StartLine":1,"Secret":"x"}]`
+	if bad := Parse("", []byte(invalidTargetWithSecrets), time.Now()); bad.Check.State != findings.Error {
+		t.Fatalf("empty target with secrets must return Error, got %+v", bad)
+	}
+	if p := partialOut("", "scanner_limit_reached", nil); p.Check.State != findings.Error || len(p.Findings) != 0 {
+		t.Fatalf("partialOut with invalid target must return Error without zero finding, got %+v", p)
+	}
 }

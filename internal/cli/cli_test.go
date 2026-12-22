@@ -113,13 +113,17 @@ func TestValidateDoesNotOverclaim(t *testing.T) {
 }
 
 func TestEnvironmentRefusedBeforeAnyCommand(t *testing.T) { // N30
-	for _, k := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		for _, cmd := range [][]string{{"version"}, {"help"}, {"doctor"}, {"validate", "--config", "x"}} {
-			e := env(map[string]string{k: "x"})
-			e.Open = unread(t)
-			if code, _, _ := run(e, cmd...); code != 6 {
-				t.Errorf("%s %s: exit %d, want 6", k, cmd, code)
-			}
+	for _, cmd := range [][]string{{"version"}, {"help"}, {"doctor"}, {"validate", "--config", "x"}} {
+		e := env(map[string]string{"GODEBUG": "x"})
+		e.Open = unread(t)
+		if code, _, _ := run(e, cmd...); code != 6 {
+			t.Errorf("GODEBUG %s: exit %d, want 6", cmd, code)
+		}
+	}
+	for _, k := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		e := env(map[string]string{k: "/nonexistent/ca.pem"})
+		if code, _, _ := run(e, "version"); code != 0 {
+			t.Errorf("%s version: exit %d, want 0", k, code)
 		}
 	}
 }
@@ -345,6 +349,23 @@ func TestCoverageStatement(t *testing.T) {
 	_, out, _ := run(env(nil), "validate", "--config", one)
 	if !strings.Contains(out, "point in time") {
 		t.Errorf("validate does not state it is point in time:\n%s", out)
+	}
+	if strings.Contains(out, "implements no checks") {
+		t.Errorf("validate falsely claims build implements no checks:\n%s", out)
+	}
+
+	hostAll := file(t, "version: 1\nproject: {name: h, environment: prod}\nscope: {hosts: [node-1]}\nassessment: {activity: host, network: local, modules: [docker-daemon, host-sysctl, host-ssh]}\n")
+	for _, command := range []string{"validate", "plan"} {
+		code, hout, errs := run(env(nil), command, "--config", hostAll)
+		if code != 0 {
+			t.Fatalf("%s host failed: %d %s", command, code, errs)
+		}
+		if strings.Contains(hout, "baseline modules") || !strings.Contains(hout, "Docker and host posture modules") {
+			t.Errorf("%s host coverage text wrong:\n%s", command, hout)
+		}
+		if command == "plan" && !strings.Contains(hout, "target host node-1") {
+			t.Errorf("plan host missing target host line:\n%s", hout)
+		}
 	}
 }
 

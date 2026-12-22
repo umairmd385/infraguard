@@ -124,4 +124,15 @@ func TestParseNativeScannerOutputs(t *testing.T) {
 	if empty := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("   "), time.Now()); empty.Check.State != findings.Pass {
 		t.Fatalf("empty output expected Pass, got %+v", empty.Check)
 	}
+
+	// Empty riskdesc must not panic; CIDR partialOut must preserve cidr asset kind.
+	zapEmptyRisk := []byte(`{"site":[{"alerts":[{"pluginid":"10099","alert":"Empty RiskDesc","riskdesc":""}]}]}`)
+	zapEmptyOut := ParseOutput("active.web-passive", "zap", "api.example.com", "domain", zapEmptyRisk, time.Now())
+	if zapEmptyOut.Check.State != findings.Warning || len(zapEmptyOut.Findings) != 1 || zapEmptyOut.Findings[0].Severity != "info" {
+		t.Fatalf("unexpected empty-riskdesc zap output: %+v %+v", zapEmptyOut.Check, zapEmptyOut.Findings)
+	}
+	cidrPartial := partialOut("active.port-scan", "198.51.100.0/24", "cidr", "nmap", "scanner_limit_reached")
+	if len(cidrPartial.Findings) != 1 || cidrPartial.Findings[0].Asset.Kind != "cidr" || cidrPartial.Findings[0].Asset.Name != "198.51.100.0/24" {
+		t.Fatalf("unexpected CIDR partialOut findings: %+v", cidrPartial.Findings)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,7 +129,7 @@ func Run(ctx context.Context, req Request) Output {
 	})
 	if err != nil {
 		if errors.Is(err, sandbox.ErrOutputLimit) {
-			return partialOut(req.CheckID, req.Target, sp.tool, "scanner_limit_reached")
+			return partialOut(req.CheckID, req.Target, req.AssetKind, sp.tool, "scanner_limit_reached")
 		}
 		if ctx.Err() != nil {
 			return errorOut(req.CheckID, req.Target, "timeout")
@@ -214,7 +215,7 @@ func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, 
 	var finds []findings.Finding
 	for _, rec := range records {
 		if len(finds) >= findings.MaxFindingsPerCheck {
-			return partialOut(checkID, target, tool, "scanner_limit_reached")
+			return partialOut(checkID, target, assetKind, tool, "scanner_limit_reached")
 		}
 		sev := normalizeSeverity(rec.Severity)
 		f, err := findings.New(findings.Input{
@@ -358,9 +359,13 @@ func parseZAPJSON(raw []byte) ([]parsedRecord, error) {
 			if a.PluginID == "" || a.Alert == "" {
 				continue
 			}
+			sev := "info"
+			if fields := strings.Fields(a.RiskDesc); len(fields) > 0 {
+				sev = normalizeSeverity(fields[0])
+			}
 			out = append(out, parsedRecord{
 				Key:      "zap:" + a.PluginID,
-				Severity: normalizeSeverity(strings.Fields(a.RiskDesc)[0]),
+				Severity: sev,
 				Title:    a.Alert,
 			})
 		}
@@ -387,22 +392,31 @@ func passOut(checkID, target, tool string) Output {
 	}}
 }
 
-func partialOut(checkID, target, tool, reason string) Output {
-	f, _ := findings.New(findings.Input{
+func partialOut(checkID, target, assetKind, tool, reason string) Output {
+	if assetKind == "" {
+		assetKind = "domain"
+		if _, err := netip.ParsePrefix(target); err == nil {
+			assetKind = "cidr"
+		}
+	}
+	var finds []findings.Finding
+	if f, err := findings.New(findings.Input{
 		CheckID: checkID, CheckVersion: "1", Key: reason, State: findings.Warning,
-		Asset:    findings.Asset{Kind: "domain", Name: target},
+		Asset:    findings.Asset{Kind: assetKind, Name: target},
 		Severity: "info", Confidence: "high",
 		Title:       "Active scan bounded (" + reason + ")",
 		Impact:      "Active scanner output exceeded resource limit.",
 		Remediation: findings.Remediation{General: "Narrow active scope or port range and retry."},
-	})
+	}); err == nil {
+		finds = []findings.Finding{f}
+	}
 	return Output{
 		Check: findings.Check{
 			ID: checkID, Version: "1", Target: target, State: findings.Warning, Reason: reason,
 			Completeness: findings.Partial, EndpointCoverage: findings.Unverified,
 			Observations: []findings.Observation{{ID: "sandbox:" + tool, Status: findings.Observed}},
 		},
-		Findings: []findings.Finding{f},
+		Findings: finds,
 	}
 }
 

@@ -32,7 +32,7 @@ var (
 	ErrUntrusted    = errors.New("certificate is not trusted for this name; nothing was sent")
 	ErrHTTP         = errors.New("no usable HTTP response")
 	ErrTargetBudget = errors.New("connection or request limit for this target is spent")
-	ErrEnvironment  = errors.New("GODEBUG, SSL_CERT_FILE and SSL_CERT_DIR must not be set")
+	ErrEnvironment  = errors.New("GODEBUG must not be set")
 )
 
 // TLSInfo is what a handshake showed. An unverified certificate is reported,

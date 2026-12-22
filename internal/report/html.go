@@ -2,6 +2,7 @@ package report
 
 import (
 	"cmp"
+	"fmt"
 	"html/template"
 	"io"
 	"net/url"
@@ -79,6 +80,9 @@ func buildView(rep findings.Report) view {
 	}
 	if rep.Omitted.Findings > 0 || rep.Omitted.Evidence > 0 {
 		gap = append(gap, "omitted_items_present")
+		for _, o := range rep.Omitted.ByCheck {
+			gap = append(gap, fmt.Sprintf("omitted %s %s=%d", o.CheckID, o.Severity, o.Count))
+		}
 	}
 	return view{
 		Report:       rep,

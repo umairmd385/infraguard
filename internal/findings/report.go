@@ -16,7 +16,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.2"
+	SchemaVersion = "1.3"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -175,7 +175,7 @@ func (r Report) consistent(observed bool) error {
 		!slices.Contains(activities, r.Activity) || !slices.Contains(networks, r.Network) ||
 		r.Start.IsZero() || r.End.Before(r.Start) ||
 		len(r.Checks) > maxChecks || len(r.Findings) > MaxFindings ||
-		r.Omitted.Findings < 0 || r.Omitted.Evidence < 0 ||
+		r.Omitted.Findings < 0 || r.Omitted.Evidence < 0 || !r.Omitted.validByCheck() ||
 		!slices.Contains(failOns, r.Policy.FailOn) || !slices.Contains(minConfs, r.Policy.FailOnMinConfidence) ||
 		r.Policy.MinConclusiveRatio < 0 || r.Policy.MinConclusiveRatio > 1 ||
 		math.IsNaN(r.Policy.MinConclusiveRatio) {

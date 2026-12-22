@@ -41,7 +41,7 @@ jobs:
           mkdir -p -m 700 "$HOME/.cache/infraguard-tmp"
           test "$(findmnt -T "$HOME/.cache/infraguard-tmp" -n -o FSTYPE)" = ext4
           echo "TMPDIR=$HOME/.cache/infraguard-tmp" >> "$GITHUB_ENV"
-      - run: bash -n scripts/infra/collect-snapshots.sh scripts/release/package-release.sh
+      - run: for f in scripts/infra/*.sh scripts/release/package-release.sh; do bash -n "$f"; done
       - run: bash scripts/qualification/test-gating.sh
       # -race, 40m per package: internal/findings alone takes many minutes.
       - run: bash scripts/test.sh

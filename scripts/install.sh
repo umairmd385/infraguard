@@ -5,7 +5,16 @@ set -euo pipefail
 REPO_URL="github.com/umairmd385/infraguard/cmd/infraguard"
 VERSION="${INFRAGUARD_VERSION:-latest}"
 BINDIR="${BINDIR:-$HOME/.local/bin}"
-CONFIG_DIR="${INFRAGUARD_CONFIG_DIR:-$HOME/.config/infraguard}"
+
+# Default config dir under a trusted non-group-writable parent (ADR-0012).
+default_config_dir() {
+  if [ -d "$HOME/.config" ] && find "$HOME/.config" -maxdepth 0 -perm /022 -print -quit 2>/dev/null | grep -q .; then
+    printf '%s\n' "$HOME/infraguard-config"
+  else
+    printf '%s\n' "$HOME/.config/infraguard"
+  fi
+}
+CONFIG_DIR="${INFRAGUARD_CONFIG_DIR:-$(default_config_dir)}"
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -30,10 +39,15 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 install -d -m 0755 "$BINDIR"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "$script_dir/.." && pwd)"
+rm -f -- "$BINDIR/infraguard"
+src="${BASH_SOURCE[0]:-}"
+repo_root=""
+if [ -n "$src" ] && [ -f "$src" ]; then
+  script_dir="$(cd "$(dirname "$src")" && pwd)"
+  repo_root="$(cd "$script_dir/.." && pwd)"
+fi
 
-if [ -f "$repo_root/go.mod" ] && grep -q 'umairmd385/infraguard' "$repo_root/go.mod"; then
+if [ -n "$repo_root" ] && [ -f "$repo_root/go.mod" ] && grep -q 'umairmd385/infraguard' "$repo_root/go.mod"; then
   (cd "$repo_root" && CGO_ENABLED=0 go build -trimpath -o "$BINDIR/infraguard" ./cmd/infraguard)
   if [ ! -f "$CONFIG_DIR/example.yaml" ]; then
     install -d -m 0700 "$CONFIG_DIR"
@@ -45,7 +59,24 @@ fi
 
 chmod 0755 "$BINDIR/infraguard"
 echo "Installed: $BINDIR/infraguard"
-"$BINDIR/infraguard" doctor || true
+
+doc_rc=0
+"$BINDIR/infraguard" doctor || doc_rc=$?
+if [ "$doc_rc" -eq 6 ]; then
+  echo "Note: if doctor refused GODEBUG, run with it unset (e.g. env -u GODEBUG infraguard doctor)." >&2
+fi
+
 echo
-echo "Add $BINDIR to PATH if needed, then start with:"
-echo "  infraguard validate --config \"$CONFIG_DIR/example.yaml\""
+case ":$PATH:" in
+*":$BINDIR:"*)
+  echo "Ready. Start with:"
+  ;;
+*)
+  echo "Add $BINDIR to PATH first (export PATH=\"$BINDIR:\$PATH\"), then start with:"
+  ;;
+esac
+if [ -f "$CONFIG_DIR/example.yaml" ]; then
+  echo "  infraguard validate --config \"$CONFIG_DIR/example.yaml\""
+else
+  echo "  infraguard doctor"
+fi

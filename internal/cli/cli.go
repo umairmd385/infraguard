@@ -288,6 +288,15 @@ func coverage(out *output.Sink, run *authz.Run) {
 	case "repository":
 		out.Line("coverage: offline repository scanning module; this is not comprehensive infrastructure coverage")
 		return
+	case "cloud":
+		out.Line("coverage: all four AWS cloud posture modules; this is not comprehensive infrastructure coverage")
+		return
+	case "kubernetes":
+		out.Line("coverage: all three Kubernetes posture modules; this is not comprehensive infrastructure coverage")
+		return
+	case "host":
+		out.Line("coverage: all three Docker and host posture modules; this is not comprehensive infrastructure coverage")
+		return
 	}
 	out.Line("coverage: all four baseline modules; this is not comprehensive infrastructure coverage")
 }
@@ -298,7 +307,7 @@ func validate(out *output.Sink, run *authz.Run) {
 	status(out, run)
 	coverage(out, run)
 	out.Line("Not checked: the report directory; audit checks it before it starts.")
-	out.Line("No assessment was performed; this build implements no checks.")
+	out.Line("No assessment was performed; validate checks configuration offline only.")
 }
 
 func plan(out *output.Sink, s *authz.Run) {
@@ -324,6 +333,15 @@ func plan(out *output.Sink, s *authz.Run) {
 	}
 	for _, rp := range s.Repositories() {
 		out.Line("target repository %s", rp)
+	}
+	for _, acc := range s.Accounts() {
+		out.Line("target account %s", acc)
+	}
+	for _, cl := range s.Clusters() {
+		out.Line("target cluster %s", cl)
+	}
+	for _, h := range s.Hosts() {
+		out.Line("target host %s", h)
 	}
 	for _, d := range s.ExcludedDomains() {
 		out.Line("excluded domain %s", d)

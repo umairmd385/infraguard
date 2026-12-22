@@ -86,7 +86,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		}
 	}
 
-	var extExp, aiExp, imdsOrIAM, secLeaks, k8sPriv, k8sRBAC, hostSocket []findings.Finding
+	var extExp, aiExp, imdsOrIAM, secLeaks, k8sPriv, k8sRBAC, k8sNet, hostSocket, hostWeak []findings.Finding
 	byID := map[string]item{}
 	for _, it := range all {
 		byID[it.f.ID] = it
@@ -94,7 +94,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		switch {
 		case it.layer == "external" && (it.f.CheckID == "http.response" || strings.HasPrefix(it.f.CheckID, "active.") || strings.HasPrefix(it.f.CheckID, "tls.")):
 			extExp = append(extExp, it.f)
-		case strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
+		case strings.HasPrefix(k, "vpc-open-all-ports:") || strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
 			aiExp = append(aiExp, it.f)
 		case strings.HasPrefix(k, "aws-ec2-imdsv1-enabled:") || strings.HasPrefix(k, "iam-escalation-path:") || strings.HasPrefix(k, "iam-wildcard-admin:") || k == "root-access-keys-present":
 			imdsOrIAM = append(imdsOrIAM, it.f)
@@ -104,8 +104,12 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 			k8sPriv = append(k8sPriv, it.f)
 		case strings.HasPrefix(k, "k8s-cluster-admin-binding:") || strings.HasPrefix(k, "k8s-rbac-wildcard:") || strings.HasPrefix(k, "k8s-rbac-secrets-access:"):
 			k8sRBAC = append(k8sRBAC, it.f)
+		case strings.HasPrefix(k, "k8s-default-allow-namespace:"):
+			k8sNet = append(k8sNet, it.f)
 		case k == "docker-unencrypted-tcp" || strings.HasPrefix(k, "docker-socket-mounted:") || k == "host-ssh-root-login":
 			hostSocket = append(hostSocket, it.f)
+		case k == "docker-no-new-privs-missing" || k == "host-ssh-password-auth" || strings.HasPrefix(k, "host-insecure-sysctl:"):
+			hostWeak = append(hostWeak, it.f)
 		}
 	}
 
@@ -173,6 +177,32 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 			EvidenceIDs: collectIDs(k8sPriv, k8sRBAC, hostSocket),
 			Summary:     "Privileged/hostPath pod configurations combined with mounted docker.sock or exposed SSH root access enable full cluster-node takeover.",
 			Remediation: "Drop privileged/hostPath pod specs, remove docker.sock mounts, and disable SSH root/password login.",
+		})
+	}
+	if len(extExp) > 0 && len(k8sNet) > 0 && (len(k8sPriv) > 0 || len(k8sRBAC) > 0) {
+		sev := "high"
+		if len(k8sRBAC) > 0 {
+			sev = "critical"
+		}
+		chains = append(chains, AttackChain{
+			ID:          "chain.external-to-k8s-pivot",
+			Title:       "External Edge Exposure into Flat Kubernetes Network & Broad RBAC",
+			Severity:    sev,
+			Layers:      []string{"external", "kubernetes"},
+			EvidenceIDs: collectIDs(extExp, k8sNet, k8sPriv, k8sRBAC),
+			Summary:     "Public TLS/HTTP edge weaknesses combined with missing Kubernetes NetworkPolicies and broad RBAC/ServiceAccount tokens increase lateral pivot blast radius after ingress compromise.",
+			Remediation: "Enforce modern TLS (>=1.2) and strict HTTP security headers at the edge, add default-deny NetworkPolicies per namespace, disable automountServiceAccountToken where unused, and remove wildcard RBAC.",
+		})
+	}
+	if len(k8sPriv) > 0 && len(hostWeak) > 0 {
+		chains = append(chains, AttackChain{
+			ID:          "chain.k8s-escape-to-weak-host",
+			Title:       "Privileged Kubernetes Workloads on Hardening-Deficient Host",
+			Severity:    "high",
+			Layers:      []string{"kubernetes", "host"},
+			EvidenceIDs: collectIDs(k8sPriv, hostWeak),
+			Summary:     "Privileged, hostPath, or host-namespace Kubernetes workloads paired with missing Docker no-new-privileges, permissive sysctl, or SSH password auth increase node escalation impact.",
+			Remediation: "Constrain pod securityContext (non-privileged, non-root, drop hostPath), enforce Docker no-new-privileges, and harden host sysctl/SSH settings.",
 		})
 	}
 

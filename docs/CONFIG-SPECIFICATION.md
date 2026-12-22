@@ -39,6 +39,7 @@ passive:
 infra:
   snapshot_file: ""             # relative path to verified offline JSON snapshot (cloud/kubernetes/host)
   max_snapshot_age: ""          # optional max age (e.g. 6h, up to 720h) against metadata.exported_at
+                                # snapshot completeness and metadata.target rules: LIMITATIONS.md
 authorization: {grants_file: "", grant_id: ""}
 policy:
   fail_on: high                 # info|low|medium|high|critical|never

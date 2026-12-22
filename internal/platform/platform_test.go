@@ -64,15 +64,18 @@ func TestCheckEnv(t *testing.T) { // N30
 	env := func(m map[string]string) func(string) (string, bool) {
 		return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 	}
-	if err := CheckEnv(env(map[string]string{"HTTP_PROXY": "x", "PATH": "y"})); err != nil {
+	if err := CheckEnv(env(map[string]string{
+		"HTTP_PROXY":    "x",
+		"PATH":          "y",
+		"SSL_CERT_FILE": "/custom/ca.pem",
+		"SSL_CERT_DIR":  "/custom/certs",
+	})); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		for _, v := range []string{"SEEDSECRET", ""} {
-			err := CheckEnv(env(map[string]string{k: v}))
-			if err == nil || !strings.Contains(err.Error(), k) || strings.Contains(err.Error(), "SEEDSECRET") {
-				t.Errorf("%s=%q: %v", k, v, err)
-			}
+	for _, v := range []string{"SEEDSECRET", ""} {
+		err := CheckEnv(env(map[string]string{"GODEBUG": v}))
+		if err == nil || !strings.Contains(err.Error(), "GODEBUG") || strings.Contains(err.Error(), "SEEDSECRET") {
+			t.Errorf("GODEBUG=%q: %v", v, err)
 		}
 	}
 }

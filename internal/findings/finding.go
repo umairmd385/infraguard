@@ -34,7 +34,7 @@ const FingerprintVersion = "ig-fp-1"
 
 // Limits of RESOURCE-LIMITS.
 const (
-	MaxFindingsPerCheck = 20
+	MaxFindingsPerCheck = 200
 	MaxFindings         = 2000
 	maxShort            = 256
 	maxText             = 4 << 10
@@ -138,6 +138,18 @@ func canonicalAsset(a Asset) (string, bool) {
 	return "", false
 }
 
+// stableKey redacts and bounds a key without letting two different keys become
+// one: whenever either step changes it, a digest of the original is appended.
+func stableKey(raw string) string {
+	key := cut(clean(raw), maxShort)
+	if key == raw || strings.TrimSpace(key) == "" {
+		return key
+	}
+	sum := sha256.Sum256([]byte(raw))
+	suffix := "#" + hex.EncodeToString(sum[:8])
+	return cut(key, maxShort-len(suffix)) + suffix
+}
+
 // New validates, redacts and identifies a finding.
 func New(in Input) (Finding, error) {
 	name, ok := canonicalAsset(in.Asset)
@@ -146,7 +158,7 @@ func New(in Input) (Finding, error) {
 		FingerprintVersion: FingerprintVersion,
 		CheckID:            in.CheckID,
 		CheckVersion:       text(in.CheckVersion, 32),
-		Key:                text(in.Key, maxShort),
+		Key:                stableKey(in.Key),
 		Asset:              Asset{Kind: in.Asset.Kind, Name: name, ResolvedIPs: slices.Clone(in.Asset.ResolvedIPs)},
 		State:              in.State,
 		Severity:           in.Severity,
@@ -208,6 +220,50 @@ func (f Finding) validate() error {
 type Omitted struct {
 	Findings int `json:"findings"`
 	Evidence int `json:"evidence"`
+	// ByCheck says what the omitted findings were (schema 1.3).
+	ByCheck []OmittedCount `json:"by_check,omitempty"`
+}
+
+// OmittedCount is how many findings of one severity a check left out.
+type OmittedCount struct {
+	CheckID  string `json:"check_id"`
+	Severity string `json:"severity"`
+	Count    int    `json:"count"`
+}
+
+func (o *Omitted) count(checkID, severity string, n int) {
+	at, found := slices.BinarySearchFunc(o.ByCheck, OmittedCount{CheckID: checkID, Severity: severity},
+		func(a, b OmittedCount) int {
+			if n := strings.Compare(a.CheckID, b.CheckID); n != 0 {
+				return n
+			}
+			return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
+		})
+	if !found {
+		o.ByCheck = slices.Insert(o.ByCheck, at, OmittedCount{CheckID: checkID, Severity: severity})
+	}
+	o.ByCheck[at].Count += n
+}
+
+// Merge adds other's omitted findings to o.
+func (o *Omitted) Merge(other Omitted) {
+	o.Findings += other.Findings
+	o.Evidence += other.Evidence
+	for _, c := range other.ByCheck {
+		o.count(c.CheckID, c.Severity, c.Count)
+	}
+}
+
+// validByCheck reports whether the breakdown stays within the total.
+func (o Omitted) validByCheck() bool {
+	left := o.Findings
+	for _, c := range o.ByCheck {
+		if !identifier.MatchString(c.CheckID) || !slices.Contains(severities, c.Severity) || c.Count < 1 || c.Count > left {
+			return false
+		}
+		left -= c.Count
+	}
+	return true
 }
 
 // evidenceSize is the encoded size of a finding's evidence data.
@@ -249,6 +305,7 @@ func (c *Collector) Add(f Finding) error {
 	if len(c.list) >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck ||
 		c.evidence+f.evidenceSize() > MaxEvidenceTotal {
 		c.omitted.Findings++
+		c.omitted.count(f.CheckID, f.Severity, 1)
 		return ErrOmitted
 	}
 	c.seen[f.Fingerprint] = true
@@ -262,4 +319,8 @@ func (c *Collector) Add(f Finding) error {
 func (c *Collector) Findings() []Finding { return slices.Clone(c.list) }
 
 // Omitted returns what was not.
-func (c *Collector) Omitted() Omitted { return c.omitted }
+func (c *Collector) Omitted() Omitted {
+	o := c.omitted
+	o.ByCheck = slices.Clone(o.ByCheck)
+	return o
+}

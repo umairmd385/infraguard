@@ -178,4 +178,18 @@ func TestPassiveBinaryEgressCapabilityAndRelayWiring(t *testing.T) {
 	if gotSpec.EgressSocket != "/tmp/provider-egress.sock" || gotSpec.EgressCapability.ProxyMechanism != "loopback-bridge" {
 		t.Fatalf("passive Execute did not attach provider egress contract: %+v", gotSpec)
 	}
+
+	// Run must canonicalize target and reject invalid targets cleanly.
+	invalid := Run(context.Background(), ShodanAdapter{}, Request{Target: "not a domain"})
+	if invalid.Check.State != findings.Error || invalid.Check.Reason != "invalid_target" {
+		t.Fatalf("invalid target got %+v, want Error invalid_target", invalid.Check)
+	}
+	canonOut := Run(context.Background(), BinAdapter{tool: "subfinder"}, Request{
+		Target:        "EXAMPLE.COM.",
+		BinSearchDirs: []string{t.TempDir()},
+		Runner:        sandbox.Runner{},
+	})
+	if canonOut.Check.Target != "example.com" || canonOut.Check.State != findings.Skipped {
+		t.Fatalf("expected canonical target example.com + Skipped, got %+v", canonOut.Check)
+	}
 }

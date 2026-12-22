@@ -12,8 +12,8 @@ import (
 // AWSSnapshot holds read-only posture metadata exported for one AWS account (M7).
 type AWSSnapshot struct {
 	Metadata             *SnapshotMetadata `json:"metadata,omitempty"`
-	RootMFAEnabled       bool              `json:"root_mfa_enabled"`
-	RootAccessKeysActive bool              `json:"root_access_keys_active"`
+	RootMFAEnabled       *bool             `json:"root_mfa_enabled"`
+	RootAccessKeysActive *bool             `json:"root_access_keys_active"`
 	IAMUsers             []struct {
 		Name          string `json:"name"`
 		WildcardAdmin bool   `json:"wildcard_admin"`
@@ -37,6 +37,7 @@ type AWSSnapshot struct {
 		DefaultVPC   bool   `json:"default_vpc"`
 		IngressWorld bool   `json:"ingress_world"`
 		Ports        []int  `json:"ports"`
+		AllPorts     bool   `json:"all_ports,omitempty"`
 	} `json:"security_groups"`
 	CloudTrails []struct {
 		Name              string `json:"name"`
@@ -69,26 +70,15 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "aws_account", Name: accountID}
 
-	addCheck := func(id string, modFinds []findings.Finding) {
-		state := findings.Pass
-		for _, f := range modFinds {
-			if f.State == findings.Fail {
-				state = findings.Fail
-				break
-			}
-			state = findings.Warning
-		}
-		checks = append(checks, findings.Check{
-			ID: id, Version: "1", Target: accountID, State: state,
-			Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
-			Observations: []findings.Observation{{ID: "snapshot:aws", Status: findings.Observed}},
-		})
+	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
+		sortBySeverity(modFinds)
+		checks = append(checks, moduleCheck(id, accountID, "snapshot:aws", snap.Metadata, present, modFinds))
 		out = append(out, modFinds...)
 	}
 
 	if slices.Contains(modules, "aws-iam") {
 		var mf []findings.Finding
-		if !snap.RootMFAEnabled {
+		if snap.RootMFAEnabled != nil && !*snap.RootMFAEnabled {
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.iam", CheckVersion: "1", Key: "root-mfa-disabled", Asset: asset,
 				State: findings.Fail, Severity: "critical", Confidence: "high",
@@ -100,7 +90,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
-		if snap.RootAccessKeysActive {
+		if snap.RootAccessKeysActive != nil && *snap.RootAccessKeysActive {
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.iam", CheckVersion: "1", Key: "root-access-keys-present", Asset: asset,
 				State: findings.Fail, Severity: "critical", Confidence: "high",
@@ -144,7 +134,10 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
-		addCheck("aws.iam", mf)
+		addCheck("aws.iam", map[string]bool{
+			"root_mfa_enabled": snap.RootMFAEnabled != nil, "root_access_keys_active": snap.RootAccessKeysActive != nil,
+			"iam_users": snap.IAMUsers != nil, "iam_escalation_paths": true,
+		}, mf)
 	}
 
 	if slices.Contains(modules, "aws-s3") {
@@ -175,7 +168,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				}
 			}
 		}
-		addCheck("aws.s3", mf)
+		addCheck("aws.s3", map[string]bool{"s3_buckets": snap.S3Buckets != nil}, mf)
 	}
 
 	if slices.Contains(modules, "aws-vpc") {
@@ -184,7 +177,21 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		aiPorts := []int{11434, 8000, 8265, 8888, 5000, 6333, 19530, 7860}
 		for _, sg := range snap.SecurityGroups {
 			if sg.IngressWorld {
-				for _, p := range sg.Ports {
+				ports := sg.Ports
+				if sg.AllPorts {
+					ports = nil // one finding covers every port
+					if f, err := findings.New(findings.Input{
+						CheckID: "aws.vpc", CheckVersion: "1", Key: "vpc-open-all-ports:" + sg.ID, Asset: asset,
+						State: findings.Fail, Severity: "critical", Confidence: "high",
+						Title:        "Security group " + sg.ID + " exposes every port to 0.0.0.0/0",
+						Impact:       "Every service on attached workloads, including administration and data stores, is reachable from the Internet.",
+						Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
+						Remediation:  findings.Remediation{General: "Replace the all-traffic rule with rules for the specific ports and sources required."},
+					}); err == nil {
+						mf = append(mf, f)
+					}
+				}
+				for _, p := range ports {
 					switch {
 					case slices.Contains(adminPorts, p):
 						if f, err := findings.New(findings.Input{
@@ -251,7 +258,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				}
 			}
 		}
-		addCheck("aws.vpc", mf)
+		addCheck("aws.vpc", map[string]bool{"security_groups": snap.SecurityGroups != nil, "ec2_instances": snap.EC2Instances != nil}, mf)
 	}
 
 	if slices.Contains(modules, "aws-cloudtrail") {
@@ -274,7 +281,8 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				}
 			}
 		}
-		if !hasMultiRegionLogging {
+		// An unread trail list says nothing about whether a trail is logging.
+		if !hasMultiRegionLogging && snap.CloudTrails != nil && (snap.Metadata == nil || !slices.Contains(snap.Metadata.Incomplete, "cloud_trails")) {
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.cloudtrail", CheckVersion: "1", Key: "cloudtrail-not-multiregion", Asset: asset,
 				State: findings.Fail, Severity: "high", Confidence: "high",
@@ -286,7 +294,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
-		addCheck("aws.cloudtrail", mf)
+		addCheck("aws.cloudtrail", map[string]bool{"cloud_trails": snap.CloudTrails != nil}, mf)
 	}
 
 	return checks, out

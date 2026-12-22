@@ -8,6 +8,7 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
@@ -15,15 +16,23 @@ const dmarcID = "email.dmarc"
 
 // DMARC inspects the DMARC policy TXT record at _dmarc.<target> only
 // (RFC 9989 DNS tree walks are not performed).
-type DMARC struct{ q Querier }
+type DMARC struct {
+	q        Querier
+	declared []string
+}
 
 // NewDMARC constructs the email.dmarc check.
-func NewDMARC(q Querier) DMARC { return DMARC{q: q} }
+// declared are the run's domains: a policy is inherited only from one of them.
+func NewDMARC(q Querier, declared ...string) DMARC { return DMARC{q: q, declared: declared} }
 
 func (DMARC) Version() string { return version }
 
-func (DMARC) Operations(target string) []string {
-	return []string{"dns:_dmarc." + target + ":TXT"}
+func (c DMARC) Operations(target string) []string {
+	ops := []string{"dns:_dmarc." + target + ":TXT"}
+	for _, parent := range hostname.DeclaredParents(target, c.declared) {
+		ops = append(ops, "dns:_dmarc."+parent+":TXT")
+	}
+	return ops
 }
 
 func (c DMARC) Run(ctx context.Context, h netguard.Handle, target string) (engine.Result, error) {
@@ -37,22 +46,9 @@ func (c DMARC) Run(ctx context.Context, h netguard.Handle, target string) (engin
 	}
 	obs := observed("dns:" + qname + ":TXT")
 
-	var records []string
-	if ans.Outcome == "answer" {
-		for _, r := range ans.Records {
-			if isDMARC1(r.Value) {
-				records = append(records, r.Value)
-			}
-		}
-	}
-
+	records := dmarcRecords(ans)
 	if len(records) == 0 {
-		// RFC 9989 policy discovery walks parent names, which is out of scope here.
-		return engine.Result{
-			State:        findings.Unknown,
-			Reason:       "inherited_policy_not_examined",
-			Observations: obs,
-		}, nil
+		return c.inherited(ctx, h, target, obs)
 	}
 
 	if len(records) > 1 {
@@ -122,7 +118,89 @@ func (c DMARC) Run(ctx context.Context, h netguard.Handle, target string) (engin
 		return finish(obs, []findings.Finding{f}), nil
 	}
 
+	if parsed.sp == "none" {
+		f, err := makeFinding(dmarcID, target, "dmarc-subdomain-monitoring-only", findings.Warning, "medium", "high",
+			"DMARC leaves subdomains unprotected (sp=none)",
+			"An sp=none policy lets unauthenticated mail using any subdomain be delivered, whatever p= says.",
+			"Inspect the DMARC sp= tag at "+qname+".",
+			"Remove sp=none or set sp=quarantine or sp=reject.",
+			ev)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		return finish(obs, []findings.Finding{f}), nil
+	}
+
 	return finish(obs, nil), nil
+}
+
+func dmarcRecords(ans netguard.Answer) []string {
+	var records []string
+	if ans.Outcome == "answer" {
+		for _, r := range ans.Records {
+			if isDMARC1(r.Value) {
+				records = append(records, r.Value)
+			}
+		}
+	}
+	return records
+}
+
+// inherited judges the policy target receives from the nearest declared parent
+// that publishes one. Parents outside the declared scope are never queried.
+func (c DMARC) inherited(ctx context.Context, h netguard.Handle, target string, obs []findings.Observation) (engine.Result, error) {
+	unknown := func(reason string) (engine.Result, error) {
+		return engine.Result{State: findings.Unknown, Reason: reason, Observations: obs}, nil
+	}
+	for _, parent := range hostname.DeclaredParents(target, c.declared) {
+		qname := "_dmarc." + parent
+		ans, err := c.q.Query(ctx, h, qname, "TXT")
+		if err != nil {
+			return engine.Result{}, err
+		}
+		obs = append(obs, observed("dns:"+qname+":TXT")...)
+		records := dmarcRecords(ans)
+		if len(records) == 0 {
+			continue
+		}
+		if len(records) > 1 {
+			return unknown("inherited_policy_invalid")
+		}
+		parsed, ok := parseDMARC(records[0])
+		if !ok {
+			return unknown("inherited_policy_invalid")
+		}
+		policy := parsed.p
+		if parsed.sp != "" {
+			policy = parsed.sp
+		}
+		var key, severity, title, impact, remediation string
+		switch {
+		case policy == "none":
+			key, severity = "dmarc-inherited-monitoring-only", "medium"
+			title = "Inherited DMARC policy is monitoring-only"
+			impact = "The policy inherited from " + parent + " does not instruct receivers to quarantine or reject unauthenticated mail."
+			remediation = "Publish a DMARC record for this name, or set sp=quarantine or sp=reject on " + parent + "."
+		case parsed.t == "y":
+			key, severity = "dmarc-test-mode", "low"
+			title = "Inherited DMARC policy has test mode enabled (t=y)"
+			impact = "Test mode makes receivers apply one level weaker enforcement than declared."
+			remediation = "Remove t=y on " + parent + " once testing is complete."
+		default:
+			return finish(obs, nil), nil
+		}
+		ev, err := dnsEvidence(qname, "TXT", fmt.Sprintf("p=%s sp=%s t=%s", parsed.p, parsed.sp, parsed.t))
+		if err != nil {
+			return engine.Result{}, err
+		}
+		f, err := makeFinding(dmarcID, target, key, findings.Warning, severity, "high", title, impact,
+			"Inspect the DMARC policy at "+qname+".", remediation, ev)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		return finish(obs, []findings.Finding{f}), nil
+	}
+	return unknown("inherited_policy_not_examined")
 }
 
 func isDMARC1(s string) bool {

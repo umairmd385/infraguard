@@ -130,6 +130,15 @@ func (c SPF) Run(ctx context.Context, h netguard.Handle, target string) (engine.
 		}
 	}
 
+	if parsed.broad != "" && parsed.allQual != "+" {
+		if err := add("spf-broad-range", findings.Fail, "high", "high",
+			"SPF policy authorizes most of the Internet",
+			"A passing ip4/ip6 range this wide lets almost any sender pass SPF for this domain.",
+			"Replace the range with the specific addresses that send mail for this domain."); err != nil {
+			return engine.Result{}, err
+		}
+	}
+
 	if parsed.hasPTR {
 		if err := add("spf-ptr", findings.Warning, "low", "high",
 			"SPF policy uses deprecated ptr mechanism",
@@ -172,6 +181,7 @@ type spfParsed struct {
 	allQual     string // "+", "-", "~", "?", or ""
 	hasRedirect bool
 	hasPTR      bool
+	broad       string // a pass mechanism covering most of the address space
 }
 
 func parseSPF(raw string) (spfParsed, bool) {
@@ -242,9 +252,15 @@ func parseSPF(raw string) (spfParsed, bool) {
 			if !hasColon || hasSlash || !validSPFIP(arg, false) {
 				return spfParsed{}, false
 			}
+			if qual == "+" && !seenAll && broadRange(arg) {
+				out.broad = term
+			}
 		case "ip6":
 			if !hasColon || hasSlash || !validSPFIP(arg, true) {
 				return spfParsed{}, false
+			}
+			if qual == "+" && !seenAll && broadRange(arg) {
+				out.broad = term
 			}
 		default:
 			return spfParsed{}, false
@@ -255,6 +271,18 @@ func parseSPF(raw string) (spfParsed, bool) {
 		out.allQual = "?"
 	}
 	return out, true
+}
+
+// broadRange reports a prefix so short that no sender list could mean it.
+func broadRange(arg string) bool {
+	p, err := netip.ParsePrefix(arg)
+	if err != nil {
+		return false
+	}
+	if p.Addr().Is4() {
+		return p.Bits() < 8
+	}
+	return p.Bits() < 16
 }
 
 func validSPFIP(arg string, wantV6 bool) bool {

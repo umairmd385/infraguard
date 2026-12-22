@@ -16,6 +16,7 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/authz"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/store"
 )
@@ -176,10 +177,8 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if _, set := os.LookupEnv(name); set {
-			return nil, ErrEnvironment
-		}
+	if _, set := os.LookupEnv("GODEBUG"); set {
+		return nil, ErrEnvironment
 	}
 	trust, err := loadTrust(trustSources)
 	if err != nil {
@@ -308,7 +307,8 @@ func (g *Guard) Issue(check, asset string, ops ...string) (Handle, error) {
 		return Handle{}, g.refuse(check, asset, "")
 	}
 	settings := g.run.Settings()
-	allowed := permitted(catalogue[i].Module, asset, settings.Scope.DKIMSelectors[asset], g.run.Providers())
+	allowed := permitted(catalogue[i].Module, asset, settings.Scope.DKIMSelectors[asset], g.run.Providers(),
+		hostname.DeclaredParents(asset, g.run.Domains()))
 	for _, op := range ops {
 		if !allowed(op) {
 			return Handle{}, g.refuse(check, asset, op)

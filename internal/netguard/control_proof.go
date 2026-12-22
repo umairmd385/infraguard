@@ -27,6 +27,11 @@ func (g *Guard) VerifyControl(ctx context.Context, h Handle) ([]netip.Addr, erro
 			if !g.permit([]netip.Addr{pfx.Addr()}) {
 				return nil, errors.Join(ErrBlocked, g.record("control_proof", map[string]string{"asset": h.h.asset, "outcome": "cidr_refused"}))
 			}
+			for _, ex := range g.run.ExcludedCIDRs() {
+				if ex.Overlaps(pfx) {
+					return nil, errors.Join(ErrBlocked, g.record("control_proof", map[string]string{"asset": h.h.asset, "outcome": "cidr_refused"}))
+				}
+			}
 			_ = g.record("control_proof", map[string]string{"asset": h.h.asset, "outcome": "verified_cidr"})
 			return []netip.Addr{pfx.Addr()}, nil
 		}

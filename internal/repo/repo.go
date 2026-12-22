@@ -143,9 +143,10 @@ func Parse(repoTarget string, raw []byte, now time.Time) Output {
 			Verification: "Inspect " + file + ":" + strconv.Itoa(line) + " and re-run repository secret scan after credential rotation and removal.",
 			Remediation:  findings.Remediation{General: "Revoke/rotate the exposed credential immediately, remove it from repository files, and inject secrets at runtime."},
 		})
-		if ferr == nil {
-			outFinds = append(outFinds, f)
+		if ferr != nil {
+			return errorOut(repoTarget, "failed")
 		}
+		outFinds = append(outFinds, f)
 	}
 	if len(outFinds) == 0 {
 		return passOut(repoTarget)
@@ -185,7 +186,7 @@ func partialOut(target, reason string, finds []findings.Finding) Output {
 		state = findings.Fail
 	}
 	if len(finds) == 0 {
-		f, _ := findings.New(findings.Input{
+		f, err := findings.New(findings.Input{
 			CheckID: checkID, CheckVersion: "1", Key: reason, State: findings.Warning,
 			Asset:    findings.Asset{Kind: "repository", Name: target},
 			Severity: "info", Confidence: "high",
@@ -193,6 +194,9 @@ func partialOut(target, reason string, finds []findings.Finding) Output {
 			Impact:      "Scan output was bounded by safety limits.",
 			Remediation: findings.Remediation{General: "Split large repositories or review scanner coverage."},
 		})
+		if err != nil {
+			return errorOut(target, "failed")
+		}
 		finds = []findings.Finding{f}
 	}
 	return Output{

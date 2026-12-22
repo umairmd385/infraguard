@@ -63,7 +63,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		return openFailureCode(run, err)
 	}
 	defer guard.Close()
-	registry, err := registerChecks(guard, settings.Scope.DKIMSelectors)
+	registry, err := registerChecks(guard, settings.Scope.DKIMSelectors, run.Domains()...)
 	if err != nil {
 		say("internal error: %s", err)
 		return ExitInternal
@@ -217,6 +217,9 @@ func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine
 		out.Line("checks %s: %d", key, counts[key])
 	}
 	out.Line("findings: %d, omitted: %d", len(got.Findings), got.Omitted.Findings)
+	for _, o := range got.Omitted.ByCheck {
+		out.Line("omitted %s %s: %d", o.CheckID, o.Severity, o.Count)
+	}
 }
 
 func openFailureCode(run *authz.Run, err error) int {

@@ -62,7 +62,7 @@ type Supervisor struct {
 
 	mu        sync.Mutex
 	collector findings.Collector
-	omitted   int // beyond a single check's limit
+	omitted   findings.Omitted // beyond a single check's limit
 	internal  bool
 }
 
@@ -71,7 +71,7 @@ type Supervisor struct {
 // anything, as after a storage failure, also ends it. The caller sets MinRatio
 // on the results.
 func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, error) {
-	if len(plan) > MaxChecks || s.Concurrency < 1 || s.Concurrency > maxConcurrency || s.CheckTimeout <= 0 {
+	if ctx == nil || s.Guard == nil || len(plan) > MaxChecks || s.Concurrency < 1 || s.Concurrency > maxConcurrency || s.CheckTimeout <= 0 {
 		return Results{}, ErrPlan
 	}
 	// Checks come from the validated registry or, in fixtures, from Checks; never both.
@@ -91,7 +91,7 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	if len(s.Registry.checks) > 0 {
 		s.active = s.Registry.checks
 	}
-	s.collector, s.omitted, s.internal = findings.Collector{}, 0, false
+	s.collector, s.omitted, s.internal = findings.Collector{}, findings.Omitted{}, false
 	// Live check executions. A slot is held until the check returns, and belongs
 	// to this run: a check abandoned by it can free nothing of a later run.
 	slots := make(chan struct{}, s.Concurrency)
@@ -127,9 +127,33 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	abort()
 
 	omitted := s.collector.Omitted()
-	omitted.Findings += s.omitted
+	omitted.Merge(s.omitted)
 	return Results{Checks: out, Findings: s.collector.Findings(), Omitted: omitted,
 		Aborted: aborted, Internal: s.internal}, nil
+}
+
+// errorReason names a known guard failure by a fixed code. Nothing of the
+// error's own text is kept, since it can carry what a remote party sent.
+func errorReason(err error) string {
+	for _, known := range []struct {
+		err    error
+		reason string
+	}{
+		{netguard.ErrBlocked, "destination_blocked"},
+		{netguard.ErrUntrusted, "certificate_untrusted"},
+		{netguard.ErrTargetBudget, "target_budget_spent"},
+		{netguard.ErrQueryBudget, "dns_query_budget_spent"},
+		{netguard.ErrResolver, "dns_resolver_unavailable"},
+		{netguard.ErrDNS, "dns_failed"},
+		{netguard.ErrTLS, "tls_handshake_failed"},
+		{netguard.ErrConnect, "connect_failed"},
+		{netguard.ErrHTTP, "http_no_response"},
+	} {
+		if errors.Is(err, known.err) {
+			return known.reason
+		}
+	}
+	return "failed"
 }
 
 type returned struct {
@@ -231,7 +255,7 @@ func (s *Supervisor) one(ctx context.Context, abort context.CancelFunc, slots ch
 		// ADR-0011: a refusal fails the check, even if the check ignored it.
 		return end(findings.Error, "refused")
 	case r.err != nil && len(r.result.Findings) == 0:
-		return end(findings.Error, "failed")
+		return end(findings.Error, errorReason(r.err))
 	}
 	// Returned between its own deadline and the hard one: what it confirmed is
 	// kept, as a partial result; no verdict without a finding is believed.
@@ -502,7 +526,7 @@ func (s *Supervisor) commit(trial *findings.Collector, terminated func() string)
 	if reason := terminated(); reason != "" {
 		return reason
 	}
-	s.omitted += trial.Omitted().Findings
+	s.omitted.Merge(trial.Omitted())
 	for _, f := range trial.Findings() {
 		_ = s.collector.Add(f) // over a run limit: counted by the collector
 	}

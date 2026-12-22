@@ -12,7 +12,7 @@ import (
 // HostSnapshot holds read-only Docker daemon, sysctl, and SSH posture metadata (M9).
 type HostSnapshot struct {
 	Metadata     *SnapshotMetadata `json:"metadata,omitempty"`
-	DockerDaemon struct {
+	DockerDaemon *struct {
 		UnencryptedTCP  bool `json:"unencrypted_tcp"`
 		ICCEnabled      bool `json:"icc_enabled"`
 		NoNewPrivileges bool `json:"no_new_privileges"`
@@ -22,12 +22,12 @@ type HostSnapshot struct {
 		Privileged   bool   `json:"privileged"`
 		DockerSocket bool   `json:"docker_socket_mounted"`
 	} `json:"containers"`
-	Sysctl struct {
+	Sysctl *struct {
 		IPForward    int  `json:"ip_forward"`
 		KptrRestrict *int `json:"kptr_restrict,omitempty"`
 		SUIDDumpable int  `json:"suid_dumpable"`
 	} `json:"sysctl"`
-	SSH struct {
+	SSH *struct {
 		PermitRootLogin        bool `json:"permit_root_login"`
 		PasswordAuthentication bool `json:"password_authentication"`
 	} `json:"ssh"`
@@ -56,26 +56,16 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "host", Name: host}
 
-	addCheck := func(id string, modFinds []findings.Finding) {
-		state := findings.Pass
-		for _, f := range modFinds {
-			if f.State == findings.Fail {
-				state = findings.Fail
-				break
-			}
-			state = findings.Warning
-		}
-		checks = append(checks, findings.Check{
-			ID: id, Version: "1", Target: host, State: state,
-			Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
-			Observations: []findings.Observation{{ID: "snapshot:host", Status: findings.Observed}},
-		})
+	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
+		sortBySeverity(modFinds)
+		checks = append(checks, moduleCheck(id, host, "snapshot:host", snap.Metadata, present, modFinds))
 		out = append(out, modFinds...)
 	}
 
 	if slices.Contains(modules, "docker-daemon") {
 		var mf []findings.Finding
-		if snap.DockerDaemon.UnencryptedTCP {
+		d := snap.DockerDaemon
+		if d != nil && d.UnencryptedTCP {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.docker", CheckVersion: "1", Key: "docker-unencrypted-tcp", Asset: asset,
 				State: findings.Fail, Severity: "critical", Confidence: "high",
@@ -87,7 +77,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		if snap.DockerDaemon.ICCEnabled {
+		if d != nil && d.ICCEnabled {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.docker", CheckVersion: "1", Key: "docker-icc-enabled", Asset: asset,
 				State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -99,7 +89,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		if !snap.DockerDaemon.NoNewPrivileges {
+		if d != nil && !d.NoNewPrivileges {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.docker", CheckVersion: "1", Key: "docker-no-new-privs-missing", Asset: asset,
 				State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -125,12 +115,13 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				}
 			}
 		}
-		addCheck("host.docker", mf)
+		addCheck("host.docker", map[string]bool{"docker_daemon": d != nil, "containers": snap.Containers != nil}, mf)
 	}
 
 	if slices.Contains(modules, "host-sysctl") {
 		var mf []findings.Finding
-		if snap.Sysctl.KptrRestrict != nil && *snap.Sysctl.KptrRestrict == 0 {
+		sc := snap.Sysctl
+		if sc != nil && sc.KptrRestrict != nil && *sc.KptrRestrict == 0 {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.sysctl", CheckVersion: "1", Key: "host-insecure-sysctl:kptr_restrict", Asset: asset,
 				State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -142,7 +133,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		if snap.Sysctl.SUIDDumpable != 0 {
+		if sc != nil && sc.SUIDDumpable != 0 {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.sysctl", CheckVersion: "1", Key: "host-insecure-sysctl:suid_dumpable", Asset: asset,
 				State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -154,12 +145,13 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		addCheck("host.sysctl", mf)
+		addCheck("host.sysctl", map[string]bool{"sysctl": sc != nil && sc.KptrRestrict != nil}, mf)
 	}
 
 	if slices.Contains(modules, "host-ssh") {
 		var mf []findings.Finding
-		if snap.SSH.PermitRootLogin {
+		ssh := snap.SSH
+		if ssh != nil && ssh.PermitRootLogin {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.ssh", CheckVersion: "1", Key: "host-ssh-root-login", Asset: asset,
 				State: findings.Fail, Severity: "high", Confidence: "high",
@@ -171,7 +163,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		if snap.SSH.PasswordAuthentication {
+		if ssh != nil && ssh.PasswordAuthentication {
 			if f, err := findings.New(findings.Input{
 				CheckID: "host.ssh", CheckVersion: "1", Key: "host-ssh-password-auth", Asset: asset,
 				State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -183,7 +175,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				mf = append(mf, f)
 			}
 		}
-		addCheck("host.ssh", mf)
+		addCheck("host.ssh", map[string]bool{"ssh": ssh != nil}, mf)
 	}
 
 	return checks, out

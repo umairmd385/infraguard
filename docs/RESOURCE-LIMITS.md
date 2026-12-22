@@ -36,7 +36,7 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | HTTP response header bytes | | 64 KiB fixed | ERROR |
 | HTTP response body | not read | not read | |
 | Evidence per observation / total per run | | 8 KiB / 32 MiB fixed | Marked truncated; check ERROR if decision needs it |
-| Findings per check / per run | | 20 / 2 000 fixed | Run incomplete, omitted count recorded |
+| Findings per check / per run | | 200 / 2 000 fixed | Run incomplete; omitted count recorded, broken down by check and severity |
 | Error message | | 1 KiB fixed | Truncated |
 | Audit log per run | | 64 MiB fixed | Stop run; reserved space holds final record |
 | Serialized report | | 64 MiB fixed | Summary-only incomplete report |

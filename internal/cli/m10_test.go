@@ -40,6 +40,7 @@ func TestM10SBOMAndAuditAnchorEndToEnd(t *testing.T) {
 		return p
 	}
 	write("host.json", `{
+  "containers": [],
   "docker_daemon": {"unencrypted_tcp": false, "icc_enabled": false, "no_new_privileges": true},
   "sysctl": {"kptr_restrict": 2, "suid_dumpable": 0},
   "ssh": {"permit_root_login": false, "password_authentication": false}

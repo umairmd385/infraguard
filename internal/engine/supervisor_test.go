@@ -548,3 +548,14 @@ func TestAbandonedCheckOfAnEarlierRunDoesNotFreeASlotOfThisOne(t *testing.T) {
 		t.Fatalf("%d live at once in the second run", most.Load())
 	}
 }
+
+func TestSupervisorRunRejectsNilContextOrNilGuard(t *testing.T) {
+	s := &Supervisor{Checks: map[string]Check{"one": fake(passing)}, Concurrency: 1, CheckTimeout: time.Second}
+	if _, err := s.Run(context.Background(), planned("one")); !errors.Is(err, ErrPlan) {
+		t.Fatalf("nil Guard got %v, want ErrPlan", err)
+	}
+	s.Guard = &fakeGuard{}
+	if _, err := s.Run(nil, planned("one")); !errors.Is(err, ErrPlan) {
+		t.Fatalf("nil Context got %v, want ErrPlan", err)
+	}
+}

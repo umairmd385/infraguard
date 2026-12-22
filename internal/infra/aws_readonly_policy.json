@@ -2,25 +2,37 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "InfraGuardReadOnlyPosture",
+      "Sid": "InfraGuardAccountWideReads",
       "Effect": "Allow",
       "Action": [
         "sts:GetCallerIdentity",
         "iam:GetAccountSummary",
         "iam:ListUsers",
-        "iam:ListUserPolicies",
+        "iam:GetAccountAuthorizationDetails",
         "s3:ListAllMyBuckets",
-        "s3:GetPublicAccessBlock",
-        "s3:GetBucketPolicyStatus",
+        "ec2:DescribeRegions",
+        "ec2:DescribeInstances",
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeVpcs",
         "cloudtrail:DescribeTrails"
       ],
       "Resource": [
+        "*"
+      ]
+    },
+    {
+      "Sid": "InfraGuardScopedReads",
+      "Effect": "Allow",
+      "Action": [
+        "iam:ListUserPolicies",
+        "iam:ListAttachedUserPolicies",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketPolicyStatus",
+        "cloudtrail:GetTrailStatus"
+      ],
+      "Resource": [
         "arn:aws:iam::*:user/*",
         "arn:aws:s3:::*",
-        "arn:aws:ec2:*:*:security-group/*",
-        "arn:aws:ec2:*:*:vpc/*",
         "arn:aws:cloudtrail:*:*:trail/*"
       ]
     }

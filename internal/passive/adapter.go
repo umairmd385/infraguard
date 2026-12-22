@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/inventory"
 	"github.com/umairmd385/infraguard/internal/netguard"
 	"github.com/umairmd385/infraguard/internal/sandbox"
@@ -118,6 +119,11 @@ func (r *Recorder) Snapshot() ([]findings.DiscoveredAsset, int) {
 // enforcing page (100), record (10 000), and byte (8 MiB) limits cleanly.
 func Run(ctx context.Context, a Adapter, req Request) CheckOutput {
 	desc := a.Describe()
+	canonTarget, err := hostname.Canonical(req.Target)
+	if err != nil {
+		return errorCheck(desc, req.Target, "invalid_target", nil)
+	}
+	req.Target = canonTarget
 	now := req.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -222,7 +228,7 @@ func Run(ctx context.Context, a Adapter, req Request) CheckOutput {
 		if partialReason == "" {
 			partialReason = "provider_limit_reached"
 		}
-		f, _ := findings.New(findings.Input{
+		f, err := findings.New(findings.Input{
 			CheckID:      desc.ID,
 			CheckVersion: desc.Version,
 			Key:          partialReason,
@@ -234,6 +240,9 @@ func Run(ctx context.Context, a Adapter, req Request) CheckOutput {
 			Impact:       "Discovered subdomain inventory may be incomplete due to provider rate limits or pagination/size caps.",
 			Remediation:  findings.Remediation{General: "Narrow passive scope or re-run once provider quota resets; review discovered inventory entries."},
 		})
+		if err != nil {
+			return errorCheck(desc, req.Target, "failed", assets)
+		}
 		return CheckOutput{
 			Check: findings.Check{
 				ID:               desc.ID,

@@ -24,6 +24,7 @@ func TestActiveEgressPolicyValidationAndRefusals(t *testing.T) {
 		{"loopback in public", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, Ports: []uint16{443}}},
 		{"public in private", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.0/24")}, Ports: []uint16{443}, Private: true}},
 		{"unmasked cidr", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.1/8")}, Ports: []uint16{443}, Private: true}},
+		{"unmasked excluded cidr", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.0/24")}, ExcludedCIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.9/29")}, Ports: []uint16{443}}},
 		{"duplicate port", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.0/24")}, Ports: []uint16{443, 443}}},
 		{"zero port", ActivePolicy{CIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.0/24")}, Ports: []uint16{0}}},
 	}
@@ -78,6 +79,21 @@ func TestActiveEgressPolicyValidationAndRefusals(t *testing.T) {
 		if st := send(bad); !strings.Contains(st, "403") {
 			t.Fatalf("expected 403 for %q, got %q", bad, st)
 		}
+	}
+	aeEx, err := StartActiveEgress(context.Background(), sockDir, ActivePolicy{
+		CIDRs:         []netip.Prefix{netip.MustParsePrefix("93.184.216.0/24")},
+		ExcludedCIDRs: []netip.Prefix{netip.MustParsePrefix("93.184.216.8/29")},
+		Ports:         []uint16{443},
+	})
+	if err != nil {
+		t.Fatalf("StartActiveEgress with ExcludedCIDRs failed: %v", err)
+	}
+	defer aeEx.Close()
+	if aeEx.allowAddrPort(netip.MustParseAddr("93.184.216.10"), 443) {
+		t.Fatal("allowAddrPort permitted IP inside ExcludedCIDRs")
+	}
+	if !aeEx.allowAddrPort(netip.MustParseAddr("93.184.216.1"), 443) {
+		t.Fatal("allowAddrPort blocked non-excluded IP inside granted CIDR")
 	}
 }
 

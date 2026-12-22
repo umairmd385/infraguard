@@ -67,6 +67,11 @@ version must carry both. A 1.0 report stays readable; it has `trust_store` `syst
 none, may not carry a digest, and identifies no anchors, so a certificate-trust result in
 it is not reproducible.
 
+**Schema 1.3** raises the per-check limit from 20 to 200 and adds `omitted.by_check`
+(`check_id`, `severity`, `count`), so what was left out is stated. Only 1.3 is written; 1.0–1.2
+reports are still read. Older builds may refuse a 1.3 report holding more than 20 findings
+for one check.
+
 **Schema 1.2** (M2-0 P9) adds to each check `completeness` (`complete` or `partial`),
 `sampling`, `endpoint_coverage` (`sampled`, `unverified`, or `all`) and
 `observations[] {id, status, reason}`, status `observed`, `reported`, `incomplete` or
@@ -79,7 +84,7 @@ accepts a NOT_APPLICABLE reason only for the checks it applies to. 1.0 and 1.1 r
 stay readable under their own rules, may not carry these fields and are given none.
 `all` (P11) is valid only for a complete, unsampled result with nothing untested; a 1.2
 reader built before P11 refuses it. P9-R1 tightened 1.2 before any check existed; a 1.2 report holding verdicts from the
-unaccepted P9 candidate would be refused. Only 1.2 is written. A 1.1 reader recounts coverage by state, so it **refuses** a 1.2
+unaccepted P9 candidate would be refused. A 1.1 reader recounts coverage by state, so it **refuses** a 1.2
 report holding a partial FAIL or WARNING (it would count it), and one using a
 new non-applicability reason.
 
@@ -146,7 +151,7 @@ errors, skips or omissions; `no_findings` without sufficient coverage; coverage 
 do not match the checks). Computing them is M1-D.
 
 **Limits** enforced: observation 8 KiB (longest values shortened and marked), evidence
-32 MiB per run, in files and embedded; 20 findings per check and asset, 2 000 per run;
+32 MiB per run, in files and embedded; 200 findings per check and asset, 2 000 per run;
 report 64 MiB (otherwise a summary marked incomplete); audit 64 MiB with space kept for
 final records; record 16 KiB; 600 MiB free at start. The 512 MiB disk budget cannot be
 reached by the parts above, whose ceilings sum to less.

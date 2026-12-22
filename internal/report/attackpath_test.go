@@ -84,4 +84,38 @@ func TestAnalyzeAttackPathsAndPromptInjectionWarnings(t *testing.T) {
 	if !foundFlagged {
 		t.Fatalf("expected flagged sanitized title in chokepoints: %+v", analysis.Chokepoints)
 	}
+
+	// Verify external edge + flat K8s NetworkPolicy + RBAC + weak host hardening triggers new chains.
+	netSnap, err := infra.ParseK8sSnapshot([]byte(`{
+		"workloads": [{"namespace": "prod", "name": "api", "automount_sa_token": true, "run_as_non_root": true}],
+		"rbac_bindings": [{"name": "crb/app-admin", "subject": "ServiceAccount:prod/api", "wildcard_rules": true}],
+		"network_policies": [{"namespace": "prod", "policy_count": 0}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, netFinds := infra.EvaluateK8s("prod-eks", []string{"k8s-workloads", "k8s-rbac", "k8s-network"}, netSnap)
+	hostWeakSnap, err := infra.ParseHostSnapshot([]byte(`{
+		"docker_daemon": {"no_new_privileges": false},
+		"sysctl": {"kptr_restrict": 2, "suid_dumpable": 2},
+		"ssh": {"password_authentication": true}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hostWeakFinds := infra.EvaluateHost("node-1", []string{"docker-daemon", "host-sysctl", "host-ssh"}, hostWeakSnap)
+	extAnalysis := AnalyzeAttackPaths([]findings.Report{
+		{Findings: []findings.Finding{edgeFinding}},
+		{Findings: netFinds},
+		{Findings: hostWeakFinds},
+	})
+	var extIDs []string
+	for _, c := range extAnalysis.Chains {
+		extIDs = append(extIDs, c.ID)
+	}
+	for _, want := range []string{"chain.external-to-k8s-pivot", "chain.k8s-escape-to-weak-host"} {
+		if !slices.Contains(extIDs, want) {
+			t.Fatalf("missing chain %q in %v", want, extIDs)
+		}
+	}
 }

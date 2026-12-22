@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
@@ -39,40 +40,47 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	}
 
 	var (
-		awsSnap    infra.AWSSnapshot
-		k8sSnap    infra.K8sSnapshot
-		hostSnap   infra.HostSnapshot
-		exportedAt string
+		awsSnap  infra.AWSSnapshot
+		k8sSnap  infra.K8sSnapshot
+		hostSnap infra.HostSnapshot
+		meta     *infra.SnapshotMetadata
 	)
 	switch run.Activity() {
 	case "cloud":
 		awsSnap, err = infra.ParseAWSSnapshot(raw)
-		if err == nil && awsSnap.Metadata != nil {
-			exportedAt = awsSnap.Metadata.ExportedAt
-		}
+		meta = awsSnap.Metadata
 	case "kubernetes":
 		k8sSnap, err = infra.ParseK8sSnapshot(raw)
-		if err == nil && k8sSnap.Metadata != nil {
-			exportedAt = k8sSnap.Metadata.ExportedAt
-		}
+		meta = k8sSnap.Metadata
 	case "host":
 		hostSnap, err = infra.ParseHostSnapshot(raw)
-		if err == nil && hostSnap.Metadata != nil {
-			exportedAt = hostSnap.Metadata.ExportedAt
-		}
+		meta = hostSnap.Metadata
 	}
 	if err != nil {
 		return markAllInfra(plan, findings.Error, "snapshot_invalid", false)
 	}
-	if infra.CheckSnapshotFreshness(exportedAt, settings.Infra.MaxSnapshotAge, time.Now().UTC()) != nil {
+	if meta == nil {
+		meta = &infra.SnapshotMetadata{}
+	}
+	if infra.CheckSnapshotFreshness(meta.ExportedAt, settings.Infra.MaxSnapshotAge, time.Now().UTC()) != nil {
 		return markAllInfra(plan, findings.Skipped, "snapshot_stale", false)
 	}
 
+	targets := map[string]bool{}
+	for _, pc := range plan {
+		targets[pc.Target] = true
+	}
+
 	checks := make([]findings.Check, len(plan))
-	var allFinds []findings.Finding
+	var collector findings.Collector
+	internal := false
 	for i, pc := range plan {
 		if ctx.Err() != nil {
 			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "cancelled"}
+			continue
+		}
+		if reason := infra.CheckTarget(meta.Target, pc.Target, len(targets)); reason != "" {
+			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: reason}
 			continue
 		}
 		h, err := guard.Issue(pc.ID, pc.Target, "snapshot:offline")
@@ -96,13 +104,23 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 		} else {
 			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "internal"}
 		}
-		allFinds = append(allFinds, modFinds...)
+		addCollectedFindings(&collector, &internal, modFinds)
 	}
 
 	return engine.Results{
 		Checks:   checks,
-		Findings: allFinds,
+		Findings: collector.Findings(),
+		Omitted:  collector.Omitted(),
+		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
+	}
+}
+
+func addCollectedFindings(c *findings.Collector, internal *bool, list []findings.Finding) {
+	for _, f := range list {
+		if err := c.Add(f); err != nil && !errors.Is(err, findings.ErrOmitted) && !errors.Is(err, findings.ErrDuplicate) {
+			*internal = true
+		}
 	}
 }
 

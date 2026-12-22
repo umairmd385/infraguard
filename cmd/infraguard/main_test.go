@@ -73,7 +73,7 @@ func TestBinaryExitCodesAndNoSecretLeak(t *testing.T) { // AT-17, N30
 		{nil, []string{"validate", "--config", good}, 0},
 		{[]string{"HTTP_PROXY=http://u:" + secret + "@192.0.2.1", "HTTPS_PROXY=x"}, []string{"validate", "--config", good}, 0},
 		{[]string{"GODEBUG=" + secret}, []string{"version"}, 6},
-		{[]string{"SSL_CERT_FILE=" + secret}, []string{"doctor"}, 6},
+		{[]string{"SSL_CERT_FILE=" + secret, "SSL_CERT_DIR=" + secret}, []string{"doctor"}, 0},
 		{nil, []string{secret}, 2},
 		{nil, []string{"validate", "--password=" + secret}, 2},
 		{nil, []string{"validate", "--config", filepath.Join(dir, secret)}, 2},

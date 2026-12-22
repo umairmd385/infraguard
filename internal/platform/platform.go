@@ -75,10 +75,12 @@ func Passed(results []Result) bool {
 	return len(results) > 0
 }
 
-// CheckEnv refuses variables that change TLS behaviour or trust roots
-// (SAFETY-CONTRACT, boundary B7). Values are never reported.
+// CheckEnv refuses environment variables that alter Go runtime/TLS behaviour
+// (SAFETY-CONTRACT, boundary B7). SSL_CERT_FILE and SSL_CERT_DIR are ignored
+// because netguard verifies certificates only against its own pinned CA
+// bundle snapshot and never uses Go's system cert pool. Values are never reported.
 func CheckEnv(lookup func(string) (string, bool)) error {
-	for _, name := range []string{"GODEBUG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+	for _, name := range []string{"GODEBUG"} {
 		if _, set := lookup(name); set {
 			return errors.New("environment variable " + name + " must not be set")
 		}

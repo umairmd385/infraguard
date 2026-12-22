@@ -563,10 +563,31 @@ func inspectUnsafeCSP(policies []cspPolicy) []string {
 				add(dirName + " '*'")
 			case "data:":
 				add(dirName + " data:")
+			case "http:", "https:":
+				// 'strict-dynamic' makes browsers ignore scheme sources.
+				if !slices.ContainsFunc(tokens, func(t string) bool { return strings.EqualFold(t, "'strict-dynamic'") }) {
+					add(dirName + " " + tok)
+				}
 			case "'unsafe-inline'":
 				// IG-M2P-R2-04: 'strict-dynamic' alone never suppresses 'unsafe-inline'; only nonce/hash does.
 				if !nonceOrHash {
 					add(dirName + " 'unsafe-inline'")
+				}
+			}
+		}
+	}
+	for _, pol := range policies {
+		for _, dir := range []string{"script-src-elem", "script-src-attr"} {
+			tokens := pol[dir]
+			nonceOrHash := hasNonceOrHash(tokens)
+			for _, raw := range tokens {
+				switch tok := strings.ToLower(raw); tok {
+				case "*", "data:", "http:", "https:", "'unsafe-eval'":
+					add(dir + " " + tok)
+				case "'unsafe-inline'":
+					if !nonceOrHash {
+						add(dir + " 'unsafe-inline'")
+					}
 				}
 			}
 		}
@@ -578,11 +599,13 @@ func inspectUnsafeCSP(policies []cspPolicy) []string {
 }
 
 func hasFrameProtection(policies []cspPolicy, xfoVals []string) bool {
+	declared := false
 	for _, pol := range policies {
 		anc, ok := pol["frame-ancestors"]
 		if !ok || len(anc) == 0 {
 			continue
 		}
+		declared = true
 		protective := true
 		for _, src := range anc {
 			low := strings.ToLower(src)
@@ -595,7 +618,8 @@ func hasFrameProtection(policies []cspPolicy, xfoVals []string) bool {
 			return true
 		}
 	}
-	if len(xfoVals) == 0 {
+	// Browsers ignore X-Frame-Options once frame-ancestors is declared.
+	if declared || len(xfoVals) == 0 {
 		return false
 	}
 	var chosen string

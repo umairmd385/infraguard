@@ -12,7 +12,7 @@ func complete(c *Check) {
 }
 
 func TestReportRefusesContradictoryObservationMetadata(t *testing.T) {
-	if SchemaVersion != "1.2" {
+	if SchemaVersion != "1.3" {
 		t.Fatalf("schema %s", SchemaVersion)
 	}
 	data, err := json.Marshal(valid(t))

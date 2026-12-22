@@ -125,10 +125,13 @@ InfraGuard enforces kernel-level filesystem safeguards (`openat2` and `renameat2
 
 ```bash
 go install github.com/umairmd385/infraguard/cmd/infraguard@latest
+export PATH="$(go env GOBIN):$(go env GOPATH)/bin:$PATH"   # ensure Go's bin dir is on PATH
 infraguard doctor
 ```
 
-Or install from a local clone (`scripts/install.sh` installs into `~/.local/bin` and initializes `~/.config/infraguard/example.yaml` with `0700`/`0600` permissions; `make install` installs into `$(go env GOPATH)/bin`):
+Or install into `~/.local/bin` directly without modifying `GOPATH` (`GOBIN="$HOME/.local/bin" go install github.com/umairmd385/infraguard/cmd/infraguard@latest`).
+
+From a local clone (`scripts/install.sh` installs into `~/.local/bin` and initializes a trusted `0700`/`0600` config; `make install` installs into `$(go env GOPATH)/bin` and links `~/.local/bin/infraguard` if `GOPATH/bin` is not in `PATH`):
 
 ```bash
 git clone https://github.com/umairmd385/infraguard.git
@@ -151,25 +154,25 @@ bash scripts/install.sh
 
 ## Quick start
 
-1. Create a private `0700` configuration directory and copy a starter configuration (`0600`, no symlinks or group/world write bits):
+1. Create a private `0700` configuration directory and copy a starter configuration (`0600`, no symlinks or group/world write bits in any parent directory; if `$HOME/.config` is `0775` under umask `0002`, use `$HOME/infraguard-config` or run `chmod go-w "$HOME/.config"`):
 
    ```bash
-   mkdir -p -m 0700 "$HOME/.config/infraguard"
-   install -m 0600 configs/example.yaml "$HOME/.config/infraguard/example.yaml"
+   mkdir -p -m 0700 "$HOME/infraguard-config"
+   install -m 0600 configs/example.yaml "$HOME/infraguard-config/example.yaml"
    ```
 
 2. Verify host compatibility, configuration, and execution plan:
 
    ```bash
    infraguard doctor
-   infraguard validate --config "$HOME/.config/infraguard/example.yaml"
-   infraguard plan --config "$HOME/.config/infraguard/example.yaml"
+   infraguard validate --config "$HOME/infraguard-config/example.yaml"
+   infraguard plan --config "$HOME/infraguard-config/example.yaml"
    ```
 
 3. Run an assessment, correlate findings, render HTML, and inspect posture changes over time:
 
    ```bash
-   infraguard audit --config "$HOME/.config/infraguard/example.yaml"
+   infraguard audit --config "$HOME/infraguard-config/example.yaml"
    infraguard report --input ./reports/<run_id>/report.json --format html > report.html
    infraguard correlate --reports ./reports/<edge_id>/report.json,./reports/<aws_id>/report.json
    infraguard diff --previous ./reports/<old_id>/report.json --current ./reports/<new_id>/report.json --format html > diff.html

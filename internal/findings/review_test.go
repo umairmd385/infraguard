@@ -11,7 +11,7 @@ import (
 
 // IG-R2-01: omission counts must not overflow into "nothing was omitted".
 func TestOmissionsAtMaxIntAreNeverCompleteOrClean(t *testing.T) {
-	for _, o := range []Omitted{{math.MaxInt, math.MaxInt}, {math.MaxInt, 1}, {1, math.MaxInt}, {math.MaxInt, 0}, {0, math.MaxInt}} {
+	for _, o := range []Omitted{{Findings: math.MaxInt, Evidence: math.MaxInt}, {Findings: math.MaxInt, Evidence: 1}, {Findings: 1, Evidence: math.MaxInt}, {Findings: math.MaxInt}, {Evidence: math.MaxInt}} {
 		for _, outcome := range []string{"undetermined", "no_findings"} {
 			r := valid(t)
 			r.Findings, r.Checks[0].State, r.Omitted, r.Outcome = nil, Pass, o, outcome

@@ -62,9 +62,11 @@ If any address returned for a name is blocked, the whole target is blocked. Veri
 lists against IANA registries and provider documentation at M1-C and each release.
 
 ## Environment (boundary B7)
-Proxy variables are ignored. Startup is refused if `GODEBUG`, `SSL_CERT_FILE` or
-`SSL_CERT_DIR` is set, because they can change TLS behaviour or trust roots. Child
-processes (M3+) get a constructed environment.
+Proxy variables, `SSL_CERT_FILE`, and `SSL_CERT_DIR` are ignored (netguard uses only
+the pinned OS trust snapshot below and never Go's system pool). Startup is refused
+if `GODEBUG` is set, because it can change Go runtime and TLS behaviour. Child
+processes (M3+) get a constructed environment without `GODEBUG`, `SSL_CERT_FILE`, or
+`SSL_CERT_DIR`.
 
 ## Trust snapshot (M2-0 P5)
 Certificates are verified only against a snapshot taken once per run, before any storage

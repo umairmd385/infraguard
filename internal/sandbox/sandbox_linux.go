@@ -23,6 +23,7 @@ import (
 const initArg = "--infraguard-sandbox-init"
 
 type initPayload struct {
+	NewRoot        string   `json:"new_root"`
 	Argv           []string `json:"argv"`
 	Env            []string `json:"env"`
 	InputDir       string   `json:"input_dir,omitempty"`
@@ -95,8 +96,16 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 			cpuSec = uint64((rem + time.Second - 1) / time.Second)
 		}
 	}
+	newRoot, err := os.MkdirTemp("", "ig-sbx-*")
+	if err != nil {
+		_ = pw.Close()
+		return Result{}, err
+	}
+	defer func() { _ = os.RemoveAll(newRoot) }()
+
 	_, loopBridge, _ := spec.EgressCapability.Validate(spec.EgressSocket != "")
 	payload := initPayload{
+		NewRoot:        newRoot,
 		Argv:           argv,
 		Env:            env,
 		InputDir:       spec.InputDir,
@@ -245,9 +254,9 @@ func runInitChild() error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("mount private /: %w", err)
 	}
-	newRoot, err := os.MkdirTemp("", "ig-sbx-*")
-	if err != nil {
-		return err
+	newRoot := cfg.NewRoot
+	if newRoot == "" || !filepath.IsAbs(newRoot) {
+		return fmt.Errorf("invalid sandbox root")
 	}
 	if err := unix.Mount("tmpfs", newRoot, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=300m,mode=0755"); err != nil {
 		return fmt.Errorf("mount root tmpfs: %w", err)
