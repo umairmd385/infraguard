@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -284,6 +285,138 @@ func TestEveryEligiblePrefixCanBeAccepted(t *testing.T) {
 		}
 		if exceptionSet(t, "kubernetes", entry(f)).Accept(f).Acceptance == nil {
 			t.Errorf("%s: not accepted", checkID)
+		}
+	}
+}
+
+// numberedFindings returns n critical findings of one check and a set that
+// accepts the first excepted of them.
+func numberedFindings(t *testing.T, n, excepted int) ([]Finding, ExceptionSet) {
+	t.Helper()
+	var found []Finding
+	var list []Exception
+	for i := range n {
+		f := accepted(t, fmt.Sprintf("k%d", i), "critical")
+		found = append(found, f)
+		if i < excepted {
+			e := entry(f)
+			e.ID = fmt.Sprintf("EX-%d", i)
+			list = append(list, e)
+		}
+	}
+	return found, exceptionSet(t, "kubernetes", list...)
+}
+
+func TestAcceptedFindingsNeverCrowdOutLiveOnes(t *testing.T) {
+	found, set := numberedFindings(t, MaxExceptions+MaxFindingsPerCheck+1, MaxExceptions)
+	c := Collector{Exceptions: set}
+	live := found[:len(found)-1]
+	for i, f := range live {
+		if err := c.Add(f); err != nil {
+			t.Fatalf("finding %d: %v", i, err)
+		}
+	}
+	if got := len(c.Findings()); got != len(live) || c.Omitted().Findings != 0 {
+		t.Fatalf("%d kept, %+v", got, c.Omitted())
+	}
+	if err := c.Add(found[len(found)-1]); !errors.Is(err, ErrOmitted) {
+		t.Fatalf("live finding over the check limit: %v", err)
+	}
+}
+
+func TestAcceptedFindingsDoNotUseTheRunLimit(t *testing.T) {
+	f := accepted(t, "k", "critical")
+	c := Collector{Exceptions: exceptionSet(t, "kubernetes", entry(f))}
+	if err := c.Add(f); err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxFindings {
+		if err := c.Add(finding(t, fmt.Sprintf("check%d", i/MaxFindingsPerCheck), fmt.Sprintf("k%d", i))); err != nil {
+			t.Fatalf("finding %d: %v", i, err)
+		}
+	}
+	if err := c.Add(finding(t, "last", "z")); !errors.Is(err, ErrOmitted) {
+		t.Fatalf("run limit: %v", err)
+	}
+}
+
+func TestAcceptedFindingsKeepNoEvidence(t *testing.T) {
+	evidence, err := NewEvidence("dns_record", map[string]string{"name": "aws-node"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, set := numberedFindings(t, 2, 1)
+	c := Collector{Exceptions: set}
+	for _, f := range found {
+		f.Evidence = []Evidence{evidence}
+		if err := c.Add(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := c.Findings()
+	if got[0].Acceptance == nil || got[0].Evidence != nil {
+		t.Errorf("accepted: %+v with evidence %v", got[0].Acceptance, got[0].Evidence)
+	}
+	if got[1].Acceptance != nil || len(got[1].Evidence) != 1 {
+		t.Errorf("live: %+v with evidence %v", got[1].Acceptance, got[1].Evidence)
+	}
+	// Evidence that is not kept cannot put a finding over the total.
+	full := Collector{Exceptions: set, evidence: MaxEvidenceTotal}
+	f := found[0]
+	f.Evidence = []Evidence{evidence}
+	if err := full.Add(f); err != nil {
+		t.Errorf("accepted finding at the evidence total: %v", err)
+	}
+}
+
+// k8sReport is a valid kubernetes report with the given findings of one check.
+func k8sReport(t *testing.T, found []Finding) Report {
+	t.Helper()
+	r := valid(t)
+	r.Activity, r.Network = "kubernetes", "offline"
+	r.Modules, r.NotAssessed = k8sModules, nil
+	r.Checks[0].ID, r.Checks[0].Target, r.Checks[0].State = "k8s.workloads", "stage-cluster", Fail
+	r.Digests["exceptions"] = strings.Repeat("4", 64)
+	r.Findings = found
+	return r
+}
+
+func TestReportValidatesAcceptance(t *testing.T) {
+	collect := func(n, excepted int) []Finding {
+		found, set := numberedFindings(t, n, excepted)
+		for i := range found {
+			found[i] = set.Accept(found[i])
+		}
+		return found
+	}
+	if err := k8sReport(t, collect(2, 1)).Validate(); err != nil {
+		t.Fatalf("acceptance: %v", err)
+	}
+	// Accepted findings alone still confirm the check's state.
+	if err := k8sReport(t, collect(1, 1)).Validate(); err != nil {
+		t.Fatalf("only accepted findings: %v", err)
+	}
+	full := collect(MaxExceptions+MaxFindingsPerCheck, MaxExceptions)
+	if err := k8sReport(t, full).Validate(); err != nil {
+		t.Fatalf("both limits full: %v", err)
+	}
+
+	edit := func(change func(*Report)) Report {
+		r := k8sReport(t, collect(2, 1))
+		change(&r)
+		return r
+	}
+	over := collect(MaxExceptions+1, MaxExceptions)
+	over[MaxExceptions].Acceptance = over[0].Acceptance
+	for name, r := range map[string]Report{
+		"missing digest":        edit(func(r *Report) { delete(r.Digests, "exceptions") }),
+		"empty exception_id":    edit(func(r *Report) { r.Findings[0].Acceptance.ExceptionID = "" }),
+		"unparseable not_after": edit(func(r *Report) { r.Findings[0].Acceptance.NotAfter = "tomorrow" }),
+		"201 accepted":          k8sReport(t, over),
+		"201 unaccepted":        k8sReport(t, collect(MaxFindingsPerCheck+1, 0)),
+	} {
+		if err := r.Validate(); !errors.Is(err, ErrReport) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

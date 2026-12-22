@@ -16,7 +16,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.3"
+	SchemaVersion = "1.4"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -174,7 +174,7 @@ func (r Report) consistent(observed bool) error {
 	if !runID.MatchString(r.RunID) || r.ToolVersion == "" ||
 		!slices.Contains(activities, r.Activity) || !slices.Contains(networks, r.Network) ||
 		r.Start.IsZero() || r.End.Before(r.Start) ||
-		len(r.Checks) > maxChecks || len(r.Findings) > MaxFindings ||
+		len(r.Checks) > maxChecks || len(r.Findings) > MaxFindings+MaxExceptions ||
 		r.Omitted.Findings < 0 || r.Omitted.Evidence < 0 || !r.Omitted.validByCheck() ||
 		!slices.Contains(failOns, r.Policy.FailOn) || !slices.Contains(minConfs, r.Policy.FailOnMinConfidence) ||
 		r.Policy.MinConclusiveRatio < 0 || r.Policy.MinConclusiveRatio > 1 ||
@@ -311,7 +311,9 @@ func (r Report) consistent(observed bool) error {
 		return ErrReport
 	}
 
+	// Accepted and unaccepted findings have separate limits.
 	seen, perCheck, evidence := map[string]bool{}, map[string]int{}, 0
+	confirmed, accepted := map[string]bool{}, 0
 	for _, f := range r.Findings {
 		state, planned := checks[f.CheckID+"\x00"+f.Asset.Name]
 		if f.validate() != nil || seen[f.Fingerprint] || !planned || state != Fail && state != Warning {
@@ -319,17 +321,29 @@ func (r Report) consistent(observed bool) error {
 		}
 		seen[f.Fingerprint] = true
 		key := f.CheckID + "\x00" + f.Asset.Name
-		perCheck[key]++
+		confirmed[key] = true
+		if a := f.Acceptance; a == nil {
+			perCheck[key]++
+		} else {
+			accepted++
+			_, err := time.Parse(time.RFC3339, a.NotAfter)
+			if _, ok := r.Digests["exceptions"]; !ok || err != nil || !exceptionID.MatchString(a.ExceptionID) {
+				return ErrReport
+			}
+		}
 		evidence += f.evidenceSize()
 		if perCheck[key] > MaxFindingsPerCheck || evidence > MaxEvidenceTotal {
 			return ErrReport
 		}
 	}
+	if accepted > MaxExceptions || len(r.Findings)-accepted > MaxFindings {
+		return ErrReport
+	}
 
 	// A confirmed state rests on a finding, unless findings had to be left out.
 	if observed && r.Omitted.Findings == 0 {
 		for _, c := range r.Checks {
-			if (c.State == Fail || c.State == Warning) && perCheck[c.ID+"\x00"+c.Target] == 0 {
+			if (c.State == Fail || c.State == Warning) && !confirmed[c.ID+"\x00"+c.Target] {
 				return ErrReport
 			}
 		}

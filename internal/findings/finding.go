@@ -284,17 +284,28 @@ func (f Finding) EvidenceSize() int { return f.evidenceSize() }
 
 // Collector gathers findings within the limits and counts the rest.
 type Collector struct {
+	// Exceptions accepts findings; the zero value accepts nothing.
+	Exceptions ExceptionSet
+
 	list     []Finding
 	perCheck map[string]int
 	seen     map[string]bool
 	evidence int
+	accepted int
 	omitted  Omitted
 }
 
-// Add keeps a finding or says why not.
+// Add keeps a finding or says why not. An accepted finding keeps no evidence and
+// counts toward no limit: the exception set, at most MaxExceptions, bounds them,
+// so neither kind can crowd out the other.
 func (c *Collector) Add(f Finding) error {
 	if err := f.validate(); err != nil {
 		return err
+	}
+	f = c.Exceptions.Accept(f)
+	accepted := f.Acceptance != nil
+	if accepted {
+		f.Evidence = nil
 	}
 	if c.seen == nil {
 		c.seen, c.perCheck = map[string]bool{}, map[string]int{}
@@ -304,14 +315,18 @@ func (c *Collector) Add(f Finding) error {
 	}
 	check := f.CheckID + "\x00" + f.Asset.Name
 	// A finding over the evidence total is omitted whole, never trimmed.
-	if len(c.list) >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck ||
-		c.evidence+f.evidenceSize() > MaxEvidenceTotal {
+	if !accepted && (len(c.list)-c.accepted >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck ||
+		c.evidence+f.evidenceSize() > MaxEvidenceTotal) {
 		c.omitted.Findings++
 		c.omitted.count(f.CheckID, f.Severity, 1)
 		return ErrOmitted
 	}
 	c.seen[f.Fingerprint] = true
-	c.perCheck[check]++
+	if accepted {
+		c.accepted++
+	} else {
+		c.perCheck[check]++
+	}
 	c.evidence += f.evidenceSize()
 	c.list = append(c.list, f)
 	return nil
