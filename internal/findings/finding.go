@@ -85,6 +85,8 @@ type Finding struct {
 	Remediation        Remediation `json:"remediation"`
 	Verification       string      `json:"verification"`
 	References         []string    `json:"references,omitempty"`
+	// Acceptance is set only by an ExceptionSet; the finding stays in the report.
+	Acceptance *Acceptance `json:"acceptance,omitempty"`
 }
 
 // Input is what a check supplies.
