@@ -1,6 +1,6 @@
 # ADR-0010: Controlled DNS client against one explicit resolver
 Status: Accepted at M0 (2026-12-04). Resolves M0-B03.
-Note (2026-12-22): library chosen in ADR-0014. **Not met** by the provider egress proxy, which uses the system resolver without audit records (SAFETY-CONTRACT G2).
+Note (2026-12-22): library chosen in ADR-0014. The provider egress proxy uses this resolver and records its queries.
 
 **Decision.** `netguard` controls DNS exchanges with exactly one resolver per run. Wire
 format encoding and parsing use a maintained library (chosen at M1-C); InfraGuard does

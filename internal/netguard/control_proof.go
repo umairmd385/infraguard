@@ -65,6 +65,7 @@ func (g *Guard) VerifyControl(ctx context.Context, h Handle) ([]netip.Addr, erro
 		return addrs, nil
 	})
 	if err == nil {
+		got = g.pin(h.h.asset, got) // what an active proxy may reach
 		h.complete("control:"+h.h.asset, "verified")
 	}
 	return got, err

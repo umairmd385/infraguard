@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/engine"
 )
 
@@ -290,5 +293,70 @@ func TestInitFriendlyRefusals(t *testing.T) {
 	}
 	if code, _, errs := run(initEnv(nil), "init", "--nope"); code != ExitInvalid || !strings.Contains(errs, "help init") {
 		t.Fatalf("exit %d: %s", code, errs)
+	}
+}
+
+func TestInitWebPrivateAndExceptions(t *testing.T) {
+	root := workspaceRoot(t)
+	ws := filepath.Join(root, "ws")
+	doc := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(doc, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := run(initEnv(nil), "init", "--dir", ws, "--domain", "example.com", "--web-domain", "api.example.com",
+		"--private-domain", "int.example.com", "--cidr", "10.20.0.0/24",
+		"--approval-document", doc, "--approved-by", "a", "--reference", "r", "--valid-days", "3")
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	for _, cfg := range []string{"baseline.yaml", "web.yaml", "private.yaml"} {
+		if code, o, e := run(initEnv(nil), "validate", "--config", filepath.Join(ws, cfg)); code != ExitOK {
+			t.Errorf("%s does not validate: %d %s%s", cfg, code, o, e)
+		}
+		if !strings.Contains(read(t, filepath.Join(ws, cfg)), "exceptions_file: exceptions.yaml") {
+			t.Errorf("%s has no exceptions file", cfg)
+		}
+		if !strings.Contains(read(t, filepath.Join(ws, "run.sh")), cfg) {
+			t.Errorf("run.sh does not audit %s", cfg)
+		}
+	}
+	if strings.Contains(read(t, filepath.Join(ws, "web.yaml")), "email") {
+		t.Error("web hosts must not get the email checks")
+	}
+	if mode(t, filepath.Join(ws, "exceptions.yaml")) != 0o600 {
+		t.Error("exceptions.yaml is not private")
+	}
+	for name, args := range map[string][]string{
+		"private without range": {"--private-domain", "int.example.com"},
+		"range without name":    {"--cidr", "10.0.0.0/8"},
+		"public range":          {"--private-domain", "int.example.com", "--cidr", "8.8.8.0/24"},
+		"host bits set":         {"--private-domain", "int.example.com", "--cidr", "10.20.1.1/16"},
+		"listed twice":          {"--domain", "example.com", "--web-domain", "example.com"},
+		"range too large":       {"--private-domain", "int.example.com", "--cidr", "10.20.0.0/16"},
+	} {
+		dir := filepath.Join(root, strings.ReplaceAll(name, " ", "-"))
+		full := append([]string{"init", "--dir", dir, "--approval-document", doc, "--approved-by", "a", "--reference", "r", "--valid-days", "3"}, args...)
+		if code, _, errs := run(initEnv(nil), full...); code != ExitInvalid {
+			t.Errorf("%s: exit %d %s", name, code, errs)
+		}
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("%s: created the workspace", name)
+		}
+	}
+}
+
+// A workspace that fails its own validation must not leave empty folders behind.
+func TestInitRemovesWhatItCreatedWhenValidationFails(t *testing.T) {
+	root := workspaceRoot(t)
+	ws := filepath.Join(root, "ws")
+	e := initEnv(nil)
+	e.Open = func(context.Context, string, authz.Clock) (*authz.Run, error) {
+		return nil, &config.Error{Kind: config.Invalid, Field: "test", Msg: "forced"}
+	}
+	if code, _, errs := run(e, "init", "--dir", ws, "--host", "node-1"); code != ExitInvalid {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if _, err := os.Stat(ws); err == nil {
+		t.Fatal("the workspace was left behind")
 	}
 }

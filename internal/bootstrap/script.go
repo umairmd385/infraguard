@@ -8,7 +8,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 // runScript collects fresh snapshots and audits every configuration. Apart from
 // the quoted binary path, only values that passed the name patterns are written
 // into it, and none of those admits a shell metacharacter.
-func runScript(o Options, domains []string, clusterARN, contextName string) []byte {
+func runScript(o Options, hostAudits []string, clusterARN, contextName string) []byte {
 	binary := o.Binary
 	if binary == "" {
 		binary = "infraguard"
@@ -87,8 +87,12 @@ collect() { # config snapshot-name command...
   return 1
 }
 `)
-	if len(domains) > 0 {
-		b.WriteString("\naudit baseline.yaml\n")
+	for _, name := range hostAudits {
+		if name == "private.yaml" { // grant-gated: say why when it has expired
+			b.WriteString("\nif allowed private.yaml; then audit private.yaml; fi\n")
+		} else {
+			b.WriteString("\naudit " + name + "\n")
+		}
 	}
 	if o.Host != "" {
 		b.WriteString(`

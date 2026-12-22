@@ -16,5 +16,5 @@ InfraGuard extends M3-S rootless Linux namespaces with **host-side `netguard.Act
 ## 2. Boundary & Limitations
 
 - `internal/sandbox` retains zero `net`, `net/http`, or `os/exec` imports (`TestOnlyNetguardImportsNetworking`, `TestShippedBinaryNetworksOnlyThroughNetguard`, `tools/boundarycheck`).
-- **Limitation:** Rootless `CLONE_NEWNET` + `/run/egress.sock` contains TCP connect active workflows (`HTTP CONNECT` / `nmap --proxies`, `nuclei -proxy`, `zap`); raw SYN or arbitrary UDP probes inside an unprivileged container remain disallowed (`ADR-0003` trade-off: no host root/privileged nftables daemon).
+- **Limitation:** raw SYN and arbitrary UDP probes remain disallowed (ADR-0003). The namespace only reaches the proxy, and `nmap --proxies` does not carry its port scan, so the nmap checks are switched off until an invocation is shown to work.
 - **Wiring gate (not met: the adapters are already wired):** Attaching `ActiveEgress` and `RepoDir` adapters to `cmd/infraguard` / `internal/cli` waits for green `M4-S` Linux CI qualification (`amd64` and `arm64`) and independent review before starting **M4**.

@@ -6,10 +6,9 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/findings"
-	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
-func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
+func TestGrantActivityEnforcement(t *testing.T) {
 	if !GrantPermits("active.port-scan", []string{"port-scan-tcp-connect"}) {
 		t.Fatal("expected active.port-scan permitted")
 	}
@@ -39,17 +38,11 @@ func TestGrantActivityEnforcementAndBinarySkip(t *testing.T) {
 		t.Fatalf("injected target expected invalid_target, got %+v", inj.Check)
 	}
 
-	unavail := Run(context.Background(), Request{
-		CheckID:           "active.port-scan",
-		Target:            "api.example.com",
-		AssetKind:         "domain",
-		GrantedActivities: []string{"port-scan-tcp-connect"},
-		GrantPorts:        []uint16{443},
-		BinSearchDirs:     []string{t.TempDir()},
-		Runner:            sandbox.Runner{},
+	none := Run(context.Background(), Request{
+		CheckID: "active.port-scan", Target: "api.example.com", GrantedActivities: []string{"port-scan-tcp-connect"},
 	})
-	if unavail.Check.State != findings.Skipped || unavail.Check.Reason != "binary_unavailable" {
-		t.Fatalf("expected SKIPPED binary_unavailable, got %+v", unavail.Check)
+	if none.Check.State != findings.Error || none.Check.Reason != "grant_activity_denied" {
+		t.Fatalf("a grant without ports: %+v", none.Check)
 	}
 }
 
@@ -69,11 +62,6 @@ func TestEgressCapabilitiesPerActiveCheck(t *testing.T) {
 }
 
 func TestParseNativeScannerOutputs(t *testing.T) {
-	flags := buildFlags("active.port-scan", []uint16{443, 8443})
-	if len(flags) == 0 || flags[6] != "443,8443" {
-		t.Fatalf("unexpected port-scan flags: %v", flags)
-	}
-
 	// Nmap -oX - XML fixture.
 	nmapXML := []byte(`<?xml version="1.0"?>
 <nmaprun scanner="nmap">
@@ -121,8 +109,8 @@ func TestParseNativeScannerOutputs(t *testing.T) {
 	if bad := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("not-xml"), time.Now()); bad.Check.State != findings.Error {
 		t.Fatalf("malformed XML expected Error, got %+v", bad.Check)
 	}
-	if empty := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("   "), time.Now()); empty.Check.State != findings.Pass {
-		t.Fatalf("empty output expected Pass, got %+v", empty.Check)
+	if empty := ParseOutput("active.port-scan", "nmap", "api.example.com", "domain", []byte("   "), time.Now()); empty.Check.State != findings.Error {
+		t.Fatalf("empty output expected Error, got %+v", empty.Check)
 	}
 
 	// Empty riskdesc must not panic; CIDR partialOut must preserve cidr asset kind.

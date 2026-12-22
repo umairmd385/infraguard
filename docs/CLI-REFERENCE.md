@@ -32,6 +32,9 @@ Create a private workspace offline: configuration, grants for your approval, rea
 |---|---|---|
 | `--dir DIR` | No | Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700. |
 | `--domain NAME` | No | Public host name to assess; repeat or separate with commas. No wildcards. |
+| `--web-domain NAME` | No | Public web or API host: DNS, TLS and HTTP checks without the email checks. |
+| `--private-domain NAME` | No | Host name on a private network. Needs --cidr and an approval. |
+| `--cidr PREFIX` | No | Private range that --private-domain names resolve to. |
 | `--cluster NAME` | No | Kubernetes cluster name, or an EKS cluster ARN. Needs an approval. |
 | `--account ID` | No | 12-digit AWS account ID. Needs an approval. |
 | `--host NAME` | No | Name for a check of this machine. |

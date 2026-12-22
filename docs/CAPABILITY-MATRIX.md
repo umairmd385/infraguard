@@ -44,8 +44,8 @@ Adding a port or method requires a document change and review.
 | `private-baseline` | The four baseline modules against granted CIDRs | M2 |
 | `port-scan-tcp-connect` | TCP connect to the grant's `ports` | M4 |
 | `service-detection` | Non-intrusive service identification on those ports | M4 |
-| `vuln-check-reviewed` | Hash-allowlisted templates on those ports (allowlist **not implemented**: SAFETY-CONTRACT G4) | M4 |
-| `web-passive-scan` | ZAP passive baseline (**not met** by the flags in use: SAFETY-CONTRACT G4) | M4 |
+| `vuln-check-reviewed` | Hash-allowlisted templates on those ports (allowlist not implemented: the check is switched off) | M4 |
+| `web-passive-scan` | ZAP passive baseline (no passive-only invocation yet: the check is switched off) | M4 |
 | `aws-readonly-audit` | Read-only AWS snapshot evaluation (`aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail`) | M7 |
 | `k8s-readonly-audit` | Read-only Kubernetes snapshot evaluation (`k8s-workloads`, `k8s-rbac`, `k8s-network`) | M8 |
 

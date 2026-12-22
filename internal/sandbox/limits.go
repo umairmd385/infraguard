@@ -34,7 +34,7 @@ type Limits struct {
 	StderrBytes  int64
 	ScratchBytes int64
 	MemoryBytes  int64
-	Procs        int
+	Procs        int // concurrent tasks: every thread counts, not only processes
 }
 
 func normalizeLimits(l Limits) (Limits, error) {

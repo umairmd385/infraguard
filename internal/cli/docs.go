@@ -36,6 +36,9 @@ var commandDocs = []CommandDoc{
 		Flags: []FlagDoc{
 			{Name: "--dir DIR", Required: false, Description: "Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700."},
 			{Name: "--domain NAME", Required: false, Description: "Public host name to assess; repeat or separate with commas. No wildcards."},
+			{Name: "--web-domain NAME", Required: false, Description: "Public web or API host: DNS, TLS and HTTP checks without the email checks."},
+			{Name: "--private-domain NAME", Required: false, Description: "Host name on a private network. Needs --cidr and an approval."},
+			{Name: "--cidr PREFIX", Required: false, Description: "Private range that --private-domain names resolve to."},
 			{Name: "--cluster NAME", Required: false, Description: "Kubernetes cluster name, or an EKS cluster ARN. Needs an approval."},
 			{Name: "--account ID", Required: false, Description: "12-digit AWS account ID. Needs an approval."},
 			{Name: "--host NAME", Required: false, Description: "Name for a check of this machine."},

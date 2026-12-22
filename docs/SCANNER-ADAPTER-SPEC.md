@@ -5,8 +5,8 @@ external scanner runs. Native Shodan and Censys clients do not need a binary. No
 qualification run or independent review is recorded. **Not met in code**, to be fixed
 before any manifest entry is added:
 - Preflight has no canary.
-- Nuclei: no hash-allowlisted templates, and no flags excluding code or headless templates.
-- ZAP is invoked with `-quickurl`, which is not a passive baseline (it includes an active scan).
+- Nuclei and ZAP are switched off (no template allowlist; ZAP's quick scan is not passive). Both
+  need those before they can be turned on.
 - Gitleaks is run without options that ignore the repository's own `.gitleaks.toml` or
   `.gitleaksignore`.
 

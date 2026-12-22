@@ -87,49 +87,85 @@ func GrantPermits(checkID string, grantedActivities []string) bool {
 	return ok && slices.Contains(grantedActivities, sp.activity)
 }
 
-// Run enforces grant activity permission, verifies active binary manifest entry,
-// constructs closed arguments from Snapshot ports/targets, and parses bounded native output.
-func Run(ctx context.Context, req Request) Output {
+// unreviewed checks have no invocation that meets S19: Nuclei needs a reviewed
+// template allowlist, and ZAP's quick scan attacks its target. Nmap does not
+// scan ports through a proxy: -sT ignores --proxies, so in the sandbox every
+// port would look closed and an exposed one would pass. They stay off, whatever
+// the manifest holds, until an invocation exists. Their parsers are kept.
+var unreviewed = map[string]string{
+	"active.port-scan":         "proxy_path_unproven",
+	"active.service-detection": "proxy_path_unproven",
+	"active.vuln-check":        "templates_unreviewed",
+	"active.web-passive":       "passive_mode_unavailable",
+}
+
+// commandLines holds the reviewed fixed flags of each check that may run, given
+// the granted ports. A check without one is refused.
+var commandLines = map[string]func(ports []uint16) []string{}
+
+// Preflight reports whether the check could run: granted, reviewed, and with a
+// verified binary. If not, the output is its result. It starts nothing, so it
+// comes before the check's proxy.
+func Preflight(req Request) (Output, bool) {
+	_, out, ready := prepare(req)
+	return out, ready
+}
+
+func prepare(req Request) (spec sandbox.Spec, out Output, ready bool) {
+	no := func(out Output) (sandbox.Spec, Output, bool) { return sandbox.Spec{}, out, false }
+	skipped := func(reason string) (sandbox.Spec, Output, bool) {
+		return no(Output{Check: findings.Check{ID: req.CheckID, Version: "1", Target: req.Target, State: findings.Skipped, Reason: reason}})
+	}
 	sp, ok := specByCheck[req.CheckID]
 	if !ok {
-		return errorOut(req.CheckID, req.Target, "not_implemented")
+		return no(errorOut(req.CheckID, req.Target, "not_implemented"))
 	}
 	if !GrantPermits(req.CheckID, req.GrantedActivities) || len(req.GrantPorts) == 0 || len(req.GrantPorts) > 1024 {
-		return errorOut(req.CheckID, req.Target, "grant_activity_denied")
-	}
-	if err := sandbox.ValidateDataArg(req.Target); err != nil {
-		return errorOut(req.CheckID, req.Target, "invalid_target")
+		return no(errorOut(req.CheckID, req.Target, "grant_activity_denied"))
 	}
 	scanTarget := req.Target
 	if req.ScanTarget != "" {
-		if err := sandbox.ValidateDataArg(req.ScanTarget); err != nil {
-			return errorOut(req.CheckID, req.Target, "invalid_target")
-		}
 		scanTarget = req.ScanTarget
+	}
+	if sandbox.ValidateDataArg(req.Target) != nil || sandbox.ValidateDataArg(scanTarget) != nil {
+		return no(errorOut(req.CheckID, req.Target, "invalid_target"))
+	}
+	if reason := unreviewed[req.CheckID]; reason != "" {
+		return skipped(reason)
+	}
+	flags := commandLines[req.CheckID]
+	if flags == nil {
+		return no(errorOut(req.CheckID, req.Target, "refused"))
 	}
 	entry, hostPath, status := findVerifiedActiveBinary(sp.tool, req.BinSearchDirs)
 	if status != "enabled" {
-		return Output{Check: findings.Check{
-			ID: req.CheckID, Version: "1", Target: req.Target,
-			State: findings.Skipped, Reason: status,
-		}}
+		return skipped(status)
+	}
+	return sandbox.Spec{
+		Entry:            entry,
+		HostPath:         hostPath,
+		Flags:            flags(req.GrantPorts),
+		DataArgs:         []string{scanTarget},
+		EgressSocket:     req.EgressSocket,
+		EgressCapability: EgressCapabilityFor(req.CheckID),
+	}, Output{}, true
+}
+
+// Run enforces grant activity permission, verifies active binary manifest entry,
+// constructs closed arguments from Snapshot ports/targets, and parses bounded native output.
+func Run(ctx context.Context, req Request) Output {
+	spec, out, ready := prepare(req)
+	if !ready {
+		return out
 	}
 	if req.Runner == nil || req.EgressSocket == "" {
 		return errorOut(req.CheckID, req.Target, "refused")
 	}
-
-	flags := buildFlags(req.CheckID, req.GrantPorts)
-	res, err := req.Runner.Run(ctx, sandbox.Spec{
-		Entry:            entry,
-		HostPath:         hostPath,
-		Flags:            flags,
-		DataArgs:         []string{scanTarget},
-		EgressSocket:     req.EgressSocket,
-		EgressCapability: EgressCapabilityFor(req.CheckID),
-	})
+	tool := specByCheck[req.CheckID].tool
+	res, err := req.Runner.Run(ctx, spec)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrOutputLimit) {
-			return partialOut(req.CheckID, req.Target, req.AssetKind, sp.tool, "scanner_limit_reached")
+			return partialOut(req.CheckID, req.Target, req.AssetKind, tool, "scanner_limit_reached")
 		}
 		if ctx.Err() != nil {
 			return errorOut(req.CheckID, req.Target, "timeout")
@@ -139,27 +175,7 @@ func Run(ctx context.Context, req Request) Output {
 	if res.ExitCode != 0 {
 		return errorOut(req.CheckID, req.Target, "failed")
 	}
-	return parseOutput(req.CheckID, sp.tool, req.Target, req.AssetKind, req.ResolvedIPs, res.Stdout, req.GrantPorts)
-}
-
-func buildFlags(checkID string, ports []uint16) []string {
-	var pList []string
-	for _, p := range ports {
-		pList = append(pList, strconv.Itoa(int(p)))
-	}
-	portSpec := strings.Join(pList, ",")
-	switch checkID {
-	case "active.port-scan":
-		return []string{"-sT", "-Pn", "-n", "--proxies", "http:///run/egress.sock", "-p", portSpec, "-oX", "-"}
-	case "active.service-detection":
-		return []string{"-sT", "-sV", "--version-light", "-Pn", "-n", "--proxies", "http:///run/egress.sock", "-p", portSpec, "-oX", "-"}
-	case "active.vuln-check":
-		return []string{"-duc", "-no-interactsh", "-jsonl", "-silent", "-target"}
-	case "active.web-passive":
-		return []string{"-cmd", "-quickurl"}
-	default:
-		return nil
-	}
+	return parseOutput(req.CheckID, tool, req.Target, req.AssetKind, req.ResolvedIPs, res.Stdout, req.GrantPorts)
 }
 
 func findVerifiedActiveBinary(tool string, searchDirs []string) (sandbox.Entry, string, string) {
@@ -188,7 +204,7 @@ func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, 
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return passOut(checkID, target, tool)
+		return errorOut(checkID, target, "failed") // silence does not show that anything was scanned
 	}
 
 	var (

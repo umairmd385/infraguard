@@ -8,335 +8,201 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"sync"
-	"sync/atomic"
-	"syscall"
-	"time"
-
-	"github.com/umairmd385/infraguard/internal/netaddr"
 )
 
-// ActivePolicy bounds an active-scanner egress proxy to granted CIDRs, ports,
-// connection count, and connection/packet pacing (M4-S, ADR-0003).
-type ActivePolicy struct {
-	CIDRs          []netip.Prefix
-	ExcludedCIDRs  []netip.Prefix
-	Ports          []uint16
-	Private        bool // false = enforce PublicDestination; true = enforce PrivateDestination(CIDRs)
-	RatePerSecond  int  // max connections per second (default 2, max 100)
-	MaxConnections int  // max total connections (default 30, max 1024)
-}
+const opActiveEgress = "active:egress"
 
-var (
-	// ErrActivePolicy reports invalid active egress policy configuration.
-	ErrActivePolicy = errors.New("invalid active egress policy")
-)
+// maxForwardedResponse bounds the response to one plain HTTP request.
+const maxForwardedResponse = 8 << 20
 
-func normalizeActivePolicy(p ActivePolicy) (ActivePolicy, error) {
-	if len(p.CIDRs) == 0 || len(p.Ports) == 0 || len(p.Ports) > 1024 {
-		return ActivePolicy{}, ErrActivePolicy
-	}
-	for _, c := range p.CIDRs {
-		if !c.IsValid() || c != c.Masked() || c.Addr().Is4In6() {
-			return ActivePolicy{}, ErrActivePolicy
-		}
-		if p.Private && !netaddr.InPrivateRanges(c) {
-			return ActivePolicy{}, ErrActivePolicy
-		}
-		if !p.Private && netaddr.SpecialUse(c) {
-			return ActivePolicy{}, ErrActivePolicy
-		}
-	}
-	for _, ex := range p.ExcludedCIDRs {
-		if !ex.IsValid() || ex != ex.Masked() || ex.Addr().Is4In6() {
-			return ActivePolicy{}, ErrActivePolicy
-		}
-	}
-	for i, port := range p.Ports {
-		if port == 0 || slices.Contains(p.Ports[:i], port) {
-			return ActivePolicy{}, ErrActivePolicy
-		}
-	}
-	if p.RatePerSecond <= 0 {
-		p.RatePerSecond = 2
-	}
-	if p.RatePerSecond > 100 {
-		p.RatePerSecond = 100
-	}
-	if p.MaxConnections <= 0 {
-		p.MaxConnections = maxConnections
-	}
-	if p.MaxConnections > 1024 {
-		p.MaxConnections = 1024
-	}
-	return p, nil
-}
-
-// ActiveEgress exposes a Unix-domain HTTP CONNECT proxy enforced by ActivePolicy
-// for isolated M4-S active scanner namespaces.
-type ActiveEgress struct {
-	SocketPath string
-	policy     ActivePolicy
-	destCheck  func(netip.Addr) bool
-	ln         net.Listener
-	ctx        context.Context
-	cancel     context.CancelFunc
-
-	mu       sync.Mutex
-	nextAt   time.Time
-	used     int
-	wg       sync.WaitGroup
-	rejected atomic.Int64
-}
-
-// StartActiveEgress creates a private Unix domain listener inside sockDir
-// accepting only HTTP CONNECT requests to granted IP literals and ports.
-func StartActiveEgress(ctx context.Context, sockDir string, policy ActivePolicy) (*ActiveEgress, error) {
-	norm, err := normalizeActivePolicy(policy)
-	if err != nil {
+// StartActiveEgress opens, in the private directory sockDir, the proxy of one
+// active check (ADR-0003). It reaches only the handle's own asset, which is in
+// the run's scope and must have passed VerifyControl in this run: a scoped
+// range, or the addresses a scoped name was pinned to then. Exclusions, the
+// grant's ranges and ports and the destination policy apply on top.
+func (g *Guard) StartActiveEgress(ctx context.Context, h Handle, sockDir string) (_ *Egress, failed error) {
+	defer h.note(&failed)
+	if err := g.healthy(); err != nil {
 		return nil, err
 	}
-	if sockDir == "" || !filepath.IsAbs(sockDir) {
-		return nil, ErrActivePolicy
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	sockPath := filepath.Join(sockDir, "egress.sock")
-	_ = os.Remove(sockPath)
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
+	if err := g.use(h, opActiveEgress); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(sockPath, 0o600); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(sockPath)
-		return nil, err
+	g.mu.Lock()
+	pinned := g.pinned[h.h.asset]
+	g.mu.Unlock()
+	if len(pinned) == 0 {
+		return nil, ErrControlProof
 	}
-
-	cctx, cancel := context.WithCancel(ctx)
-	check := netaddr.PublicDestination
-	if norm.Private {
-		cit := slices.Clone(norm.CIDRs)
-		check = func(a netip.Addr) bool { return netaddr.PrivateDestination(a, cit) }
-	}
-	ae := &ActiveEgress{
-		SocketPath: sockPath,
-		policy:     norm,
-		destCheck:  check,
-		ln:         ln,
-		ctx:        cctx,
-		cancel:     cancel,
-	}
-	stopWatch := context.AfterFunc(cctx, func() { _ = ln.Close() })
-	ae.wg.Add(1)
-	go func() {
-		defer ae.wg.Done()
-		defer stopWatch()
-		ae.serve()
-	}()
-	return ae, nil
+	return g.serveEgress(ctx, h, opActiveEgress, sockDir, func(e *Egress, c *proxyClient) { e.active(c, pinned) })
 }
 
-// Close stops the proxy and waits for all active relay connections to exit.
-func (a *ActiveEgress) Close() {
-	if a == nil {
-		return
+// pin keeps the first verified addresses of an active target for the whole run
+// (ADR-0010) and returns them. For a range it only marks it verified.
+func (g *Guard) pin(asset string, addrs []netip.Addr) []netip.Addr {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pinned == nil {
+		g.pinned = map[string][]netip.Addr{}
 	}
-	a.cancel()
-	_ = a.ln.Close()
-	a.wg.Wait()
-	_ = os.Remove(a.SocketPath)
+	if g.pinned[asset] == nil {
+		g.pinned[asset] = slices.Clone(addrs)
+	}
+	return slices.Clone(g.pinned[asset])
 }
 
-// Rejected returns the count of refused or rate-limited tunnel attempts.
-func (a *ActiveEgress) Rejected() int64 { return a.rejected.Load() }
-
-func (a *ActiveEgress) serve() {
-	for {
-		c, err := a.ln.Accept()
-		if err != nil {
-			return
-		}
-		a.wg.Add(1)
-		go func(conn net.Conn) {
-			defer a.wg.Done()
-			defer func() { _ = conn.Close() }()
-			a.handleConn(conn)
-		}(c)
-	}
-}
-
-func (a *ActiveEgress) allowAddrPort(addr netip.Addr, port uint16) bool {
-	if !addr.IsValid() || addr.Is4In6() || port == 0 || !slices.Contains(a.policy.Ports, port) {
+// activeDestination reports whether an active check of asset may connect to to.
+func (g *Guard) activeDestination(asset string, pinned []netip.Addr, to netip.AddrPort) bool {
+	if !slices.Contains(g.run.GrantPorts(), to.Port()) {
 		return false
 	}
-	inGrant := false
-	for _, p := range a.policy.CIDRs {
-		if p.Contains(addr) {
-			inGrant = true
-			break
-		}
-	}
-	if !inGrant {
-		return false
-	}
-	for _, ex := range a.policy.ExcludedCIDRs {
-		if ex.Contains(addr) {
+	if p, err := netip.ParsePrefix(asset); err == nil {
+		if !p.Contains(to.Addr()) || !g.run.AllowsAddressTarget(to.Addr()) {
 			return false
 		}
+	} else if !slices.Contains(pinned, to.Addr()) {
+		return false
 	}
-	return a.destCheck(addr)
+	return g.permit([]netip.Addr{to.Addr()})
 }
 
-func (a *ActiveEgress) takeSlot(ctx context.Context) (ok, rateHit bool) {
-	interval := time.Second / time.Duration(a.policy.RatePerSecond)
-	for {
-		a.mu.Lock()
-		if a.used >= a.policy.MaxConnections {
-			a.mu.Unlock()
-			return false, false
-		}
-		now := time.Now()
-		wait := time.Duration(0)
-		if !a.nextAt.IsZero() && a.nextAt.After(now) {
-			wait = a.nextAt.Sub(now)
-		} else {
-			a.nextAt = now.Add(interval)
-			a.used++
-			a.mu.Unlock()
-			return true, false
-		}
-		a.mu.Unlock()
-
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return false, true
-		case <-t.C:
-		}
-	}
-}
-
-func (a *ActiveEgress) reserveAndDial(client net.Conn, host, portStr string) (net.Conn, bool) {
-	addr, err := netip.ParseAddr(host)
-	p64, perr := strconv.ParseUint(portStr, 10, 16)
-	if err != nil || perr != nil || !a.allowAddrPort(addr.Unmap(), uint16(p64)) {
-		a.rejected.Add(1)
-		_, _ = io.WriteString(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
-		return nil, false
-	}
-	target := netip.AddrPortFrom(addr.Unmap(), uint16(p64))
-	ok, rateHit := a.takeSlot(a.ctx)
+// active serves CONNECT, and plain requests for an absolute http URL, to IP
+// literals only: the proxy resolves nothing for an active scanner.
+func (e *Egress) active(client *proxyClient, pinned []netip.Addr) {
+	req, ok := e.request(client)
 	if !ok {
-		a.rejected.Add(1)
-		status := "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n"
-		if !rateHit {
-			status = "HTTP/1.1 429 Connection Limit Exceeded\r\nConnection: close\r\n\r\n"
-		}
-		_, _ = io.WriteString(client, status)
-		return nil, false
-	}
-	dialer := net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: -1,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			got, cerr := netip.ParseAddrPort(address)
-			if cerr != nil || got != target || !a.allowAddrPort(got.Addr(), got.Port()) {
-				return ErrBlocked
-			}
-			return nil
-		},
-	}
-	remote, err := dialer.DialContext(a.ctx, "tcp", target.String())
-	if err != nil {
-		_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-		return nil, false
-	}
-	return remote, true
-}
-
-func (a *ActiveEgress) handleConn(client net.Conn) {
-	stop := context.AfterFunc(a.ctx, func() { _ = client.Close() })
-	defer stop()
-
-	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
-	br := bufio.NewReader(io.LimitReader(client, 16<<10))
-	req, err := http.ReadRequest(br)
-	_ = client.SetReadDeadline(time.Time{})
-	if err != nil {
 		return
 	}
 	defer func() { _ = req.Body.Close() }()
-
-	if req.Method != http.MethodConnect {
-		// Permit non-redirected absolute HTTP proxy requests strictly to allowlisted IP:port literals.
+	connect := req.Method == http.MethodConnect
+	host, port := "", ""
+	if connect {
+		var err error
+		if host, port, err = net.SplitHostPort(req.Host); err != nil {
+			e.refuse(client, "400 Bad Request", "request", netip.AddrPort{})
+			return
+		}
+	} else {
 		if req.URL == nil || !req.URL.IsAbs() || req.URL.Scheme != "http" || req.URL.User != nil {
-			a.rejected.Add(1)
-			_, _ = io.WriteString(client, "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+			e.refuse(client, "405 Method Not Allowed", "request", netip.AddrPort{})
 			return
 		}
-		portStr := req.URL.Port()
-		if portStr == "" {
-			portStr = "80"
+		if host, port = req.URL.Hostname(), req.URL.Port(); port == "" {
+			port = "80"
 		}
-		remote, ok := a.reserveAndDial(client, req.URL.Hostname(), portStr)
-		if !ok {
-			return
-		}
-		defer func() { _ = remote.Close() }()
-		stopRemote := context.AfterFunc(a.ctx, func() { _ = remote.Close() })
-		defer stopRemote()
-		req.URL.Scheme, req.URL.Host, req.RequestURI, req.Close = "", "", "", true
-		req.Header.Del("Proxy-Connection")
-		if err := req.Write(remote); err != nil {
-			return
-		}
-		_, _ = io.Copy(client, io.LimitReader(remote, 8<<20))
+	}
+	addr, aerr := netip.ParseAddr(host)
+	number, perr := strconv.ParseUint(port, 10, 16)
+	if aerr != nil || perr != nil {
+		e.refuse(client, "403 Forbidden", "not-an-address", netip.AddrPort{})
 		return
 	}
-	host, portStr, err := net.SplitHostPort(req.Host)
+	to := netip.AddrPortFrom(addr.Unmap(), uint16(number))
+	if !e.g.activeDestination(e.h.asset, pinned, to) {
+		e.refuse(client, "403 Forbidden", "destination", to)
+		return
+	}
+	if !connect && !e.g.take(e.g.requests, e.h.asset, e.g.maxRequests) {
+		e.failure(client, ErrTargetBudget)
+		return
+	}
+	ctx, settle := e.attend(client)
+	defer settle()
+	remote, id, err := e.dial(ctx, to, e.h.asset)
 	if err != nil {
-		a.rejected.Add(1)
-		_, _ = io.WriteString(client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+		if settle() {
+			err = errDeparted
+		}
+		e.failure(client, err)
 		return
 	}
-	remote, ok := a.reserveAndDial(client, host, portStr)
-	if !ok {
+	if connect {
+		if settle() {
+			_ = remote.Close()
+			e.failure(client, errDeparted)
+			return
+		}
+		e.tunnel(client, remote)
 		return
 	}
 	defer func() { _ = remote.Close() }()
-	stopRemote := context.AfterFunc(a.ctx, func() { _ = remote.Close() })
-	defer stopRemote()
-
-	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
+	defer context.AfterFunc(e.ctx, func() { _ = remote.Close() })()
+	if err := e.forward(ctx, settle, client, req, remote, id, to.Addr()); err != nil {
+		e.failure(client, err)
 	}
+}
 
-	clientSrc := io.MultiReader(io.LimitReader(br, int64(br.Buffered())), client)
-	closeWrite := func(c net.Conn) {
-		if cw, ok := c.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+// forward sends one plain HTTP request, paced and recorded as the guard's own
+// are, and copies the response back. An error means that nothing was sent. A
+// request or response that did not go through whole leaves the handle
+// unfinished. ctx and settle are those of attend.
+func (e *Egress) forward(ctx context.Context, settle func() bool, client *proxyClient, req *http.Request, remote net.Conn, tcp string, addr netip.Addr) error {
+	sent, err := e.g.budget(ctx, limit{"http", e.g.rates.http},
+		limit{"http name " + e.h.asset, e.g.rates.httpEach}, limit{"http address " + addr.String(), e.g.rates.httpEach})
+	if err != nil {
+		return err
 	}
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(remote, clientSrc)
-		closeWrite(remote)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(client, remote)
-		closeWrite(client)
-		done <- struct{}{}
-	}()
-	<-done
-	<-done
-	_ = remote.Close()
-	_ = client.Close()
+	defer sent()
+	request, err := e.g.begin(e.h, "http", map[string]string{"connection": tcp})
+	if err != nil {
+		return err
+	}
+	err = e.g.mayAct(ctx, e.h)
+	if settle() && err == nil {
+		err = errDeparted
+	}
+	if err != nil {
+		_ = request.end("not-sent")
+		return err
+	}
+	req.URL.Scheme, req.URL.Host, req.RequestURI, req.Close = "", "", "", true
+	req.Header.Del("Proxy-Connection")
+	req.Header.Del("Proxy-Authorization")
+	werr := req.Write(remote)
+	sent()
+	if werr != nil {
+		_ = request.end(interrupted(e.ctx, werr, "failed"))
+		Handle{e.h}.note(&werr)
+		return nil
+	}
+	// The request is out; a client that leaves now ends the connection too.
+	waiting, settled := e.attend(client)
+	defer settled()
+	defer context.AfterFunc(waiting, func() { _ = remote.Close() })()
+	outcome, rerr := "response", relayResponse(client, remote, req)
+	if rerr != nil {
+		outcome = interrupted(e.ctx, rerr, "incomplete")
+		Handle{e.h}.note(&rerr)
+	} else {
+		e.served.Add(1)
+	}
+	_ = request.end(outcome) // a failure ends the guard, and this proxy with it
+	return nil
+}
+
+// relayResponse copies the response to req as it arrives. An error means that it
+// was not received, or not passed on, whole.
+func relayResponse(client io.Writer, remote io.Reader, req *http.Request) error {
+	lim := &io.LimitedReader{R: remote, N: maxForwardedResponse}
+	copied := io.TeeReader(lim, client)
+	br := bufio.NewReader(copied)
+	resp, err := http.ReadResponse(br, req)
+	for err == nil && resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+		resp, err = http.ReadResponse(br, req) // after an interim response, the real one
+	}
+	switch {
+	case err != nil:
+		_, _ = io.Copy(io.Discard, copied) // the scanner may still read what this does not
+		return err
+	case resp.StatusCode == http.StatusSwitchingProtocols:
+		return ErrHTTP // what follows is not relayed
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if err == nil && lim.N == 0 {
+		err = errors.New("response over the limit")
+	}
+	return err
 }

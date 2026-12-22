@@ -332,7 +332,7 @@ func (g *Guard) dialFor(ctx context.Context, h *handle, to netip.AddrPort, budge
 		return nil, "", errors.Join(err, connection.end("not-sent"))
 	}
 	var refused error
-	dialer := net.Dialer{KeepAlive: -1, Control: func(_, address string, _ syscall.RawConn) error {
+	dialer := net.Dialer{Timeout: g.run.Settings().Assessment.OperationTimeout, KeepAlive: -1, Control: func(_, address string, _ syscall.RawConn) error {
 		got, err := netip.ParseAddrPort(address)
 		switch {
 		case err != nil || got != to || !g.permit([]netip.Addr{got.Addr()}):
@@ -350,6 +350,9 @@ func (g *Guard) dialFor(ctx context.Context, h *handle, to netip.AddrPort, budge
 		outcome, result = "not-sent", refused
 	case err != nil:
 		outcome, result = interrupted(ctx, err, "failed"), ErrConnect
+		if !answered(err) {
+			result = errUntried
+		}
 	}
 	if aerr := connection.end(outcome); aerr != nil {
 		result = aerr
@@ -361,6 +364,15 @@ func (g *Guard) dialFor(ctx context.Context, h *handle, to netip.AddrPort, budge
 		return nil, "", result
 	}
 	return conn, connection.id, nil
+}
+
+// answered reports whether a failed dial says something about its target: it
+// refused, or did not answer in time. Anything else (no route, no descriptor, no
+// local port) may be this host's own condition.
+func answered(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // errIncomplete marks a response head that did not arrive: the transport ended

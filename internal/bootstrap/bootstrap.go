@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,7 +55,9 @@ type Approval struct {
 // Options is what the operator asked for.
 type Options struct {
 	Dir, Project, Environment string
-	Domains                   []string
+	Domains                   []string // host and mail checks
+	WebDomains                []string // host checks without the email module
+	PrivateDomains, CIDRs     []string // private network, with the ranges they resolve to
 	Cluster, Account, Host    string
 	Docker                    bool // include the Docker daemon checks
 	Resolver                  string
@@ -67,6 +70,7 @@ type Result struct {
 	Dir     string
 	Configs []string // relative to Dir
 	Files   []string // every file written, relative to Dir
+	Created []string // directories that did not exist before
 	Hints   []string
 	Expires time.Time // zero without a grant
 }
@@ -89,6 +93,7 @@ var (
 const (
 	maxDocument  = 10 << 20
 	maxValidDays = 90
+	maxTargets   = 1000
 )
 
 // Create validates o completely, then writes the workspace.
@@ -97,16 +102,24 @@ func Create(o Options, now time.Time) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := write(res.Dir, dirs, files); err != nil {
+	if res.Created, err = write(res.Dir, dirs, files); err != nil {
 		return Result{}, err
 	}
 	return res, nil
 }
 
-// Remove deletes the files of a workspace that turned out not to validate.
+// Remove deletes the files of a workspace that turned out not to validate, and
+// the directories that were created for it if nothing else is in them.
 func Remove(r Result) {
 	for _, name := range r.Files {
 		_ = os.Remove(filepath.Join(r.Dir, name))
+	}
+	removeEmpty(r.Created)
+}
+
+func removeEmpty(dirs []string) {
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i]) // fails, harmlessly, on a directory with content
 	}
 }
 
@@ -136,21 +149,66 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 		return fail(refuse(ErrInput, "--environment must be 1 to 64 characters"))
 	}
 
-	var domains []string
-	for _, d := range o.Domains {
-		if d = strings.TrimSpace(d); d == "" {
-			continue
+	seen := map[string]bool{}
+	names := func(in []string) ([]string, error) {
+		var out []string
+		for _, d := range in {
+			if d = strings.TrimSpace(d); d == "" {
+				continue
+			}
+			if strings.Contains(d, "*") {
+				return nil, refuse(ErrInput, "%q is a wildcard; list each host name you want assessed", d)
+			}
+			c, err := hostname.Canonical(d)
+			if err != nil {
+				return nil, refuse(ErrInput, "%q is not a valid domain name", d)
+			}
+			if slices.Contains(out, c) {
+				continue
+			}
+			if seen[c] {
+				return nil, refuse(ErrInput, "%s is listed under more than one of --domain, --web-domain and --private-domain", c)
+			}
+			seen[c] = true
+			out = append(out, c)
 		}
-		if strings.Contains(d, "*") {
-			return fail(refuse(ErrInput, "%q is a wildcard; list each host name you want assessed", d))
+		return out, nil
+	}
+	domains, err := names(o.Domains)
+	if err != nil {
+		return fail(err)
+	}
+	web, err := names(o.WebDomains)
+	if err != nil {
+		return fail(err)
+	}
+	private, err := names(o.PrivateDomains)
+	if err != nil {
+		return fail(err)
+	}
+	var cidrs []string
+	for _, c := range o.CIDRs {
+		p, err := netip.ParsePrefix(strings.TrimSpace(c))
+		if err != nil || p != p.Masked() || !netaddr.InPrivateRanges(p) {
+			return fail(refuse(ErrInput, "--cidr %q must be a private range written as its network address, such as 10.20.0.0/16", c))
 		}
-		c, err := hostname.Canonical(d)
-		if err != nil {
-			return fail(refuse(ErrInput, "%q is not a valid domain name", d))
+		cidrs = append(cidrs, p.String())
+	}
+	if len(private) > 0 != (len(cidrs) > 0) {
+		return fail(refuse(ErrInput, "--private-domain and --cidr go together: the names to assess and the private ranges they resolve to"))
+	}
+	// Every address of a range counts as a target (assessment.max_targets).
+	targets := len(private)
+	for _, c := range cidrs {
+		p := netip.MustParsePrefix(c)
+		if bits := p.Addr().BitLen() - p.Bits(); bits > 10 {
+			targets = maxTargets + 1
+		} else {
+			targets += 1 << bits
 		}
-		if !slices.Contains(domains, c) {
-			domains = append(domains, c)
-		}
+	}
+	if targets > maxTargets {
+		return fail(refuse(ErrInput, "the --cidr ranges and private names add up to more than %d addresses; give narrower ranges", maxTargets))
 	}
 	// contextName is how kubectl knows the cluster; InfraGuard's own names are
 	// lower case.
@@ -175,18 +233,18 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			return fail(refuse(ErrInput, "--dns-resolver: not a usable resolver address: %v", err))
 		}
 	}
-	if len(domains) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
+	if len(domains)+len(web)+len(private) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
 		return fail(refuse(ErrInput, "nothing to assess: give --domain, --cluster, --account or --host"))
 	}
 
 	var grants []grant
 	var document []byte
 	var documentName string
-	needsGrant := o.Cluster != "" || o.Account != ""
+	needsGrant := o.Cluster != "" || o.Account != "" || len(private) > 0
 	a := o.Approval
 	if needsGrant {
 		if a.Document == "" || strings.TrimSpace(a.ApprovedBy) == "" || strings.TrimSpace(a.Reference) == "" || a.ValidDays == 0 {
-			return fail(refuse(ErrApproval, "cluster and account checks need an approval you already have: "+
+			return fail(refuse(ErrApproval, "private, cluster and account checks need an approval you already have: "+
 				"--approval-document FILE --approved-by \"name, role\" --reference TICKET --valid-days N. "+
 				"InfraGuard records it; it does not write one for you"))
 		}
@@ -214,9 +272,9 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	start := now.UTC().Truncate(time.Second)
 	end := start.AddDate(0, 0, a.ValidDays)
 	digest := sha256.Sum256(document)
-	newGrant := func(id, activity, network, asset, permits string) string {
+	newGrant := func(id, activity, network string, assets []string, permits string) string {
 		const layout = "2006-01-02T15:04:05Z"
-		grants = append(grants, grant{ID: id, Activity: activity, Network: network, Assets: []string{asset},
+		grants = append(grants, grant{ID: id, Activity: activity, Network: network, Assets: assets,
 			Activities: []string{permits}, NotBefore: start.Format(layout), NotAfter: end.Format(layout),
 			ApprovedBy: a.ApprovedBy, Reference: a.Reference, Document: documentName,
 			DocumentSHA256: hex.EncodeToString(digest[:])})
@@ -227,6 +285,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	configure := func(name string, c config) error {
 		c.Version, c.Project = 1, project{o.Project, o.Environment}
 		c.Reporting = reporting{"./reports/" + name, []string{"json", "html"}}
+		c.Policy = &policy{"exceptions.yaml"}
 		data, err := yaml.Marshal(c)
 		if err != nil {
 			return err
@@ -249,7 +308,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	var errs []error
 	if len(domains) > 0 {
 		c := config{Scope: scope{Domains: domains},
-			Assessment: assessment{"baseline", "public", []string{"dns", "email", "tls", "http"}}}
+			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "email", "tls", "http"}}}
 		if o.Resolver != "" {
 			c.DNS = &dns{o.Resolver}
 		}
@@ -263,18 +322,37 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			}
 		}
 	}
+	if len(web) > 0 {
+		c := config{Scope: scope{Domains: web},
+			Assessment: assessment{Activity: "baseline", Network: "public", Modules: []string{"dns", "tls", "http"}}}
+		if o.Resolver != "" {
+			c.DNS = &dns{o.Resolver}
+		}
+		errs = append(errs, configure("web", c))
+	}
+	if len(private) > 0 {
+		id := newGrant("GR-PRIVATE", "baseline", "private", private, "private-baseline")
+		grants[len(grants)-1].CIDRs = cidrs
+		c := config{Scope: scope{Domains: private, CIDRs: cidrs},
+			Assessment:    assessment{Activity: "baseline", Network: "private", Modules: []string{"dns", "tls", "http"}, MaxTargets: targets},
+			Authorization: &authorization{"grants.yaml", id}}
+		if o.Resolver != "" {
+			c.DNS = &dns{o.Resolver}
+		}
+		errs = append(errs, configure("private", c))
+	}
 	if o.Cluster != "" {
 		c := config{Scope: scope{Clusters: []string{o.Cluster}},
-			Assessment:    assessment{"kubernetes", "cluster", []string{"k8s-workloads", "k8s-rbac", "k8s-network"}},
+			Assessment:    assessment{Activity: "kubernetes", Network: "cluster", Modules: []string{"k8s-workloads", "k8s-rbac", "k8s-network"}},
 			Infra:         snapshot("k8s"),
-			Authorization: &authorization{"grants.yaml", newGrant("GR-K8S", "kubernetes", "cluster", o.Cluster, "k8s-readonly-audit")}}
+			Authorization: &authorization{"grants.yaml", newGrant("GR-K8S", "kubernetes", "cluster", []string{o.Cluster}, "k8s-readonly-audit")}}
 		errs = append(errs, configure("k8s", c), collector("collect-k8s.sh"))
 	}
 	if o.Account != "" {
 		c := config{Scope: scope{Accounts: []string{o.Account}},
-			Assessment:    assessment{"cloud", "provider", []string{"aws-iam", "aws-s3", "aws-vpc", "aws-cloudtrail"}},
+			Assessment:    assessment{Activity: "cloud", Network: "provider", Modules: []string{"aws-iam", "aws-s3", "aws-vpc", "aws-cloudtrail"}},
 			Infra:         snapshot("aws"),
-			Authorization: &authorization{"grants.yaml", newGrant("GR-AWS", "cloud", "provider", o.Account, "aws-readonly-audit")}}
+			Authorization: &authorization{"grants.yaml", newGrant("GR-AWS", "cloud", "provider", []string{o.Account}, "aws-readonly-audit")}}
 		errs = append(errs, configure("aws", c), collector("collect-aws.sh"))
 	}
 	if o.Host != "" {
@@ -285,7 +363,7 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			res.Hints = append(res.Hints, "Docker was not found, so the Docker daemon checks are left out")
 		}
 		c := config{Scope: scope{Hosts: []string{o.Host}},
-			Assessment: assessment{"host", "local", modules}, Infra: snapshot("host")}
+			Assessment: assessment{Activity: "host", Network: "local", Modules: modules}, Infra: snapshot("host")}
 		errs = append(errs, configure("host", c), collector("collect-snapshots.sh"))
 	}
 	if needsGrant {
@@ -295,7 +373,17 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 		add(documentName, document, 0o600)
 		dirs = append(dirs, "approvals")
 	}
-	add("run.sh", runScript(o, domains, clusterARN, contextName), 0o700)
+	add("exceptions.yaml", []byte("# Accepted findings. See CONFIG-SPECIFICATION.md; each entry is copied from a report.\nversion: 1\nexceptions: []\n"), 0o600)
+	var audits []string
+	for _, group := range []struct {
+		name  string
+		hosts []string
+	}{{"baseline.yaml", domains}, {"web.yaml", web}, {"private.yaml", private}} {
+		if len(group.hosts) > 0 {
+			audits = append(audits, group.name)
+		}
+	}
+	add("run.sh", runScript(o, audits, clusterARN, contextName), 0o700)
 	if err := errors.Join(errs...); err != nil {
 		return fail(err)
 	}
@@ -324,7 +412,7 @@ func readDocument(path string) ([]byte, error) {
 	return data, nil
 }
 
-func write(root string, dirs []string, files []file) error {
+func write(root string, dirs []string, files []file) (_ []string, failed error) {
 	all := []string{root}
 	for _, d := range dirs {
 		all = append(all, filepath.Join(root, d))
@@ -334,9 +422,9 @@ func write(root string, dirs []string, files []file) error {
 		switch {
 		case err != nil:
 		case info.Mode()&fs.ModeSymlink != 0:
-			return refuse(ErrHost, "%s is a symbolic link; give the real path", d)
+			return nil, refuse(ErrHost, "%s is a symbolic link; give the real path", d)
 		case !info.IsDir() || info.Mode().Perm() != 0o700:
-			return refuse(ErrHost, "%s exists and is not a private directory: choose another --dir, or if it is meant to be the workspace run: chmod 700 %s", d, quote(d))
+			return nil, refuse(ErrHost, "%s exists and is not a private directory: choose another --dir, or if it is meant to be the workspace run: chmod 700 %s", d, quote(d))
 		}
 	}
 	// Look before creating anything.
@@ -347,11 +435,30 @@ func write(root string, dirs []string, files []file) error {
 		}
 	}
 	if len(taken) > 0 {
-		return refuse(ErrInput, "these files already exist and are never overwritten: %s. To change what is assessed, run init with a new --dir and list every target", strings.Join(taken, ", "))
+		return nil, refuse(ErrInput, "these files already exist and are never overwritten: %s. To change what is assessed, run init with a new --dir and list every target", strings.Join(taken, ", "))
 	}
+	// Not a named result: a failing return would clear it before the cleanup.
+	var created []string
+	for d := filepath.Dir(root); ; d = filepath.Dir(d) { // parents are created too
+		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		created = append(created, d)
+	}
+	slices.Reverse(created)
+	for _, d := range all {
+		if _, err := os.Lstat(d); errors.Is(err, fs.ErrNotExist) {
+			created = append(created, d)
+		}
+	}
+	defer func() {
+		if failed != nil {
+			removeEmpty(created)
+		}
+	}()
 	for _, d := range all {
 		if err := store.QualifyDir(d); err != nil {
-			return refuse(ErrHost, "%s: %v (a workspace needs Linux ext2, ext3 or ext4 and no group- or world-writable parent)", d, err)
+			return nil, refuse(ErrHost, "%s: %v (a workspace needs Linux ext2, ext3 or ext4 and no group- or world-writable parent)", d, err)
 		}
 	}
 	var written []string
@@ -361,11 +468,11 @@ func write(root string, dirs []string, files []file) error {
 			for _, w := range written {
 				_ = os.Remove(w)
 			}
-			return fmt.Errorf("write %s: %w", f.path, err)
+			return nil, fmt.Errorf("write %s: %w", f.path, err)
 		}
 		written = append(written, path)
 	}
-	return nil
+	return created, nil
 }
 
 func exclusive(path string, data []byte, mode fs.FileMode) (err error) {
@@ -396,11 +503,16 @@ type scope struct {
 	Clusters []string `yaml:"clusters,omitempty"`
 	Accounts []string `yaml:"accounts,omitempty"`
 	Hosts    []string `yaml:"hosts,omitempty"`
+	CIDRs    []string `yaml:"cidrs,omitempty"`
+}
+type policy struct {
+	ExceptionsFile string `yaml:"exceptions_file"`
 }
 type assessment struct {
-	Activity string   `yaml:"activity"`
-	Network  string   `yaml:"network"`
-	Modules  []string `yaml:"modules,flow"`
+	Activity   string   `yaml:"activity"`
+	Network    string   `yaml:"network"`
+	Modules    []string `yaml:"modules,flow"`
+	MaxTargets int      `yaml:"max_targets,omitempty"`
 }
 type dns struct {
 	Resolver string `yaml:"resolver"`
@@ -425,6 +537,7 @@ type config struct {
 	DNS           *dns           `yaml:"dns,omitempty"`
 	Infra         *infra         `yaml:"infra,omitempty"`
 	Authorization *authorization `yaml:"authorization,omitempty"`
+	Policy        *policy        `yaml:"policy,omitempty"`
 	Reporting     reporting      `yaml:"reporting"`
 }
 type grant struct {
@@ -432,6 +545,7 @@ type grant struct {
 	Activity       string   `yaml:"activity"`
 	Network        string   `yaml:"network"`
 	Assets         []string `yaml:"assets"`
+	CIDRs          []string `yaml:"cidrs,omitempty"`
 	Activities     []string `yaml:"activities"`
 	NotBefore      string   `yaml:"not_before"`
 	NotAfter       string   `yaml:"not_after"`

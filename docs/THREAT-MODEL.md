@@ -1,5 +1,5 @@
 # Threat model: the auditor itself
-Status: Accepted at M0 (2026-12-04). Controls are implemented except for gaps G1-G4 and G8 of SAFETY-CONTRACT; not qualified (M1-Q) and not externally reviewed. Update at every milestone. Boundaries B1-B8: ARCHITECTURE.
+Status: Accepted at M0 (2026-12-04). Controls are implemented (see SAFETY-CONTRACT for the limits of the scanner controls); not qualified (M1-Q) and not externally reviewed. Update at every milestone. Boundaries B1-B8: ARCHITECTURE.
 
 **Assets:** authorization decisions, provider keys, reports, audit log, the operator's
 host and network position, third parties who could be scanned.
@@ -15,11 +15,11 @@ trusted only to the extent ADR-0010 states.
 | T01 | Unauthorised target | S01, S02, S14, grants | Operator declares falsely |
 | T02 | SSRF / rebinding to internal or metadata | S03-S05 | New metadata addresses |
 | T03 | Redirect escape | S06 | |
-| T04 | Proxy, resolver bypass or spoofed reply | Proxies ignored; ADR-0010 address rules and reply validation (**not met** by provider egress: G2) | Hostile resolver; on-path forgery of plain DNS |
+| T04 | Proxy, resolver bypass or spoofed reply | Proxies ignored; ADR-0010 address rules and reply validation | Hostile resolver; on-path forgery of plain DNS |
 | T05 | Command or argument injection | S09; values never begin with `-` | Tool parsing |
-| T06 | Scanner escapes scope | S10 (**not met**: G1, G3) | Kernel flaws |
+| T06 | Scanner escapes scope | S10 | Kernel flaws |
 | T07 | Trojaned binary or template | S16 | Bad when pinned |
-| T08 | Template executes code or calls out | Reviewed allowlist (**not implemented**: G4) | Review error |
+| T08 | Template executes code or calls out | Reviewed allowlist (not implemented, so the check is switched off) | Review error |
 | T09 | Hostile output exhausts or corrupts | S17, fuzzing | |
 | T10 | Terminal or HTML injection | Output sink; contextual escaping | |
 | T11 | Secret leak | S11 | Tools needing keys in files; fatal traces |

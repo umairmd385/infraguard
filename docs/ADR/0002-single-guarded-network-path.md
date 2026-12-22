@@ -1,6 +1,6 @@
 # ADR-0002: All native network traffic goes through one guard
 Status: Accepted at M0 (2026-12-04).
-Note (2026-12-22): **not met** by the provider egress proxy, which resolves with the system resolver (SAFETY-CONTRACT G2).
+Note (2026-12-22): the egress proxies now act under the guard and resolve with the run's resolver.
 
 **Decision.** Only package `netguard` may resolve names or open sockets. It resolves
 with its own client, validates every answer, and dials the validated IP literal while

@@ -283,7 +283,7 @@ reporting: {output_directory: ./reports}
 	}
 	_ = os.RemoveAll(filepath.Join(dir, "reports"))
 
-	// 3. Valid TXT proof + IP inside grant CIDR -> passes control proof and executes active adapter (SKIPPED binary_unavailable).
+	// 3. Valid TXT proof + IP inside grant CIDR -> passes control proof and executes active adapter (SKIPPED: no reviewed invocation).
 	z.mu.Lock()
 	z.recs["api.example.com. A"] = []dns.RR{mustRR(t, `api.example.com. 60 IN A 93.184.216.34`)}
 	z.mu.Unlock()
@@ -302,14 +302,60 @@ reporting: {output_directory: ./reports}
 		}
 		return nil
 	})
-	if err != nil || len(rep.Checks) != 1 || rep.Checks[0].State != findings.Skipped || rep.Checks[0].Reason != "binary_unavailable" {
+	if err != nil || len(rep.Checks) != 1 || rep.Checks[0].State != findings.Skipped || rep.Checks[0].Reason != "proxy_path_unproven" {
 		t.Fatalf("valid active report=%+v err=%v out=%s diag=%s audit=%v", rep.Checks, err, out, diag, auditLines)
 	}
 	auditText := strings.Join(auditLines, "\n")
 	if !strings.Contains(auditText, `"control_proof"`) || !strings.Contains(auditText, `"verified"`) {
 		t.Fatalf("expected verified control_proof audit record, got %s", auditText)
 	}
+	if strings.Contains(auditText, `"operation":"active:egress"`) {
+		t.Fatalf("a proxy was started for a check that cannot run: %s", auditText)
+	}
 	if strings.Contains(out+diag+string(repBytes)+auditText, tok) {
 		t.Fatalf("verification token leaked in active audit output, report, or audit ledger")
+	}
+}
+
+// stubProxy marks its check only as it closes, as connections still queued do.
+type stubProxy struct {
+	served         int64
+	pending        bool
+	closed, marked bool
+}
+
+func (p *stubProxy) Close()           { p.closed, p.marked = true, p.marked || p.pending }
+func (p *stubProxy) Served() int64    { return p.served }
+func (p *stubProxy) unfinished() bool { return p.marked }
+
+// A scanner cannot tell a connection its proxy turned away from a closed port.
+func TestScannerResultIsBoundedByWhatItsProxyDid(t *testing.T) {
+	check := func(s findings.State) findings.Check {
+		return findings.Check{ID: "active.port-scan", Version: "1", State: s, Completeness: findings.Complete}
+	}
+	for name, p := range map[string]*stubProxy{
+		"turned away":  {served: 1, marked: true},
+		"still queued": {served: 1, pending: true}, // known only once the proxy is closed
+		"never used":   {},
+	} {
+		got := judge(check(findings.Pass), p.unfinished, p)
+		if got.State != findings.Error || got.Reason != "failed" || got.Completeness != "" || !p.closed {
+			t.Errorf("%s: pass became %+v", name, got)
+		}
+		got = judge(check(findings.Warning), p.unfinished, p)
+		if got.State != findings.Warning || got.Completeness != findings.Partial || got.Reason != "scanner_limit_reached" {
+			t.Errorf("%s: warning became %+v", name, got)
+		}
+		skipped := findings.Check{ID: "active.port-scan", State: findings.Skipped, Reason: "binary_unavailable"}
+		if got := judge(skipped, p.unfinished, p); got.State != skipped.State || got.Reason != skipped.Reason {
+			t.Errorf("%s: skipped became %+v", name, got)
+		}
+	}
+	p := &stubProxy{served: 1}
+	if got := judge(check(findings.Pass), p.unfinished, p); got.State != findings.Pass || got.Completeness != findings.Complete || !p.closed {
+		t.Errorf("a finished pass became %+v", got)
+	}
+	if got := judge(check(findings.Pass), p.unfinished, nil); got.State != findings.Error {
+		t.Errorf("a pass without a proxy became %+v", got)
 	}
 }

@@ -351,6 +351,7 @@ func runInitChild() error {
 	if err := setRLimits(cfg.Limits, cfg.CPUSeconds); err != nil {
 		return err
 	}
+	limitCPUs(cfg.Limits.Procs)
 
 	if cfg.LoopbackBridge {
 		if !cfg.HasEgress {
@@ -361,6 +362,17 @@ func runInitChild() error {
 			return fmt.Errorf("start loopback bridge: %w", err)
 		}
 		defer closeBridge()
+		// Bringing up loopback needed CAP_NET_ADMIN; nothing after this does.
+		inet := []uint32{unix.AF_INET, unix.AF_INET6}
+		if err := dropPrivileges(append([]uint32{unix.AF_UNIX}, inet...)); err != nil {
+			return err
+		}
+		// The bridge dials the proxy's UNIX socket from other threads. The target
+		// is started from this one, and must not: a UNIX socket in its input would
+		// lead past the proxy.
+		if err := installSeccomp(inet, 0); err != nil {
+			return err
+		}
 		proxyURL := "http://" + proxyAddr
 		childEnv := append([]string(nil), cfg.Env...)
 		childEnv = append(childEnv,
@@ -371,14 +383,10 @@ func runInitChild() error {
 			"NO_PROXY=",
 			"no_proxy=",
 		)
-		devNull, err := os.OpenFile("/dev/null", os.O_RDONLY, 0)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = devNull.Close() }()
+		// Stdin is already the host's /dev/null; the new root has no /dev.
 		p, err := os.StartProcess("/bin/target", cfg.Argv, &os.ProcAttr{
 			Env:   childEnv,
-			Files: []*os.File{devNull, os.Stdout, os.Stderr},
+			Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
 			Sys: &syscall.SysProcAttr{
 				Pdeathsig: unix.SIGKILL,
 			},
@@ -396,6 +404,13 @@ func runInitChild() error {
 		return nil
 	}
 
+	var families []uint32
+	if cfg.HasEgress {
+		families = []uint32{unix.AF_UNIX}
+	}
+	if err := dropPrivileges(families); err != nil {
+		return err
+	}
 	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
 }
 
@@ -403,9 +418,17 @@ func bindReadOnlyDir(src, dst string) error {
 	if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return err
 	}
-	return unix.Mount("", dst, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
+	// A bind remount changes only the top mount and would leave mounts below src
+	// writable. mount_setattr (Linux 5.12) covers the tree; without it, refuse.
+	return unix.MountSetattr(unix.AT_FDCWD, dst, unix.AT_RECURSIVE, &unix.MountAttr{
+		Attr_set: unix.MOUNT_ATTR_RDONLY | unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC,
+	})
 }
 
+// setRLimits applies hard limits the target cannot raise. RLIMIT_NPROC bounds
+// tasks for the whole sandbox: since Linux 5.14 the kernel counts them per user
+// namespace and UID, and each run has its own namespace. Older kernels count all
+// tasks of the host UID, so there forks fail sooner than Procs, never later.
 func setRLimits(l Limits, cpuSec uint64) error {
 	if cpuSec == 0 {
 		cpuSec = uint64(DefaultTimeout / time.Second)
@@ -418,6 +441,7 @@ func setRLimits(l Limits, cpuSec uint64) error {
 		{unix.RLIMIT_FSIZE, uint64(l.ScratchBytes)},
 		{unix.RLIMIT_CPU, cpuSec},
 		{unix.RLIMIT_NOFILE, MaxFDCount},
+		{unix.RLIMIT_NPROC, uint64(l.Procs)},
 	} {
 		lim := unix.Rlimit{Cur: r.val, Max: r.val}
 		if err := unix.Setrlimit(r.res, &lim); err != nil {

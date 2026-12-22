@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -40,26 +38,6 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 		censysToken, _ = env.LookupEnv("INFRAGUARD_CENSYS_TOKEN")
 	}
 
-	var providerSock string
-	for _, c := range plan {
-		if a, ok := passive.Lookup(trimDiscoveryPrefix(c.ID)); ok && a.Describe().Binary {
-			if tmpDir, terr := os.MkdirTemp("", "ig-pe-*"); terr == nil {
-				if sockDir, serr := filepath.EvalSymlinks(tmpDir); serr == nil {
-					_ = os.Chmod(sockDir, 0o700)
-					if pe, perr := netguard.StartProviderEgress(ctx, sockDir, netguard.ProviderPolicy{
-						AllowedHosts:  netguard.DefaultPassiveBinaryHosts,
-						RatePerSecond: settings.Assessment.HTTPPerSecond,
-					}); perr == nil {
-						providerSock = pe.SocketPath
-						defer pe.Close()
-					}
-				}
-				defer func() { _ = os.RemoveAll(tmpDir) }()
-			}
-			break
-		}
-	}
-
 	for i, c := range plan {
 		wg.Add(1)
 		go func(idx int, pc planner.Check) {
@@ -88,7 +66,7 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 				checks[idx] = findings.Check{ID: pc.ID, Version: desc.Version, Target: pc.Target, State: findings.Error, Reason: "refused"}
 				return
 			}
-			cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
+			defer guard.Release(h)
 			apiKey := ""
 			switch prov {
 			case "shodan":
@@ -96,20 +74,42 @@ func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.G
 			case "censys":
 				apiKey = censysToken
 			}
-			out := passive.Run(cctx, adapter, passive.Request{
+			req := passive.Request{
 				Target:          pc.Target,
 				ExcludedDomains: run.ExcludedDomains(),
 				Client:          client,
 				Handle:          h,
 				Runner:          runner,
 				APIKey:          apiKey,
-				EgressSocket:    providerSock,
 				Now:             now,
-			})
+			}
+			base := ctx
+			// Preflight first: a scanner that is not enabled needs no proxy.
+			ready := false
+			if desc.Binary {
+				ready, _, _ = adapter.Preflight(req)
+			}
+			grade := func(c findings.Check) findings.Check { return judge(c, h.Unfinished, nil) }
+			if ready {
+				proxy, err := openEgress(func(dir string) (*netguard.Egress, error) {
+					return guard.StartProviderEgress(ctx, h, dir)
+				})
+				if err != nil {
+					checks[idx] = findings.Check{ID: pc.ID, Version: desc.Version, Target: pc.Target, State: findings.Error, Reason: "refused"}
+					return
+				}
+				defer proxy.Close()
+				grade = func(c findings.Check) findings.Check { return judge(c, h.Unfinished, proxy) }
+				req.EgressSocket, base = proxy.SocketPath, proxy.Context()
+			}
+			cctx, cancel := context.WithTimeout(base, settings.Assessment.CheckTimeout)
+			out := passive.Run(cctx, adapter, req)
 			cancel()
-			guard.Release(h)
 
 			checks[idx] = out.Check
+			if desc.Binary {
+				checks[idx] = grade(out.Check)
+			}
 			rec.Add(out.Discovered, out.Dropped)
 			if len(out.Findings) > 0 {
 				mu.Lock()

@@ -25,6 +25,9 @@ func parseInitFlags(args []string) (initFlags, bool) {
 		"--cluster": &o.Cluster, "--account": &o.Account, "--host": &o.Host, "--dns-resolver": &o.Resolver,
 		"--approval-document": &o.Approval.Document, "--approved-by": &o.Approval.ApprovedBy, "--reference": &o.Approval.Reference,
 	}
+	list := map[string]*[]string{
+		"--domain": &o.Domains, "--web-domain": &o.WebDomains, "--private-domain": &o.PrivateDomains, "--cidr": &o.CIDRs,
+	}
 	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		name, value, joined := strings.Cut(args[i], "=")
@@ -43,8 +46,8 @@ func parseInitFlags(args []string) (initFlags, bool) {
 			return f, false
 		}
 		switch {
-		case name == "--domain":
-			o.Domains = append(o.Domains, strings.Split(value, ",")...)
+		case list[name] != nil:
+			*list[name] = append(*list[name], strings.Split(value, ",")...)
 			continue
 		case name == "--valid-days":
 			n, err := strconv.Atoi(value)
@@ -77,7 +80,7 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 		return ExitInvalid
 	}
 	// With no target at all, check the machine we are on.
-	if f.thisHost || len(o.Domains) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
+	if f.thisHost || len(o.Domains)+len(o.WebDomains)+len(o.PrivateDomains)+len(o.CIDRs) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
 		if env.Hostname == nil {
 			diag.Line("init: the host name is unavailable; give --host")
 			return ExitInvalid

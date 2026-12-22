@@ -56,8 +56,8 @@ when the check ends and cannot be reused or shared between checks.
 Decision for every connection: activity allows module AND asset in scope and not excluded
 AND operation and port allowed AND destination allowed for the network AND snapshot valid.
 Authorization (may we assess this asset) and destination policy (may we send packets to
-this address) are separate tests; both must pass. **Not met** by the two egress proxies for
-external scanners, which take no Handle (SAFETY-CONTRACT G1, G2).
+this address) are separate tests; both must pass. The egress proxies for
+external scanners act under the same guard, one Handle per check.
 
 ## Connections
 HTTP/1.1 only, keep-alive and connection reuse disabled, redirects handled by InfraGuard,

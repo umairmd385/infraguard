@@ -18,8 +18,9 @@ The tool probes required features at start (`openat2`, `renameat2` no-replace,
 ownership and mode semantics) and refuses if absent. `doctor` and `audit` run these probes, in a
 temporary directory, before anything is created; other commands refuse without `openat2`.
 There is no weaker fallback.
-Running as root is warned for native checks; adapters never run as root. **Not met:** the
-code neither warns nor refuses.
+External scanners additionally need Linux 5.12+ (5.14+ for an exact process limit).
+Running as root is warned for native checks; adapters never run as root. Adapters are refused
+as root. **Not met:** native checks give no warning.
 
 ## Report storage filesystems (M1-E)
 Only the ext2/3/4 family is accepted (they share one identifier). tmpfs, overlay, XFS,

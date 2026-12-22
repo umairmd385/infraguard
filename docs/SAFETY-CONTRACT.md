@@ -28,17 +28,22 @@ Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
 
 No silent fallback: if a control cannot be established, refuse.
 
-**Rules not met by the code (2026-12-22).** The rules stand; the code must change. G1-G4 and G8 concern
-external scanners, none of which can run while the manifest is empty; they must be closed
-before any entry is enabled. G5-G7 were closed on 2026-12-22 and their numbers are not reused.
+**Gaps closed on 2026-12-22.** G1-G8 are closed in code and their numbers are not reused.
+No external scanner can run while the manifest is empty, so none of the scanner controls has
+been exercised by a real scanner, and M1-Q and external review are still pending. Before any
+manifest entry is enabled, note:
 
-| Gap | Rule | What the code does |
-|---|---|---|
-| G1 | S01, S07, S15 | The active and provider egress proxies take no Handle, write no connection records, apply no per-target rate, and are not stopped by a ledger failure |
-| G2 | ADR-0002, ADR-0010 | The provider egress proxy resolves names with the operating system's resolver, not the run's |
-| G3 | S10, ADR-0003 | The active proxy admits every address in the grant, not only the run's; the sandbox process limit is validated but not enforced; adapters are not refused when run as root |
-| G4 | S19 | Nuclei runs without a template allowlist; ZAP is started with `-quickurl`, which is not a passive-only mode |
-| G8 | S18, ADR-0003 | The sandbox drops no capabilities and has no seccomp filter, so a scanner running as namespace root can remount its read-only inputs, including the scanned repository, writable |
+- All four `active.*` checks are switched off (`SKIPPED`): the nmap ones because nmap's port
+  scan does not go through the proxy, and the others until a reviewed template allowlist and a
+  passive-only ZAP invocation exist (S19).
+- A sandboxed program that connects to the proxy socket directly may not also read a repository
+  or input directory. A named pipe inside a scanned directory has not been tested.
+- The sandbox needs Linux 5.12 or later. The process limit is exact from 5.14; on older
+  kernels it counts every task of the user and fails early. Its memory limit is per process.
+- The sandbox system-call filter is a denylist and has been run on amd64 only.
+- Requests inside a proxy tunnel are not visible: the connection is recorded and paced.
+- With only `subfinder` or `amass` consented, no destination is permitted: their source hosts
+  have not been reviewed.
 
 ## Hostname canonicalisation
 Lowercase; strip one trailing dot; IDNA lookup rules, match on the ASCII form. Reject

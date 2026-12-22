@@ -66,8 +66,8 @@ type Spec struct {
 	Flags            []string // fixed planner-derived flags only; never user free-form
 	DataArgs         []string // validated via ValidateDataArg (must not start with '-')
 	Env              map[string]string
-	InputDir         string // optional read-only bind directory (/input)
-	RepoDir          string // optional read-only noexec repository tree (/repo, M4-S)
+	InputDir         string // optional read-only bind directory (/input); not with a unix-connect egress
+	RepoDir          string // optional read-only noexec repository tree (/repo, M4-S); likewise
 	EgressSocket     string // optional host egress Unix socket (/run/egress.sock, M4-S)
 	EgressCapability EgressCapability
 	Limits           Limits
@@ -84,11 +84,23 @@ type Result struct {
 }
 
 // Runner executes verified external binaries inside the OS sandbox.
-type Runner struct{}
+type Runner struct {
+	// ids reports the real and effective UID; nil uses the process's own.
+	ids func() (ruid, euid int)
+}
 
 // Run verifies the manifest entry, binary SHA-256/ownership, arguments, and limits,
 // then runs the binary inside the platform sandbox. Non-Linux hosts fail closed.
-func (Runner) Run(ctx context.Context, spec Spec) (Result, error) {
+// Root is refused: namespace UID 0 would map to host root, and the kernel exempts
+// host root from the process limit.
+func (r Runner) Run(ctx context.Context, spec Spec) (Result, error) {
+	ruid, euid := os.Getuid(), os.Geteuid()
+	if r.ids != nil {
+		ruid, euid = r.ids()
+	}
+	if ruid == 0 || euid == 0 {
+		return Result{}, ErrRoot
+	}
 	if err := validateEntry(spec.Entry); err != nil {
 		return Result{}, err
 	}
@@ -144,7 +156,11 @@ func (Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	_ = loopBridge
+	if spec.EgressSocket != "" && !loopBridge && (spec.InputDir != "" || spec.RepoDir != "") {
+		// Such a target may use UNIX sockets, and one in the directory, now or
+		// later, would lead past the proxy.
+		return Result{}, fmt.Errorf("%w: a directory cannot be combined with direct use of the egress socket", ErrInjection)
+	}
 	if spec.EgressSocket != "" {
 		cleanSock := filepath.Clean(spec.EgressSocket)
 		if !filepath.IsAbs(cleanSock) || cleanSock != spec.EgressSocket {

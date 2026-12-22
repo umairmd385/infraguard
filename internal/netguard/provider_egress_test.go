@@ -1,82 +1,112 @@
+//go:build linux
+
 package netguard
 
 import (
-	"bufio"
-	"context"
-	"io"
-	"net"
-	"net/http"
+	"errors"
 	"net/netip"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/miekg/dns"
+
+	"github.com/umairmd385/infraguard/internal/store"
 )
 
-func TestProviderEgressAllowlistDNSRebindingAndPortLock(t *testing.T) {
-	sockDir, err := os.MkdirTemp("", "ig-pe-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	_ = os.Chmod(sockDir, 0o700)
+func providerProxy(t *testing.T, providers string, data map[string][]string) (*server, *Guard, *fakeStore, Handle, *Egress, error) {
+	t.Helper()
+	d := newServer(t)
+	d.set(zone(data))
+	g, fs, _, _ := newGuardFor(t, strings.Replace(providerConfig(d.addr), "[shodan]", providers, 1))
+	h := passiveIssue(t, g, "discovery.subfinder", app, "sandbox:subfinder")
+	e, err := g.StartProviderEgress(t.Context(), h, sockDir(t))
+	t.Cleanup(e.Close)
+	return d, g, fs, h, e, err
+}
 
-	pe, err := StartProviderEgress(context.Background(), sockDir, ProviderPolicy{
-		AllowedHosts: []string{"api.shodan.io", "rebind.example.org"},
-		LookupFunc: func(_ context.Context, host string) ([]netip.Addr, error) {
-			if host == "rebind.example.org" {
-				return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
-			}
-			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
-		},
+func TestProviderEgressAdmitsOnlyConsentedProviders(t *testing.T) {
+	_, g, fs, _, e, err := providerProxy(t, "[subfinder, shodan]", map[string][]string{
+		"api.shodan.io. A": {"api.shodan.io. 60 IN A 169.254.169.254"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pe.Close()
+	for _, host := range []string{"search.censys.io", "crt.sh", "dns.google", "evil.example", "169.254.169.254", "x.api.shodan.io"} {
+		expect(t, e, connectTo(host, 443), "403")
+	}
+	expect(t, e, connectTo("api.shodan.io", 80), "403")
+	expect(t, e, "GET http://api.shodan.io:443/ HTTP/1.1\r\nHost: x\r\n\r\n", "405")
+	if got := fs.with("qtype"); len(got) != 0 {
+		t.Errorf("a refused host was resolved: %v", got)
+	}
+	expect(t, e, connectTo("api.shodan.io", 443), "403") // resolves to a forbidden address
+	if got := fs.with("address"); len(got) != 0 {
+		t.Errorf("dialled: %v", got)
+	}
+	if _, err := g.StartProviderEgress(t.Context(), Handle{}, sockDir(t)); !errors.Is(err, ErrRefused) {
+		t.Errorf("zero handle: %v", err)
+	}
+	if _, _, _, _, _, err := providerProxy(t, "[subfinder]", nil); !errors.Is(err, ErrNoProviderHost) {
+		t.Errorf("no provider with a host: %v", err)
+	}
+}
 
-	sendCONNECT := func(method, target string) string {
-		c, err := net.Dial("unix", pe.SocketPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = c.Close() }()
-		req := &http.Request{Method: method, Host: target, URL: &url.URL{Host: target}}
-		if method == http.MethodGet {
-			req.URL = &url.URL{Scheme: "http", Host: target, Path: "/"}
-		}
-		if err := req.Write(c); err != nil {
-			t.Fatal(err)
-		}
-		line, _ := bufio.NewReader(c).ReadString('\n')
-		return strings.TrimSpace(line)
+// G2: the only resolver asked is the run's, on record, and once.
+func TestProviderEgressResolvesWithTheRunsResolver(t *testing.T) {
+	s := newEcho(t)
+	d, g, fs, h, e, err := providerProxy(t, "[subfinder, shodan]", map[string][]string{
+		"api.shodan.io. A": {"api.shodan.io. 60 IN A 127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	requireIsolatedFixture(t)
+	g.permit = func(a []netip.Addr) bool { return len(a) > 0 }
+	g.port = s.port
+	for range 2 {
+		if _, _, line := ask(t, e, connectTo("api.shodan.io", 443)); !strings.Contains(line, "200") {
+			t.Fatalf("got %q", line)
+		}
+	}
+	if got := fs.sent(); len(got) != 2 { // A and AAAA
+		t.Errorf("%d DNS attempts", len(got))
+	}
+	for _, r := range fs.with("resolver") {
+		if r["_type"] == "query" && (r["resolver"] != d.addr || r["name"] != "api.shodan.io.") {
+			t.Errorf("query %v", r)
+		}
+	}
+	if got := fs.with("address"); len(got) != 4 || got[0]["check"] != "discovery.subfinder" || got[1]["outcome"] != "connected" {
+		t.Errorf("connection records %v", got)
+	}
+	g.maxConnections = 2
+	expect(t, e, connectTo("api.shodan.io", 443), "429")
+	if s.accepted.Load() != 2 || !h.Unfinished() {
+		t.Errorf("accepted=%d unfinished=%v", s.accepted.Load(), h.Unfinished())
+	}
+}
 
-	if got := sendCONNECT(http.MethodGet, "api.shodan.io:443"); !strings.Contains(got, "405") {
-		t.Fatalf("expected 405 for non-CONNECT, got %q", got)
+func TestProviderEgressAsksNothingItCannotRecord(t *testing.T) {
+	d, _, fs, _, e, err := providerProxy(t, "[subfinder, shodan]", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := sendCONNECT(http.MethodConnect, "api.shodan.io:80"); !strings.Contains(got, "403") {
-		t.Fatalf("expected 403 for port 80, got %q", got)
+	asked := make(chan struct{}, 10)
+	d.set(func(*dns.Msg, bool) [][]byte { asked <- struct{}{}; return nil })
+	fs.mu.Lock()
+	fs.failOn = func(_ string, data map[string]string) error {
+		if data["qtype"] != "" {
+			return store.ErrWrite
+		}
+		return nil
 	}
-	if got := sendCONNECT(http.MethodConnect, "169.254.169.254:443"); !strings.Contains(got, "403") {
-		t.Fatalf("expected 403 for metadata IP, got %q", got)
+	fs.mu.Unlock()
+	for range 2 {
+		if _, _, line := ask(t, e, connectTo("api.shodan.io", 443)); strings.Contains(line, "200") {
+			t.Errorf("permitted: %q", line)
+		}
 	}
-	if got := sendCONNECT(http.MethodConnect, "127.0.0.1:443"); !strings.Contains(got, "403") {
-		t.Fatalf("expected 403 for loopback IP, got %q", got)
+	if len(asked) != 0 || e.Context().Err() == nil {
+		t.Errorf("queries=%d context=%v", len(asked), e.Context().Err())
 	}
-	if got := sendCONNECT(http.MethodConnect, "evil.example:443"); !strings.Contains(got, "403") {
-		t.Fatalf("expected 403 for non-allowlisted host, got %q", got)
-	}
-	if got := sendCONNECT(http.MethodConnect, "rebind.example.org:443"); !strings.Contains(got, "403") {
-		t.Fatalf("expected 403 for DNS rebinding to metadata IP, got %q", got)
-	}
-	if pe.Rejected() < 6 {
-		t.Fatalf("expected >=6 rejections, got %d", pe.Rejected())
-	}
-
-	// Ensure invalid ProviderPolicy rejects IP literals and empty hosts.
-	if _, err := StartProviderEgress(context.Background(), sockDir, ProviderPolicy{AllowedHosts: []string{"127.0.0.1"}}); err == nil {
-		t.Fatal("expected error when AllowedHosts contains raw IP literal")
-	}
-	_ = io.Discard
 }

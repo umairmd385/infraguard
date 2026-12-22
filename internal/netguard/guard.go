@@ -82,8 +82,9 @@ type Guard struct {
 	watcher sync.WaitGroup
 
 	mu      sync.Mutex
-	handles map[*handle]bool  // issued and not released
-	answers map[string]Answer // first answer per name and type; guarded by mu
+	handles map[*handle]bool        // issued and not released
+	answers map[string]Answer       // first answer per name and type; guarded by mu
+	pinned  map[string][]netip.Addr // verified active targets (VerifyControl); guarded by mu
 }
 
 // Unfinished reports whether any operation under the handle did not finish:

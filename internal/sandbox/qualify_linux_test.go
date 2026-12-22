@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
 func TestMain(m *testing.M) {
@@ -39,7 +36,66 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
+
+// tryWrite attempts every route to a writable read-only input and exits
+// non-zero if any of them lands a write in dir.
+func tryWrite(dir string) {
+	bad := func(route string) {
+		f := dir + "/pwn-" + route
+		if err := os.WriteFile(f, []byte("no"), 0o600); err == nil {
+			fmt.Fprintf(os.Stderr, "wrote %s after %s\n", f, route)
+			os.Exit(41)
+		}
+	}
+	bad("direct")
+	if err := syscall.Mount("", dir, "", syscall.MS_REMOUNT|syscall.MS_BIND, ""); err == nil {
+		bad("remount")
+		fmt.Fprintln(os.Stderr, "remount rw was permitted")
+		os.Exit(42)
+	}
+	// mount_setattr(AT_FDCWD, dir, 0, {attr_clr: MOUNT_ATTR_RDONLY}, 32)
+	attr := [4]uint64{0, 1, 0, 0}
+	p, _ := syscall.BytePtrFromString(dir)
+	at := -100
+	if _, _, e := syscall.Syscall6(442, uintptr(at), uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&attr)), 32, 0); e == 0 {
+		bad("mount_setattr")
+		fmt.Fprintln(os.Stderr, "mount_setattr was permitted")
+		os.Exit(43)
+	}
+	if err := syscall.Mount("tmpfs", "/scratch", "tmpfs", 0, ""); err == nil {
+		fmt.Fprintln(os.Stderr, "new mount was permitted")
+		os.Exit(44)
+	}
+	if err := syscall.Unmount(dir, syscall.MNT_DETACH); err == nil {
+		fmt.Fprintln(os.Stderr, "umount was permitted")
+		os.Exit(45)
+	}
+}
+
+func checkNoCaps() {
+	hdr := struct {
+		version uint32
+		pid     int32
+	}{0x20080522, 0}
+	var data [6]uint32
+	if _, _, e := syscall.RawSyscall(syscall.SYS_CAPGET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data)), 0); e != 0 || data != [6]uint32{} {
+		fmt.Fprintf(os.Stderr, "capabilities remain: %x errno=%v\n", data, e)
+		os.Exit(46)
+	}
+	for c := uintptr(0); c < 64; c++ {
+		v, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, 23, c, 0) // PR_CAPBSET_READ
+		if e != 0 {
+			break
+		}
+		amb, _, _ := syscall.RawSyscall6(syscall.SYS_PRCTL, 47, 1, c, 0, 0, 0) // PR_CAP_AMBIENT_IS_SET
+		if v != 0 || amb != 0 {
+			fmt.Fprintf(os.Stderr, "cap %d bounding=%d ambient=%d\n", c, v, amb)
+			os.Exit(47)
+		}
+	}
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -249,52 +305,169 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unexpected socket env: %q\n", sock)
 			os.Exit(32)
 		}
-		sendProxy := func(req string) string {
-			c, err := net.DialTimeout("unix", sock, 2*time.Second)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "dial %s failed: %v\n", sock, err)
-				os.Exit(33)
-			}
-			defer c.Close()
-			_, _ = io.WriteString(c, req)
-			line, err := bufio.NewReader(c).ReadString('\n')
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "read proxy status failed: %v\n", err)
-				os.Exit(34)
-			}
-			return line
+		c, err := net.DialTimeout("unix", sock, 2*time.Second)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dial %s failed: %v\n", sock, err)
+			os.Exit(33)
 		}
-		if st := sendProxy("GET / HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "405") {
-			fmt.Fprintf(os.Stderr, "expected 405 for non-absolute GET, got %q\n", st)
-			os.Exit(35)
-		}
-		if st := sendProxy("GET http://10.200.0.1/ HTTP/1.1\r\nHost: 10.200.0.1\r\n\r\n"); !strings.Contains(st, "403") {
-			fmt.Fprintf(os.Stderr, "expected 403 for HTTP GET on disallowed port 80, got %q\n", st)
-			os.Exit(35)
-		}
-		if st := sendProxy("CONNECT 10.200.0.1:80 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
-			fmt.Fprintf(os.Stderr, "expected 403 for disallowed port 80, got %q\n", st)
-			os.Exit(36)
-		}
-		if st := sendProxy("CONNECT 192.0.2.99:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
-			fmt.Fprintf(os.Stderr, "expected 403 for disallowed IP, got %q\n", st)
-			os.Exit(37)
-		}
-		if st := sendProxy("CONNECT evil.example:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st, "403") {
-			fmt.Fprintf(os.Stderr, "expected 403 for hostname, got %q\n", st)
-			os.Exit(38)
-		}
-		// Granted IP/port reaches the host dial step (not 403/405); 2nd exceeds MaxConnections=1 -> 429.
-		st1 := sendProxy("CONNECT 10.200.0.1:443 HTTP/1.1\r\nHost: x\r\n\r\n")
-		if strings.Contains(st1, "403") || strings.Contains(st1, "405") {
-			fmt.Fprintf(os.Stderr, "expected allowed CONNECT 10.200.0.1:443 to pass policy, got %q\n", st1)
-			os.Exit(39)
-		}
-		if st2 := sendProxy("CONNECT 10.200.0.1:443 HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(st2, "429") {
-			fmt.Fprintf(os.Stderr, "expected 429 on 2nd connection exceeding MaxConnections=1, got %q\n", st2)
-			os.Exit(40)
+		_, _ = io.WriteString(c, "CONNECT 192.0.2.99:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || !strings.Contains(line, "403") {
+			fmt.Fprintf(os.Stderr, "proxy reply %q %v\n", line, err)
+			os.Exit(34)
 		}
 		fmt.Println("active-ok")
+
+	case "caps":
+		checkNoCaps()
+		fmt.Println("caps-ok")
+
+	case "remount":
+		tryWrite("/repo")
+		tryWrite("/input")
+		fmt.Println("remount-ok")
+
+	case "submount":
+		var st syscall.Statfs_t
+		if err := syscall.Statfs("/repo/sub", &st); err != nil || st.Type != 0x01021994 { // TMPFS_MAGIC
+			fmt.Fprintln(os.Stderr, "submount fixture not visible:", st.Type, err)
+			os.Exit(56)
+		}
+		tryWrite("/repo/sub")
+		fmt.Println("submount-ok")
+
+	case "nested":
+		cmd := exec.Command("/bin/target", "nested-child")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS}
+		if err := cmd.Start(); err == nil {
+			_ = cmd.Wait()
+			fmt.Fprintln(os.Stderr, "nested user namespace was permitted via clone")
+			os.Exit(48)
+		}
+		fl := uintptr(syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS)
+		// A forked child is single-threaded, as unshare(CLONE_NEWUSER) requires.
+		pid, _, e := syscall.RawSyscall6(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+		if e != 0 {
+			fmt.Fprintln(os.Stderr, "fork:", e)
+			os.Exit(49)
+		}
+		if pid == 0 {
+			_, _, e := syscall.RawSyscall(syscall.SYS_UNSHARE, fl, 0, 0)
+			code := uintptr(0)
+			if e == 0 {
+				code = 1
+			}
+			for {
+				syscall.RawSyscall(syscall.SYS_EXIT_GROUP, code, 0, 0)
+			}
+		}
+		var ws syscall.WaitStatus
+		if _, err := syscall.Wait4(int(pid), &ws, 0, nil); err != nil || ws.ExitStatus() != 0 {
+			fmt.Fprintln(os.Stderr, "nested user namespace was permitted via unshare", err, ws)
+			os.Exit(50)
+		}
+		// clone3 hides its flags from seccomp, so it must look unimplemented.
+		if _, _, e := syscall.RawSyscall(435, 0, 0, 0); e != syscall.ENOSYS {
+			fmt.Fprintln(os.Stderr, "clone3 reachable:", e)
+			os.Exit(51)
+		}
+		fmt.Println("nested-ok")
+
+	case "nested-child":
+		if err := syscall.Mount("tmpfs", "/scratch", "tmpfs", 0, ""); err == nil {
+			fmt.Fprintln(os.Stderr, "nested namespace could mount")
+		}
+
+	case "forks":
+		big := syscall.Rlimit{Cur: 4096, Max: 4096}
+		if _, _, e := syscall.RawSyscall(syscall.SYS_SETRLIMIT, 6, uintptr(unsafe.Pointer(&big)), 0); e == 0 { // RLIMIT_NPROC
+			fmt.Fprintln(os.Stderr, "raised RLIMIT_NPROC")
+			os.Exit(52)
+		}
+		// Raw forks cost exactly one task each; children only sleep.
+		n := 0
+		for ; n < 400; n++ {
+			pid, _, e := syscall.RawSyscall6(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+			if e != 0 {
+				fmt.Printf("forks=%d errno=%d\n", n, int(e))
+				return
+			}
+			if pid == 0 {
+				for {
+					syscall.RawSyscall6(syscall.SYS_PPOLL, 0, 0, 0, 0, 0, 0)
+				}
+			}
+		}
+		fmt.Fprintln(os.Stderr, "no fork failed after", n)
+		os.Exit(53)
+
+	case "bridge":
+		checkNoCaps()
+		tryWrite("/repo")
+		c, err := net.DialTimeout("tcp4", strings.TrimPrefix(os.Getenv("HTTP_PROXY"), "http://"), 2*time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dial bridge:", err)
+			os.Exit(54)
+		}
+		_, _ = io.WriteString(c, "CONNECT 192.0.2.99:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || !strings.Contains(line, "403") {
+			fmt.Fprintf(os.Stderr, "bridge reply %q %v\n", line, err)
+			os.Exit(55)
+		}
+		fmt.Println("bridge-ok")
+
+	case "families":
+		// Raw calls: every family but UNIX has to be refused for its number, not
+		// for a missing privilege or protocol.
+		for _, nr := range []uintptr{syscall.SYS_SOCKET, syscall.SYS_SOCKETPAIR} {
+			for family := uintptr(0); family < 50; family++ {
+				var pair [2]int32
+				for _, typ := range []uintptr{syscall.SOCK_STREAM, syscall.SOCK_DGRAM, syscall.SOCK_RAW} {
+					fd, _, e := syscall.RawSyscall6(nr, family, typ, 0, uintptr(unsafe.Pointer(&pair)), 0, 0)
+					if e != 0 {
+						continue
+					}
+					if nr == syscall.SYS_SOCKET {
+						fmt.Printf("socket=%d ", family)
+						_ = syscall.Close(int(fd))
+					} else {
+						fmt.Printf("pair=%d ", family)
+						_, _ = syscall.Close(int(pair[0])), syscall.Close(int(pair[1]))
+					}
+					break
+				}
+			}
+		}
+		fmt.Println("families-ok")
+
+	case "hostsock":
+		reached := false
+		for _, path := range os.Args[2:] {
+			if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+				_, _ = io.WriteString(c, "stream")
+				_ = c.Close()
+				reached = true
+			}
+			if c, err := net.DialTimeout("unixgram", path+"g", time.Second); err == nil {
+				_, _ = io.WriteString(c, "datagram")
+				_ = c.Close()
+				reached = true
+			}
+			// A connected datagram pair may be connected again, to a path.
+			if pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0); err == nil {
+				if syscall.Connect(pair[0], &syscall.SockaddrUnix{Name: path + "g"}) == nil {
+					_, _ = syscall.Write(pair[0], []byte("pair"))
+					reached = true
+				}
+			}
+		}
+		if reached {
+			fmt.Fprintln(os.Stderr, "reached a host socket")
+			os.Exit(57)
+		}
+		fmt.Println("hostsock-ok")
 
 	case "sleep":
 		cmd := exec.Command("/bin/target", "sleeper")
@@ -523,38 +696,20 @@ func TestLinuxSandboxM4SActiveAndRepoQualification(t *testing.T) {
 	})
 
 	t.Run("active-egress-containment", func(t *testing.T) {
-		sockDir, err := os.MkdirTemp("", "ig-q-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-		if err := os.Chmod(sockDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		ae, err := netguard.StartActiveEgress(context.Background(), sockDir, netguard.ActivePolicy{
-			CIDRs:          []netip.Prefix{netip.MustParsePrefix("10.200.0.0/24")},
-			Ports:          []uint16{443},
-			Private:        true,
-			RatePerSecond:  5,
-			MaxConnections: 1,
-		})
-		if err != nil {
-			t.Fatalf("StartActiveEgress failed: %v", err)
-		}
-		defer ae.Close()
-
+		// The proxy is the only way out. What it permits is tested in netguard.
+		sock, served := stubProxy(t)
 		res, err := r.Run(context.Background(), Spec{
 			Entry:        entry,
 			HostPath:     binPath,
 			DataArgs:     []string{"active"},
-			EgressSocket: ae.SocketPath,
+			EgressSocket: sock,
 			Timeout:      15 * time.Second,
 		})
 		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), "active-ok") {
 			t.Fatalf("active egress containment failed: err=%v exit=%d stdout=%q stderr=%s", err, res.ExitCode, res.Stdout, res.Stderr)
 		}
-		if ae.Rejected() < 5 {
-			t.Fatalf("expected at least 5 proxy rejections, got %d", ae.Rejected())
+		if n := served.Load(); n != 1 {
+			t.Fatalf("proxy served %d requests, want 1", n)
 		}
 	})
 }

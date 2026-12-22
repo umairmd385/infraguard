@@ -40,6 +40,8 @@ var (
 	ErrUnsupportedPlatform = errors.New("scanner sandbox requires Linux namespaces")
 	// ErrOutputLimit reports stdout/stderr exceeding resource limits.
 	ErrOutputLimit = errors.New("scanner output exceeded resource limit")
+	// ErrRoot reports a refusal to run external scanners as root.
+	ErrRoot = errors.New("external scanners are refused when InfraGuard runs as root")
 )
 
 var (

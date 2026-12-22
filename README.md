@@ -163,7 +163,7 @@ infraguard init
 
 `init` works offline. It creates a private workspace (default `~/infraguard-workspace`), writes the configuration, copies in the read-only collectors and writes `run.sh`, which collects fresh snapshots and audits them. It never overwrites a file. The report paths are printed at the end of the run.
 
-Add other targets in the same command, using an empty `--dir`:
+Add other targets in the same command, using an empty `--dir`. Use `--web-domain` for API and web hosts that send no mail, and `--private-domain` with `--cidr` for internal hosts. Each workspace also gets an empty `exceptions.yaml` for findings you later decide to accept.
 
 ```bash
 infraguard init --dir ~/ig-web --domain example.com,api.example.com

@@ -27,29 +27,6 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		internal  bool
 	)
 
-	tmpDir, err := os.MkdirTemp("", "ig-egress-*")
-	if err != nil {
-		return markAllActiveError(plan, "failed", true)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	sockDir, err := filepath.EvalSymlinks(tmpDir)
-	if err != nil {
-		return markAllActiveError(plan, "failed", true)
-	}
-	_ = os.Chmod(sockDir, 0o700)
-
-	ae, err := netguard.StartActiveEgress(ctx, sockDir, netguard.ActivePolicy{
-		CIDRs:         run.GrantCIDRs(),
-		ExcludedCIDRs: run.ExcludedCIDRs(),
-		Ports:         run.GrantPorts(),
-		Private:       run.Network() == "private",
-		RatePerSecond: settings.Assessment.TCPPerSecond,
-	})
-	if err != nil {
-		return markAllActiveError(plan, "refused", false)
-	}
-	defer ae.Close()
-
 	// Verify live DNS control proof and CIDR pinning once per target before active scanning.
 	verifiedIPs := map[string][]string{}
 	verifiedTarget := map[string]bool{}
@@ -111,8 +88,8 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				scanTarget = ips[0]
 				resolved = ips
 			}
-			cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
-			out := active.Run(cctx, active.Request{
+			defer guard.Release(h)
+			req := active.Request{
 				CheckID:           pc.ID,
 				Target:            pc.Target,
 				ScanTarget:        scanTarget,
@@ -120,14 +97,29 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				ResolvedIPs:       resolved,
 				GrantedActivities: run.Activities(),
 				GrantPorts:        run.GrantPorts(),
-				EgressSocket:      ae.SocketPath,
 				Runner:            sandbox.Runner{},
 				Now:               time.Now().UTC(),
+			}
+			// Preflight first: a check that cannot run needs no proxy.
+			if out, ready := active.Preflight(req); !ready {
+				checks[idx] = out.Check
+				return
+			}
+			proxy, err := openEgress(func(dir string) (*netguard.Egress, error) {
+				return guard.StartActiveEgress(ctx, h, dir)
 			})
+			if err != nil {
+				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
+				return
+			}
+			defer proxy.Close()
+			// The scanner ends with its proxy: what it says without one is not evidence.
+			cctx, cancel := context.WithTimeout(proxy.Context(), settings.Assessment.CheckTimeout)
+			req.EgressSocket = proxy.SocketPath
+			out := active.Run(cctx, req)
 			cancel()
-			guard.Release(h)
 
-			checks[idx] = out.Check
+			checks[idx] = judge(out.Check, h.Unfinished, proxy)
 			if len(out.Findings) > 0 {
 				mu.Lock()
 				addCollectedFindings(&collector, &internal, out.Findings)
@@ -144,6 +136,68 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
+}
+
+// scannerProxy is the proxy of one check, in a private directory of its own.
+type scannerProxy struct {
+	*netguard.Egress
+	dir string
+}
+
+// Close closes the proxy and removes its directory. It may be called again.
+func (p scannerProxy) Close() {
+	p.Egress.Close()
+	_ = os.RemoveAll(p.dir)
+}
+
+func openEgress(start func(dir string) (*netguard.Egress, error)) (_ scannerProxy, failed error) {
+	tmp, err := os.MkdirTemp("", "ig-egress-*") // mode 0700
+	if err != nil {
+		return scannerProxy{}, err
+	}
+	defer func() {
+		if failed != nil {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+	dir, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		return scannerProxy{}, err
+	}
+	proxy, err := start(dir)
+	if err != nil {
+		return scannerProxy{}, err
+	}
+	return scannerProxy{proxy, tmp}, nil
+}
+
+// judge closes a scanner's proxy and only then grades its result: connections
+// that still waited are known to be unfinished once the proxy has closed. A
+// scanner cannot tell a connection its proxy turned away from a closed port, nor
+// can one that reached nothing through it have seen anything, so neither passes
+// nor is complete. A nil proxy is one that was never there.
+func judge(c findings.Check, unfinished func() bool, proxy interface {
+	Close()
+	Served() int64
+}) findings.Check {
+	served := int64(0)
+	if proxy != nil {
+		proxy.Close()
+		served = proxy.Served()
+	}
+	if served > 0 && !unfinished() {
+		return c
+	}
+	switch c.State {
+	case findings.Pass:
+		return findings.Check{ID: c.ID, Version: c.Version, Target: c.Target, State: findings.Error, Reason: "failed"}
+	case findings.Warning:
+		c.Completeness = findings.Partial
+		if c.Reason == "" {
+			c.Reason = "scanner_limit_reached"
+		}
+	}
+	return c
 }
 
 func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
@@ -197,12 +251,4 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
-}
-
-func markAllActiveError(plan []planner.Check, reason string, internal bool) engine.Results {
-	checks := make([]findings.Check, len(plan))
-	for i, c := range plan {
-		checks[i] = findings.Check{ID: c.ID, Version: "1", Target: c.Target, State: findings.Error, Reason: reason}
-	}
-	return engine.Results{Checks: checks, Internal: internal}
 }
