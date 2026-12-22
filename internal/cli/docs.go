@@ -28,6 +28,33 @@ type CommandDoc struct {
 
 var commandDocs = []CommandDoc{
 	{
+		Name:      "init",
+		Synopsis:  "infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]",
+		Summary:   "Create a private workspace offline: configuration, grants for your approval, read-only collectors and a run.sh that collects and audits. With no target it sets up a check of this machine. It never overwrites a file and contacts nothing.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--dir DIR", Required: false, Description: "Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700."},
+			{Name: "--domain NAME", Required: false, Description: "Public host name to assess; repeat or separate with commas. No wildcards."},
+			{Name: "--cluster NAME", Required: false, Description: "Kubernetes cluster name, or an EKS cluster ARN. Needs an approval."},
+			{Name: "--account ID", Required: false, Description: "12-digit AWS account ID. Needs an approval."},
+			{Name: "--host NAME", Required: false, Description: "Name for a check of this machine."},
+			{Name: "--this-host", Required: false, Description: "Check this machine, using its host name, along with the other targets."},
+			{Name: "--approval-document FILE", Required: false, Description: "Your existing approval. It is copied into the workspace unchanged and hashed."},
+			{Name: "--approved-by TEXT", Required: false, Description: "Who approved, for the grant."},
+			{Name: "--reference TEXT", Required: false, Description: "Ticket or change reference, for the grant."},
+			{Name: "--valid-days N", Required: false, Description: "How long the grant lasts, 1 to 90."},
+			{Name: "--dns-resolver ADDR", Required: false, Description: "Resolver for domain checks, IP or IP:port."},
+			{Name: "--project NAME", Required: false, Description: "Project name in the configuration. Default infraguard."},
+			{Name: "--environment NAME", Required: false, Description: "Environment name in the configuration. Default staging."},
+		},
+		Examples: []string{
+			"infraguard init",
+			"infraguard init --domain example.com,api.example.com",
+			"infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30",
+		},
+	},
+	{
 		Name:      "validate",
 		Synopsis:  "infraguard validate --config FILE",
 		Summary:   "Parse and validate configuration, target scope, grants, and document digests offline without verification queries or target contact.",

@@ -1,5 +1,12 @@
 # InfraGuard AI-Era Attack Defense & Correlation Enhancements
 
+**Status:** the four items below are implemented (`internal/report/attackpath.go`,
+`infraguard correlate`, `internal/infra`, `internal/output`, `scripts/infra/`), with gaps:
+prompt-injection sanitising covers chokepoint titles and asset names and flags keys, but
+leaves keys and remediation text as they are. Platform commands are omitted when a
+snapshot name is not a plain argument. "Verified" reports for `correlate` means schema-validated, not digest-checked.
+No qualification run or independent review is recorded.
+
 ## Purpose
 Modern attackers combine LLM-assisted reconnaissance, automated exploit chaining, and indirect prompt injection to find and chain weaknesses in minutes rather than days. This document specifies four concrete enhancements to close those gaps across InfraGuard without adding external Go module dependencies (`ADR-0001`) or weakening authorization/sandbox boundaries.
 

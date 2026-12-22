@@ -1,5 +1,5 @@
 # Threat model: the auditor itself
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. Update at every milestone. Boundaries B1-B8: ARCHITECTURE.
+Status: Accepted at M0 (2026-12-04). Controls are implemented except for gaps G1-G4 and G8 of SAFETY-CONTRACT; not qualified (M1-Q) and not externally reviewed. Update at every milestone. Boundaries B1-B8: ARCHITECTURE.
 
 **Assets:** authorization decisions, provider keys, reports, audit log, the operator's
 host and network position, third parties who could be scanned.
@@ -15,19 +15,19 @@ trusted only to the extent ADR-0010 states.
 | T01 | Unauthorised target | S01, S02, S14, grants | Operator declares falsely |
 | T02 | SSRF / rebinding to internal or metadata | S03-S05 | New metadata addresses |
 | T03 | Redirect escape | S06 | |
-| T04 | Proxy, resolver bypass or spoofed reply | Proxies ignored; ADR-0010 address rules and reply validation | Hostile resolver; on-path forgery of plain DNS |
+| T04 | Proxy, resolver bypass or spoofed reply | Proxies ignored; ADR-0010 address rules and reply validation (**not met** by provider egress: G2) | Hostile resolver; on-path forgery of plain DNS |
 | T05 | Command or argument injection | S09; values never begin with `-` | Tool parsing |
-| T06 | Scanner escapes scope | S10 | Kernel flaws |
+| T06 | Scanner escapes scope | S10 (**not met**: G1, G3) | Kernel flaws |
 | T07 | Trojaned binary or template | S16 | Bad when pinned |
-| T08 | Template executes code or calls out | Reviewed allowlist | Review error |
+| T08 | Template executes code or calls out | Reviewed allowlist (**not implemented**: G4) | Review error |
 | T09 | Hostile output exhausts or corrupts | S17, fuzzing | |
 | T10 | Terminal or HTML injection | Output sink; contextual escaping | |
 | T11 | Secret leak | S11 | Tools needing keys in files; fatal traces |
 | T12 | Report theft or overwrite | S12 | No encryption at rest |
-| T13 | Audit or report tampering | Hash chain, external digest copy | Rewrite by writer |
+| T13 | Audit or report tampering | Hash chain; external copy made with `anchor` | Rewrite by writer without an external copy |
 | T14 | Production disruption | S07, S08 | Fragile services; parallel runs |
 | T15 | Config tricks | S13 | |
-| T16 | Compromised Go dependency or release | Few deps, `govulncheck`; signing at M10 | Upstream compromise |
+| T16 | Compromised Go dependency or release | Few deps, `govulncheck`; release signing not yet in use | Upstream compromise |
 | T17 | Privilege abuse | Unprivileged | Sandbox helper if chosen |
 | T18 | Malicious repository | Offline sandbox; containment | Parser flaws |
 | T19 | False assurance | S20, ADR-0008 | Readers ignore coverage |
@@ -41,7 +41,7 @@ Their negative tests and milestones are in REQUIREMENTS-TRACEABILITY.
 | T21 | Authorization changes mid-run | B1 | Snapshot; cancel on change | authz watcher | AT-03, N21 | Seconds of latency; sent packets | M1-B |
 | T22 | Clock rollback | B7 | Monotonic deadline; drift abort | authz | N22 | Wrong clock at start | M1-B |
 | T23 | Path replacement races | B5 | Directory handles | store, config | AT-13, AT-14 | Same user or root | M1-A, M1-E |
-| T24 | Concurrent runs corrupt reports | B8 | Unique run directory; exclusive create | store | AT-15 | Shared inventory until M3 lock | M1-E |
+| T24 | Concurrent runs corrupt reports | B8 | Unique run directory; exclusive create | store | AT-15 | Exclusive lock on the report directory: a second audit is refused | M1-E |
 | T25 | Disk exhaustion | B5 | Caps, free-space check, reservation | store | AT-16 | Others filling disk | M1-E |
 | T26 | Excessive aliases or records | B2 | DNS bounds | netguard | N26 | | M1-C |
 | T27 | Confused deputy between modules | B8 | Scoped Handles | netguard | AT-05 | Malicious in-process code | M1-C |

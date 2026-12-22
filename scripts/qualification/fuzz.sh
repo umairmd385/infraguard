@@ -30,4 +30,7 @@ checks/email FuzzParseDMARC
 checks/email FuzzParseDKIM
 checks/tls FuzzInspectCertificate
 checks/http FuzzParseHTTPHeaders
+active FuzzParseScannerOutput
+repo FuzzParseGitleaks
+passive FuzzParseProviderPages
 TARGETS

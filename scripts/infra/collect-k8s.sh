@@ -14,7 +14,11 @@ import datetime, json, os, re, subprocess, sys
 out_path = sys.argv[1]
 
 def kget(res, all_ns=True):
-    cmd = ["kubectl", "get", res]
+    cmd = ["kubectl"]
+    # Every read names the same context, even if the current one is switched.
+    if os.environ.get("INFRAGUARD_KUBE_CONTEXT"):
+        cmd += ["--context", os.environ["INFRAGUARD_KUBE_CONTEXT"]]
+    cmd += ["get", res]
     if all_ns:
         cmd.append("-A")
     cmd.extend(["-o", "json"])

@@ -1,0 +1,138 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/umairmd385/infraguard/internal/bootstrap"
+	"github.com/umairmd385/infraguard/internal/output"
+)
+
+type initFlags struct {
+	options  bootstrap.Options
+	thisHost bool
+}
+
+func parseInitFlags(args []string) (initFlags, bool) {
+	var f initFlags
+	o := &f.options
+	single := map[string]*string{
+		"--dir": &o.Dir, "--project": &o.Project, "--environment": &o.Environment,
+		"--cluster": &o.Cluster, "--account": &o.Account, "--host": &o.Host, "--dns-resolver": &o.Resolver,
+		"--approval-document": &o.Approval.Document, "--approved-by": &o.Approval.ApprovedBy, "--reference": &o.Approval.Reference,
+	}
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, value, joined := strings.Cut(args[i], "=")
+		if name == "--this-host" && !joined {
+			f.thisHost = true
+			continue
+		}
+		if !joined {
+			if i+1 >= len(args) {
+				return f, false
+			}
+			i++
+			value = args[i]
+		}
+		if value == "" {
+			return f, false
+		}
+		switch {
+		case name == "--domain":
+			o.Domains = append(o.Domains, strings.Split(value, ",")...)
+			continue
+		case name == "--valid-days":
+			n, err := strconv.Atoi(value)
+			if err != nil || n == 0 || seen[name] {
+				return f, false
+			}
+			o.Approval.ValidDays = n
+		case single[name] != nil && !seen[name]:
+			*single[name] = value
+		default:
+			return f, false
+		}
+		seen[name] = true
+	}
+	return f, true
+}
+
+func runInit(f initFlags, env Env, out, diag *output.Sink) int {
+	o := f.options
+	if o.Dir == "" {
+		home, ok := env.LookupEnv("HOME")
+		if !ok || home == "" {
+			diag.Line("init: HOME is not set; give --dir")
+			return ExitInvalid
+		}
+		o.Dir = filepath.Join(home, "infraguard-workspace")
+	}
+	if f.thisHost && o.Host != "" {
+		diag.Line("init: give --this-host or --host, not both")
+		return ExitInvalid
+	}
+	// With no target at all, check the machine we are on.
+	if f.thisHost || len(o.Domains) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
+		if env.Hostname == nil {
+			diag.Line("init: the host name is unavailable; give --host")
+			return ExitInvalid
+		}
+		name, err := env.Hostname()
+		if err != nil {
+			diag.Line("init: the host name is unavailable; give --host")
+			return ExitInvalid
+		}
+		o.Host = strings.ToLower(name)
+	}
+	o.Docker = env.HasDocker != nil && env.HasDocker()
+	if env.Executable != nil {
+		if path, err := env.Executable(); err == nil {
+			o.Binary = path
+		}
+	}
+
+	res, err := bootstrap.Create(o, time.Now())
+	if err != nil {
+		diag.Line("init: %s", err)
+		switch {
+		case errors.Is(err, bootstrap.ErrInput):
+			return ExitInvalid
+		case errors.Is(err, bootstrap.ErrApproval):
+			return ExitUnauthorized
+		case errors.Is(err, bootstrap.ErrHost):
+			return ExitUnmet
+		}
+		return ExitInternal
+	}
+	// What was written must pass the same checks an audit applies.
+	for _, name := range res.Configs {
+		run, err := env.Open(context.Background(), filepath.Join(res.Dir, name), env.Clock)
+		if err != nil {
+			bootstrap.Remove(res)
+			return refusal(diag, err)
+		}
+		run.Cancel()
+	}
+
+	out.Line("created %s", res.Dir)
+	for _, name := range res.Files {
+		out.Line("  %s", name)
+	}
+	if !res.Expires.IsZero() {
+		out.Line("the grant expires %s", res.Expires.Format("2006-01-02 15:04 MST"))
+	}
+	for _, hint := range res.Hints {
+		out.Line("note: %s", hint)
+	}
+	out.Line("Nothing was contacted. Review the files, then collect and audit with:")
+	out.Line("  '%s/run.sh'", strings.ReplaceAll(res.Dir, "'", `'\''`))
+	if o.Environment == "" {
+		out.Line("note: the environment is labelled staging; set --environment for anything else")
+	}
+	return ExitOK
+}

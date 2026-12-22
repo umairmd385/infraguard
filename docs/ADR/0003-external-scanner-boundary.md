@@ -1,5 +1,6 @@
 # ADR-0003: External scanners need a qualified OS-enforced boundary
 Status: Accepted at M0 (2026-12-04). Mechanism chosen at M3-S, **before any external binary executes**.
+Note (2026-12-22): chosen mechanism is rootless namespaces with a host-side egress proxy (M3-S and M4-S sandbox designs). Independent review is pending, the manifest is empty and nothing executes. **Not met:** process count bound, and limiting active egress to the run's addresses (SAFETY-CONTRACT G3).
 
 **Problem.** A subprocess ignores in-process scope checks. Its flags are requests,
 not enforcement.

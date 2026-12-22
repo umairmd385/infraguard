@@ -7,7 +7,7 @@ from an earlier commit is not a result for the candidate.
 
 | # | Activity | Prerequisite | Acceptance criteria |
 |---|---|---|---|
-| 1 | Freeze the candidate | pre-registration gate reviewed | one commit, clean checkout, hashes recorded |
+| 1 | Freeze the candidate | pre-registration gate reviewed (its record is no longer in the tree) | one commit, clean checkout, hashes recorded |
 | 2 | Full `make test` | 1 | exit 0; no unexpected skip; netguard in the no-egress fixture |
 | 3 | Full mutation manifest | 1 | every entry CAUGHT in one run; compile errors, skips, timeouts and baseline failures counted as failures |
 | 4 | Extended fuzzing, every target | 1 | the campaign length in `qualify.yml` completed, no crash, corpus kept |
@@ -23,8 +23,10 @@ from an earlier commit is not a result for the candidate.
 | 14 | Release boundary | 1 | `verify-boundary.sh` for every target; fixture build detected; zero packets |
 | 15 | Hosted CI | 1, owner approval to push | `ci.yml` and `qualify.yml` green on disposable runners; timeout measured |
 | 16 | Shared resource budgets across processes | design decision | a mechanism reviewed and tested, or a documented single-process deployment limit |
-| 17 | Wired-command qualification | the owner's D-1 authorisation, wired checks | traffic only to the configured resolver and declared targets |
+| 17 | Wired-command qualification | the owner's D-1 authorisation, wired checks (wired: `internal/cli/wire.go`) | traffic only to the configured resolver and declared targets |
 | 17a | Mutation-control review | 3 | every control on an early exit that the acceptance point now duplicates is shown to be detected through the point; no control is deleted |
 | 18 | Final independent acceptance | 1 to 17 | written acceptance of the frozen candidate |
 
-Items 16 to 18 cannot start before checks are registered and wired.
+Checks are now registered and wired; items 16 to 18 are still open. External scanners do
+not run (empty manifest), and this list does not yet cover the passive, active,
+repository or snapshot modules.

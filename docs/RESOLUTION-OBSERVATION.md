@@ -50,9 +50,10 @@ check interface may not declare it).
   take no basis, and `no_mx` is not a reason.
 
 ## What this does not establish
-- `Expect` is still supplied by wiring that does not exist yet. The supervisor cannot
-  check that wiring built `PopulationKnown` from `Guard.Population` or `Expected` from the
+- `Expect` is supplied by `expectWithGuard` in `internal/cli/wire.go`. The supervisor cannot
+  check that it built `PopulationKnown` from `Guard.Population` or `Expected` from the
   evidence's members; reviewing that wiring is a prerequisite of native check registration.
+  **Not met:** the checks are registered and no record of that review is in the repository.
 - A member's name says what was asked, not what a check concluded from it.
 - Population comes from answers kept for the run, whichever handle asked.
 - Evidence is per handle and in memory; it is not in the report.

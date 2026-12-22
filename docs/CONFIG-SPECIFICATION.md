@@ -1,6 +1,5 @@
 # Configuration specification (version 1)
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. Parsing: ADR-0005. Limits: RESOURCE-LIMITS. Fixtures below
-become test files at M1-A.
+Status: Accepted at M0 (2026-12-04); implemented. Parsing: ADR-0005. Limits: RESOURCE-LIMITS.
 
 ```yaml
 version: 1
@@ -51,6 +50,24 @@ reporting: {output_directory: ./reports, formats: [json]}
 secrets: {shodan_api_key_env: ""}
 ```
 
+`secrets.shodan_api_key_env` names the variable holding the Shodan key. The Censys token is
+read from `INFRAGUARD_CENSYS_TOKEN`.
+
+## Infrastructure snapshots
+
+The collectors in `scripts/infra/` write the file named by `infra.snapshot_file` (at most
+16 MiB).
+
+| Script | Activity | Sets `metadata.target` from |
+|---|---|---|
+| `collect-aws.sh` | `cloud` | the AWS caller identity (`INFRAGUARD_AWS_REGIONS` narrows the regions read) |
+| `collect-k8s.sh` | `kubernetes` | `INFRAGUARD_CLUSTER` |
+| `collect-snapshots.sh` | `host` | `INFRAGUARD_HOST` (`INFRAGUARD_HOST_ROOT` prefixes host paths) |
+
+Reason codes: `connector_unavailable` (no file configured), `snapshot_unreadable`,
+`snapshot_invalid`, `snapshot_stale`, `snapshot_incomplete`, `snapshot_target_unknown`,
+`snapshot_target_mismatch`.
+
 ## Presence and defaults
 | Field | Rule |
 |---|---|
@@ -83,8 +100,7 @@ inside the config directory tree. Output directory must not be inside a scanned
 repository. Repository containment is enforced at M4 relative to an opened directory.
 
 ## Precedence and effective configuration
-There are no environment or flag overrides of the file. `--activity` may only assert equality with
-it. The one run-time switch, `audit --no-exceptions`, applies no finding exceptions. `plan` prints the effective configuration: canonical, defaults filled, secret
+There are no environment or flag overrides of the file (`--activity` is not accepted). The one run-time switch, `audit --no-exceptions`, applies no finding exceptions. `plan` prints the effective configuration: canonical, defaults filled, secret
 variable names only. Its digest is recorded in the report.
 
 ## Safety of the files

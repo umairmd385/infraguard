@@ -1,6 +1,20 @@
 # Remediation Suggestions & Solution Plan
 
-**Status:** Design / implementation checklist (post-M2 enhancement; advisory only).
+**Status:** Design / implementation checklist (advisory only). Partly implemented.
+
+- **Done:** per-asset grouping and dependency ordering (`internal/report/correlate.go`), HTML
+  output (`infraguard report --input report.json --format html`, and audit HTML output),
+  `dig`/`openssl` re-check hints, some `PlatformSpecific` hints in the AWS and Kubernetes
+  evaluators.
+- **Not done:** text/Markdown renderer, `--show-fixes`, `report --run`, `PlatformSpecific` and
+  `References` for the eleven native checks, `explain`. The sorter does not use state or
+  confidence.
+- **Guardrail 3 not met:** `report` and `correlate` decode and validate the file but do not
+  verify its digest or ledger head with `store.Inspect`.
+- **Guardrail 4:** AWS and Kubernetes commands are built only from names and IDs that are plain
+  arguments; otherwise the command is left out.
+
+Sections below are the original plan; section 1 describes the state before it.
 
 InfraGuard currently detects and persists infrastructure weaknesses (`PASS`, `FAIL`, `WARNING`, `UNKNOWN`) and records a single-sentence `Remediation.General` string per finding inside `report.json`. This document specifies how to evolve InfraGuard into a solution-guiding tool that delivers prioritized, concrete, copy-paste remediation steps while preserving every trust, redaction, and capability boundary.
 

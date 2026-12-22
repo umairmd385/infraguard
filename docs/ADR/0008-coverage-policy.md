@@ -1,5 +1,6 @@
 # ADR-0008: Execution, outcome and coverage are separate
 Status: Accepted at M0 (2026-12-04). Resolves M0-B07.
+Note (2026-12-22): adding mandatory checks is not implemented; a non-empty `additional_mandatory_checks` is refused. The shipped build now runs checks, so the clarification below applies to it.
 
 **Decision.** Reports carry three values.
 

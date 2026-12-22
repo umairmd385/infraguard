@@ -43,3 +43,6 @@ func (*Run) Close() error { return nil }
 
 // Inspect refuses.
 func Inspect(string, string) (Result, error) { return Result{}, ErrUnsupported }
+
+// QualifyDir refuses: there is no weaker fallback.
+func QualifyDir(string) error { return ErrUnsupported }

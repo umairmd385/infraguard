@@ -1,6 +1,6 @@
 # Security policy (draft)
 
-InfraGuard is in design. There is no released or supported software.
+InfraGuard is in development. There is no released or supported software.
 
 **Reporting:** GitHub private vulnerability reporting will be enabled before publication
 (decision O-2). No channel exists yet. Do not report vulnerabilities in public issues. Do not include real

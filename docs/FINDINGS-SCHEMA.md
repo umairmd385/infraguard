@@ -1,5 +1,5 @@
 # Results, findings, evidence and storage
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation.
+Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.4.
 
 ## Check states
 | State | Meaning |
@@ -56,7 +56,8 @@ versions. Published test vectors accompany M1-E.
 `schema_version` (major.minor), tool version, run ID, activity, network, config, grant and
 document digests, effective policy, resolver, trust store (`trust_store`,
 `trust_store_sha256`), platform, start, end,
-execution, outcome, coverage with counts and ratio, omitted counts, every planned check
+execution, outcome, coverage with counts and ratio, modules not assessed
+(`modules_not_assessed`), omitted counts, every planned check
 with state and reason, findings.
 Readers reject an unknown major version and never reinterpret an older report as a newer
 one. Unknown fields within a major version are ignored only by readers, never by config.
@@ -157,7 +158,12 @@ One per run, JSON lines: start and end, operator account, digests, authorization
 decisions, handles issued, blocked destinations, each query and connection, cancellations,
 subprocess argv (redacted) and binary digest. Each line hashes the previous one. The
 final hash and report digest are printed to stderr so CI logs hold an external copy.
-This detects partial edits; it does not prevent a rewrite (external anchoring: M10).
+This detects partial edits; it does not prevent a rewrite (external anchoring:
+`infraguard anchor`).
+
+**Not met:** subprocess argv and binary digest are not recorded. The ledger has a
+`subprocess` record kind that nothing writes. No external scanner is enabled in this build,
+so none runs unrecorded today.
 
 ## Implementation at M1-E
 Packages `findings`, `audit`, `store`. Examples (illustrative, not results):
@@ -176,7 +182,7 @@ Anything else is incomplete. Complete does not mean successful: success also nee
 
 **Report validation** refuses summaries that claim more than the checks show (complete with
 errors, skips or omissions; `no_findings` without sufficient coverage; coverage figures that
-do not match the checks). Computing them is M1-D.
+do not match the checks).
 
 **Limits** enforced: observation 8 KiB (longest values shortened and marked), evidence
 32 MiB per run, in files and embedded; 200 unaccepted findings per check and asset, 2 000

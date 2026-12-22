@@ -112,7 +112,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Verification: "Review attached/inline IAM policies for user " + u.Name + ".",
 					Remediation: findings.Remediation{
 						General:          "Replace wildcard IAM policies with least-privilege scoped roles.",
-						PlatformSpecific: []string{"aws iam list-attached-user-policies --user-name " + u.Name + " && aws iam detach-user-policy ..."},
+						PlatformSpecific: command("aws iam list-attached-user-policies --user-name "+u.Name+" && aws iam detach-user-policy ...", u.Name),
 					},
 				}); err == nil {
 					mf = append(mf, f)
@@ -202,7 +202,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 							Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
 							Remediation: findings.Remediation{
 								General:          "Restrict ingress CIDRs to trusted corporate/VPN ranges or SSM Session Manager.",
-								PlatformSpecific: []string{fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p)},
+								PlatformSpecific: command(fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p), sg.ID),
 							},
 						}); err == nil {
 							mf = append(mf, f)
@@ -216,7 +216,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 							Verification: "Verify DescribeSecurityGroups ingress rules and service authentication on " + sg.ID + ".",
 							Remediation: findings.Remediation{
 								General:          "Move AI inference, notebook, and vector DB ports to private subnets behind authenticated TLS gateways.",
-								PlatformSpecific: []string{fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p)},
+								PlatformSpecific: command(fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p), sg.ID),
 							},
 						}); err == nil {
 							mf = append(mf, f)
@@ -246,12 +246,13 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.vpc", CheckVersion: "1", Key: "aws-ec2-imdsv1-enabled:" + inst.ID, Asset: asset,
 					State: findings.Fail, Severity: sev, Confidence: "high",
-					Title:        "EC2 instance " + inst.ID + " permits IMDSv1 (HttpTokens optional)",
-					Impact:       "Any SSRF or open reverse proxy on the instance can steal temporary IAM role credentials via http://169.254.169.254/.",
-					Verification: "Run aws ec2 describe-instances --instance-ids " + inst.ID + " --query 'Reservations[].Instances[].MetadataOptions'.",
+					Title:  "EC2 instance " + inst.ID + " permits IMDSv1 (HttpTokens optional)",
+					Impact: "Any SSRF or open reverse proxy on the instance can steal temporary IAM role credentials via http://169.254.169.254/.",
+					Verification: verification("Check MetadataOptions.HttpTokens on the instance named above.",
+						"Run aws ec2 describe-instances --instance-ids "+inst.ID+" --query 'Reservations[].Instances[].MetadataOptions'.", inst.ID),
 					Remediation: findings.Remediation{
 						General:          "Require IMDSv2 session tokens (HttpTokens: required) on every EC2 instance.",
-						PlatformSpecific: []string{"aws ec2 modify-instance-metadata-options --instance-id " + inst.ID + " --http-tokens required --http-endpoint enabled"},
+						PlatformSpecific: command("aws ec2 modify-instance-metadata-options --instance-id "+inst.ID+" --http-tokens required --http-endpoint enabled", inst.ID),
 					},
 				}); err == nil {
 					mf = append(mf, f)

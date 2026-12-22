@@ -6,6 +6,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 
 | Command | Synopsis | Network | Platforms |
 |---|---|---|---|
+| `init` | `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]` | None | linux/amd64, linux/arm64 |
 | `validate` | `infraguard validate --config FILE` | None | linux/amd64, linux/arm64 |
 | `plan` | `infraguard plan --config FILE` | None | linux/amd64, linux/arm64 |
 | `audit` | `infraguard audit --config FILE [--no-exceptions]` | Authorized targets/providers/resolvers only (none for offline repository audits) | linux/amd64, linux/arm64 |
@@ -18,6 +19,36 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `doctor` | `infraguard doctor` | None | linux/amd64, linux/arm64 |
 | `version` | `infraguard version` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 | `help` | `infraguard help [COMMAND]` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
+
+## `init`
+
+Create a private workspace offline: configuration, grants for your approval, read-only collectors and a run.sh that collects and audits. With no target it sets up a check of this machine. It never overwrites a file and contacts nothing.
+
+- **Usage:** `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | No | Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700. |
+| `--domain NAME` | No | Public host name to assess; repeat or separate with commas. No wildcards. |
+| `--cluster NAME` | No | Kubernetes cluster name, or an EKS cluster ARN. Needs an approval. |
+| `--account ID` | No | 12-digit AWS account ID. Needs an approval. |
+| `--host NAME` | No | Name for a check of this machine. |
+| `--this-host` | No | Check this machine, using its host name, along with the other targets. |
+| `--approval-document FILE` | No | Your existing approval. It is copied into the workspace unchanged and hashed. |
+| `--approved-by TEXT` | No | Who approved, for the grant. |
+| `--reference TEXT` | No | Ticket or change reference, for the grant. |
+| `--valid-days N` | No | How long the grant lasts, 1 to 90. |
+| `--dns-resolver ADDR` | No | Resolver for domain checks, IP or IP:port. |
+| `--project NAME` | No | Project name in the configuration. Default infraguard. |
+| `--environment NAME` | No | Environment name in the configuration. Default staging. |
+
+```sh
+infraguard init
+infraguard init --domain example.com,api.example.com
+infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30
+```
 
 ## `validate`
 

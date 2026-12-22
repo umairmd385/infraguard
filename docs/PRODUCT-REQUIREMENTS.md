@@ -1,5 +1,5 @@
 # Product requirements
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation.
+Status: Accepted at M0 (2026-12-04). Implementation status is in the table; not qualified (M1-Q) and not externally reviewed.
 
 ## Users
 DevOps, SRE, cloud and security engineers assessing infrastructure they are authorised
@@ -23,19 +23,19 @@ Pointing at third parties by accident; a green result that means "did not run"; 
 that leaks what it found; silently running with a weaker control.
 
 ## Functional requirements
-| ID | Requirement | Milestone |
-|---|---|---|
-| F01 | `validate`, `plan`, `doctor` without target contact | M1-A, M1-B |
-| F02 | Authorization, guarded network, engine, JSON report, audit | M1 |
-| F03 | DNS: resolution, CAA, DNSSEC record presence | M2 |
-| F04 | SPF, DMARC, DKIM for configured selectors | M2 |
-| F05 | TLS chain, name, expiry, protocol versions | M2 |
-| F06 | HTTP headers and cookie attributes | M2 |
-| F07 | Passive discovery into inventory | M3 |
-| F08 | Sandboxed active adapters; repository scanning | M4 |
-| F09 | Correlation, HTML; PDF only if justified | M5 |
-| F10 | `diff` and regressions | M6 |
-| F11 | AWS, Kubernetes, Docker/host modules | M7-M9 |
+| ID | Requirement | Milestone | Status |
+|---|---|---|---|
+| F01 | `validate`, `plan`, `doctor` without target contact | M1-A, M1-B | Implemented |
+| F02 | Authorization, guarded network, engine, JSON report, audit | M1 | Implemented |
+| F03 | DNS: resolution, CAA, DNSSEC record presence | M2 | Implemented |
+| F04 | SPF, DMARC, DKIM for configured selectors | M2 | Implemented |
+| F05 | TLS chain, name, expiry, protocol versions | M2 | Implemented |
+| F06 | HTTP headers and cookie attributes | M2 | Implemented |
+| F07 | Passive discovery into inventory | M3 | Partly: Shodan and Censys; subfinder and amass are not enabled |
+| F08 | Sandboxed active adapters; repository scanning | M4 | Partly: code present, no scanner enabled (empty manifest) |
+| F09 | Correlation, HTML; PDF only if justified | M5 | Implemented; no PDF |
+| F10 | `diff` and regressions | M6 | Implemented |
+| F11 | AWS, Kubernetes, Docker/host modules | M7-M9 | Implemented on exported snapshots; no live connector |
 
 A missing header is a WARNING, not a vulnerability. An open port is an observation.
 

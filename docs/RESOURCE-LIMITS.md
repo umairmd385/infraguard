@@ -14,6 +14,8 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | Exceptions per file | | 200 fixed | Exit 2 |
 | Exception approval document, each | | 10 MiB fixed | Exit 3 |
 | Exception lifetime (`not_after` - `not_before`) | | 90 days fixed | Exit 2 |
+| Infrastructure snapshot file | | 16 MiB fixed | ERROR `snapshot_unreadable` |
+| `infra.max_snapshot_age` | none | 720 h | SKIPPED `snapshot_stale` |
 | YAML depth | | 10 fixed | Exit 2 |
 | YAML elements per collection / total | | 1 000 / 10 000 fixed | Exit 2 |
 | Scalar length | | 4 KiB fixed | Exit 2 |
@@ -40,13 +42,13 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | HTTP response header bytes | | 64 KiB fixed | ERROR |
 | HTTP response body | not read | not read | |
 | Evidence per observation / total per run | | 8 KiB / 32 MiB fixed | Marked truncated; check ERROR if decision needs it |
-| Findings per check / per run (unaccepted) | | 200 / 2 000 fixed | Run incomplete; omitted count recorded, broken down by check and severity |
+| Findings per check and asset / per run (unaccepted) | | 200 / 2 000 fixed | Run incomplete; omitted count recorded, broken down by check and severity (`omitted.by_check`) |
 | Accepted findings per run | | 200 fixed | Bounded by the exceptions per file; counted toward no other findings limit, no evidence kept |
 | Error message | | 1 KiB fixed | Truncated |
 | Audit log per run | | 64 MiB fixed | Stop run; reserved space holds final record |
 | Serialized report | | 64 MiB fixed | Summary-only incomplete report |
 | Disk per run | | 512 MiB fixed | Stop run |
-| Minimum free disk at start | | 600 MiB fixed | Exit 1 |
+| Minimum free disk at start | | 600 MiB fixed | Exit 6 |
 | Scanner stdout; stderr (M3+) | | 32 MiB; 1 MiB fixed | Kill, ERROR |
 | Scanner scratch; memory; processes (M3+) | 256 MiB; 512 MiB; 64 | 1 GiB; 2 GiB; 256 | Kill, ERROR |
 | Provider response; pages; records (M3+) | | 8 MiB; 100; 10 000 fixed | Marked partial |

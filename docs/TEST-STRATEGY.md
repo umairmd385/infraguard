@@ -1,5 +1,10 @@
 # Test strategy
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. M1-A tests exist (M1-A-REPORT.md); later tests do not.
+Status: Accepted at M0 (2026-12-04).
+
+**Implementation status:** tests exist for the layers below and run through `make test`
+(`scripts/test.sh`) and `ci.yml`. In test code, every AT and N ID below is referenced
+except AT-11 and N38; a reference is not a recorded pass. The scanner, gitleaks and
+provider parsers have fuzz targets, run briefly so far. M1-Q has not run and no independent review is recorded.
 
 **Rule:** automated tests never contact the internet or third parties. Inject resolver,
 dialer, clock and filesystem faults; use local fixtures. Loopback test policy is
@@ -18,7 +23,7 @@ reachable only from test code; a test asserts the shipped binary blocks loopback
 "No traffic" claims use a recording dialer and resolver, plus packet capture in an
 isolated namespace at M1-Q.
 
-## Mandatory acceptance tests (M1-A portions in M1-A-REPORT.md; the rest NOT RUN)
+## Mandatory acceptance tests
 | ID | Test | Gate |
 |---|---|---|
 | AT-01 | Empty scope: no target traffic | M1-B, M1-Q |
@@ -46,7 +51,8 @@ isolated namespace at M1-Q.
 | AT-23 | UNKNOWN results cannot satisfy mandatory coverage | M1-D |
 | AT-24 | Unsupported platform or missing feature refuses | M1-A |
 
-AT-11 is gated at M2 because redirects do not exist before the HTTP check.
+AT-11 is gated at M2 because redirects do not exist before the HTTP check. The HTTP check
+exists; no test labelled AT-11 does.
 
 ## Further negative tests
 | ID | Test |

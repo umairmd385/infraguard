@@ -1,10 +1,11 @@
 # Capability matrix
-Status: Accepted at M0 (2026-12-04). Closed lists: anything not listed is rejected.
+Status: Accepted at M0 (2026-12-04). Implemented; not qualified (M1-Q). Closed lists: anything not listed is rejected.
+**No external scanner runs:** the embedded manifest is empty, so every check that needs one is SKIPPED.
 
 ## Activity x network
 | Activity | network | Grant | Control proof | Sandbox | Since |
 |---|---|---|---|---|---|
-| `passive` | `provider` | No; explicit provider consent | No | Yes for binaries | M3 |
+| `passive` | `provider` | No; explicit provider consent | No | Yes for binaries; Shodan and Censys are native | M3 |
 | `baseline` | `public` | No | No | No | M2 |
 | `baseline` | `private` | **Yes**, with CIDRs | No | No | M2 |
 | `active` | `public` | Yes | Yes (TXT, names); CIDRs by grant | Yes | M4 |
@@ -27,7 +28,13 @@ cannot be recognised and would be disclosed.
 | `email` | baseline | DNS types MX, TXT at declared and derived names, to resolver. No SMTP | resolver only |
 | `tls` | baseline | resolve; TCP; TLS handshake; no application data | 443 |
 | `http` | baseline | resolve; TCP; TLS; one `GET /` per request, body unread | 443 |
-| (control proof) | active | DNS TXT at `_infraguard.<name>` | resolver only |
+| (control proof) | active | DNS TXT at `_infraguard.<name>`; A, AAAA | resolver only |
+| `discovery` | passive | HTTPS GET to the Shodan or Censys API; subfinder, amass in the sandbox | 443 |
+| `port-scan`, `service-detection`, `vuln-check`, `web-passive` | active | Sandboxed scanner through the egress proxy | the grant's |
+| `repo-secrets` | repository | Sandboxed scanner, no network | none |
+| `aws-*`, `k8s-*`, `docker-daemon`, `host-*` | cloud, kubernetes, host | Reads an exported snapshot file | none |
+
+Baseline checks are planned for domains only; address ranges have none yet.
 
 Adding a port or method requires a document change and review.
 
@@ -37,11 +44,11 @@ Adding a port or method requires a document change and review.
 | `private-baseline` | The four baseline modules against granted CIDRs | M2 |
 | `port-scan-tcp-connect` | TCP connect to the grant's `ports` | M4 |
 | `service-detection` | Non-intrusive service identification on those ports | M4 |
-| `vuln-check-reviewed` | Hash-allowlisted templates on those ports | M4 |
-| `web-passive-scan` | ZAP passive baseline | M4 |
+| `vuln-check-reviewed` | Hash-allowlisted templates on those ports (allowlist **not implemented**: SAFETY-CONTRACT G4) | M4 |
+| `web-passive-scan` | ZAP passive baseline (**not met** by the flags in use: SAFETY-CONTRACT G4) | M4 |
 | `aws-readonly-audit` | Read-only AWS snapshot evaluation (`aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail`) | M7 |
 | `k8s-readonly-audit` | Read-only Kubernetes snapshot evaluation (`k8s-workloads`, `k8s-rbac`, `k8s-network`) | M8 |
 
 No value permits exploitation, brute force, intrusive or denial-of-service testing.
-Values do not imply each other. Active values require a non-empty `ports` list
-(no ranges larger than 1 024 ports).
+Values do not imply each other. Active values require a `ports` list of 1 to 1 024 single
+ports; ranges are not accepted.

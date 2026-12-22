@@ -189,7 +189,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/qualification/run-mutations.sh
 
-      - name: Full fuzz campaigns (all eleven targets)
+      - name: Full fuzz campaigns (all targets)
         id: fuzz
         if: ${{ !cancelled() }}
         env:

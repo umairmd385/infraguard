@@ -100,6 +100,31 @@ func Clean(s string) string {
 	return s
 }
 
+type document struct{ w io.Writer }
+
+// Document wraps w for whole documents (HTML, JSON): control, format and
+// invalid characters are replaced as Clean does, but newlines and tabs stay.
+// Each Write must hold complete runes. Secrets are redacted where findings and
+// evidence are built, not here, since pattern redaction would break documents.
+func Document(w io.Writer) io.Writer { return document{w} }
+
+func (d document) Write(p []byte) (int, error) {
+	cleaned := strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)) {
+			return ' '
+		}
+		return r
+	}, string(p))
+	n, err := io.WriteString(d.w, cleaned)
+	if err == nil && n < len(cleaned) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 // Sink writes bounded, redacted, single lines and remembers the first failure.
 type Sink struct {
 	w   io.Writer

@@ -1,5 +1,5 @@
 # Authorization and asset lifecycle
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. Activities, modules and grant values: CAPABILITY-MATRIX.
+Status: Accepted at M0 (2026-12-04). Implemented (see the end of this page); not qualified (M1-Q) and not externally reviewed. Activities, modules and grant values: CAPABILITY-MATRIX.
 
 ## Scope rules
 - Exact hostnames and CIDRs. Exclusions always win, including excluded CIDRs that an
@@ -20,8 +20,8 @@ CIDRs cannot be verified this way and rely on the grant.
 version: 1
 grants:
   - id: GR-2026-001
-    activity: active              # active | baseline (private)
-    network: public               # public | private
+    activity: active              # active | baseline (private) | cloud | kubernetes
+    network: public               # public | private | provider (cloud) | cluster (kubernetes)
     assets: [api.example.com]
     cidrs: [192.0.2.10/32]        # documentation address
     ports: [443]
@@ -37,7 +37,7 @@ grants:
     revoked: false
 ```
 - Times: RFC 3339 UTC with `Z`, whole seconds; `not_after` later than `not_before`;
-  window at most 7 days (private baseline: 90 days).
+  window at most 7 days for active, 90 days for the others.
 - Active network activity needs addresses in `cidrs`; every resolved address must fall
   inside them. A grant with names only permits no active traffic.
 - Run activity, network, assets and requested activities must all be subsets of the one
@@ -59,18 +59,21 @@ expired | revoked | excluded -> pending_review   (human action)
 ```
 Only a human edit of config or grants gives authority. Assessment is history (run ID, time, activity,
 coverage), not a state. Discovery appends `discovered` entries with source and first-seen
-under a file lock with atomic replacement (M3). A DNS change does not change state but is
+with atomic replacement, under the lock an audit holds on its report directory. A DNS change does not change state but is
 recorded; active grants still require addresses inside granted ranges.
 
-**The inventory is entirely advisory.** These states are labels for human review. No
+**The inventory is entirely advisory.** These states are labels for human review; the tool
+itself only ever writes `discovered`, and tracks no transitions. No
 authorization decision reads the inventory: an entry marked `authorized` permits nothing,
 and one marked `excluded`, `expired` or `revoked` blocks nothing. To exclude an asset, use
 `scope.exclude_domains` or `exclude_cidrs` or remove it from scope; to revoke or expire
 permission, change the grant. Both are watched during a run (ADR-0006).
 
-## Implementation at M1-B
-Only `baseline` can be authorized; active, passive, repository, cloud and Kubernetes
-authorization are not implemented. Control verification (TXT) is **not performed**.
+## Implementation
+All seven activities can be authorized. A grant is required for private baseline, active,
+cloud and Kubernetes; passive, repository and host rest on the declared scope. Control
+verification (TXT) runs once per target at the start of an active public audit, before any
+scanner; `validate` and `plan` do not perform it.
 
 **Lifecycle** (ADR-0013; replaces the earlier Snapshot and Guard pair).
 ```
@@ -80,11 +83,12 @@ authz.Open(ctx, path, clock)
   -> Run  (private content, one clock, one context, new run ID)
        Check() before each operation and before using its result
        Watch(): starts a check every second and at expiry
+       (an audit uses the guard's watcher instead: a check every 500 ms)
        ends: expired | changed | clock | cancelled | internal | parent
        ended: permits nothing, never restarts; Open again
 ```
 Permission methods consult whether the run has ended but do not re-read files: call
-`Check`. `ScopePermitsDestination` is not the full destination policy (netguard, M1-C).
+`Check`. `ScopePermitsDestination` applies exclusions, the destination policy and the grant.
 Offline `validate` and `plan` describe one point in time. In-process code is not a
 security boundary (ADR-0011).
 
@@ -94,6 +98,6 @@ document missing or altered): exit 3. One grant is considered, never merged; eac
 must lie inside one grant CIDR; every scope domain must be listed.
 
 **Grant fields.** `not_before` and `not_after`: `YYYY-MM-DDTHH:MM:SSZ`, quoted or not.
-`cidrs` required; `assets` may be empty. `ports` forbidden for baseline, a list of integers
-for active. `verification_token` only for active public. Example:
+`cidrs` required and `assets` may be empty for baseline and active; cloud and Kubernetes
+need `assets` and no `cidrs`. `ports` only for active, a list of 1 to 1024 integers. `verification_token` only for active public. Example:
 [configs/private-baseline](../configs/private-baseline/).

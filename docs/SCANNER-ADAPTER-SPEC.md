@@ -1,5 +1,16 @@
 # Scanner adapter specification
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. Boundary and qualification: ADR-0003. **No external program
+**Implementation status:** adapters exist (`internal/passive`, `internal/active`,
+`internal/repo`, `internal/sandbox`), but `internal/sandbox/manifest.json` is empty, so no
+external scanner runs. Native Shodan and Censys clients do not need a binary. No
+qualification run or independent review is recorded. **Not met in code**, to be fixed
+before any manifest entry is added:
+- Preflight has no canary.
+- Nuclei: no hash-allowlisted templates, and no flags excluding code or headless templates.
+- ZAP is invoked with `-quickurl`, which is not a passive baseline (it includes an active scan).
+- Gitleaks is run without options that ignore the repository's own `.gitleaks.toml` or
+  `.gitleaksignore`.
+
+Status: Accepted at M0 (2026-12-04). Boundary and qualification: ADR-0003. **No external program
 runs before its sandbox class is qualified (M3-S offline and passive; M4-S active).**
 
 ## Contract

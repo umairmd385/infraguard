@@ -1,5 +1,21 @@
 # Roadmap and gates
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation.
+Status: Accepted at M0 (2026-12-04).
+
+**Where the code stands** (presence of code, not acceptance):
+
+| Gate | State |
+|---|---|
+| M1-A to M1-E | Implemented |
+| M1-Q | **Not run** (`docs/M1-Q-QUALIFICATION-CHECKLIST.md`) |
+| M2 | Implemented and wired; AT-11 not found in tests; the M1-Q preview gate is not met |
+| M3-S, M4-S | Sandbox and qualification tests exist and are wired into the CLI |
+| M3, M4 | Adapters exist; external scanners do not run (empty manifest) |
+| M5, M6 | HTML report, `correlate`, `diff`, `history` implemented |
+| M7-M9 | Offline snapshot evaluators only; no live collection by the binary |
+| M10 | `sbom`, `anchor` and signing code exist; release qualification and external review not done |
+
+No independent review is recorded for any gate from M3-S on, so the rule below that each
+gate is reviewed before the next starts is **not met**.
 
 ## M1 split
 Order: **A, B, E, C, D, Q.** E comes before C because netguard must not send traffic

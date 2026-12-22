@@ -14,6 +14,10 @@ That runs `scripts/test.sh`, the same entrypoint CI uses. Do not use `go test ./
 
 A missing prerequisite ends with `BLOCKED` (exit 3); an unexpected skip with `INCOMPLETE` (exit 5). Neither is a pass.
 
+`make test` includes the collector tests; `python3 scripts/infra/test_collectors.py` runs them alone.
+After changing commands or flags, regenerate the reference with
+`go run ./tools/clidoc -out docs/CLI-REFERENCE.md`.
+
 ## Other entrypoints
 | Command | What |
 |---|---|

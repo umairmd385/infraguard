@@ -1,6 +1,10 @@
 # Requirements to controls to tests
-Status: Accepted at M0 (2026-12-04). M1-A results are in M1-A-REPORT.md; all other tests are NOT RUN. Test IDs: TEST-STRATEGY. `U:`, `I:`, `S:`, `C:`
+Status: Accepted at M0 (2026-12-04). Test IDs: TEST-STRATEGY. `U:`, `I:`, `S:`, `C:`
 are unit, integration, sandbox and CLI tests to be written at the named gate.
+
+**Implementation status:** named tests in the M1 tables below exist in the code; that is not
+a record that they passed. M2 and later work is not traced test by test. AT-11 (S06) and
+N38 are not found in test code. M1-Q has not run.
 
 ## Safety requirements
 | Req | Control | Tests | Gate |
@@ -102,14 +106,14 @@ are unit, integration, sandbox and CLI tests to be written at the named gate.
 ## M1-B
 | Requirement | Code | Tests |
 |---|---|---|
-| S01, AT-01 | `authz.Authorize`, `Snapshot` | `TestAuthorizationRefusals`, `TestZeroAndNilSnapshotsDenyEverything` |
+| S01, AT-01 | `authz.Authorize`, `Snapshot` | `TestAuthorizationRefusals`, `TestZeroAndNilRunsDenyEverything` |
 | S02, exact matching | `Snapshot.AllowsName` | `TestScopeIsExactAndExclusionsWin`, `FuzzAllowsName` |
 | Exclusion precedence | `authorize.go`, `snapshot.go` | `TestAuthorizeAppliesExclusionsItself`, `TestScopeIsExactAndExclusionsWin` |
 | S14, AT-04 | snapshot-only targets | `TestScopeIsExactAndExclusionsWin`, `TestPlanCoversScopeAndNothingElse`, `TestSnapshotCannotBeMutated` |
 | Grant schema | `config.ParseGrants` | `TestParseGrants*`, `TestGrantExampleAndFixtures`, `FuzzParseGrants` |
 | AT-02 | window, revocation | `TestAuthorizationRefusals`, `TestExpiryBoundary`, `TestBoundaryStartIsValid` |
 | AT-03 (M1-B part), N21 | `Guard` | `TestAnyFileChangeCancels`, `TestExpiryInterruptsWithoutACheck`, `TestWatch*` |
-| N22 | clock abstraction | `TestClockRollbackCancels`, `TestSmallRollbackCannotExtendExpiry`, `TestForwardJumpAndBeforeStartCancel` |
+| N22 | clock abstraction | `TestClockRollbackCancels`, `TestSmallRollbackCannotExtendExpiry`, `TestForwardJumpCancels` |
 | N36 | no inventory input | `TestInventoryHasNoEffect` |
 | Isolation | per-run guard | `TestConcurrentRunsDoNotShareAuthorization` |
 | Cancellation interface | `Guard.Cancel`, parent context | `TestCancelInterfaces`, `TestCancelledGuardStaysCancelled` |
@@ -117,8 +121,7 @@ are unit, integration, sandbox and CLI tests to be written at the named gate.
 | ADR-0012 on grants and documents | `safefile` reuse | `TestAuthorizationRefusals` (unsafe, symlink, untrusted directory) |
 
 ## M1-B-R1 findings
-The M1-B table above names `Snapshot` and `Guard`; both are now `authz.Run`, and the
-`TestZeroAndNilSnapshots...` test is `TestZeroAndNilRunsDenyEverything`.
+The M1-B table above names `Snapshot` and `Guard`; both are now `authz.Run`.
 | Finding | Tests |
 |---|---|
 | M1B-B01 | `TestNoExportedFunctionAcceptsAConfiguration`, `TestSnapshotCannotBeMutated`, `TestSettingsShareNoMemory` |

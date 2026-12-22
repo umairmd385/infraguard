@@ -31,7 +31,7 @@ Attackers (increasingly assisted by automation and AI) chain minor misconfigurat
 | Challenge with standalone tools | How InfraGuard handles it |
 |---|---|
 | Scope enforcement differs per scanner | Centralized scope canonicalisation and immutable per-run authorization snapshot |
-| External tools share host network & filesystem | Guarded native `netguard` layer + Linux namespace sandboxes & active egress proxy |
+| External tools share host network & filesystem | Guarded native `netguard` layer; Linux namespace sandbox and egress proxies for external scanners (none enabled in this build) |
 | Silent partial failures look like "0 findings" | Explicit execution & coverage states (`complete`/`incomplete`, exit codes `4` and `7`) |
 | Flat lists hide multi-hop escalation risk | Per-asset playbooks (`report`) and cross-layer attack-path chokepoints (`correlate`) |
 | Plain log files can be altered after a run | Hash-chained `audit.jsonl` verified with external `ig-anchor-1` receipts (`anchor`) |
@@ -66,9 +66,9 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 2. **Verify authorization before touching anything:** Build an immutable authorization snapshot (`infraguard plan`). Private, active, cloud, and Kubernetes assessments require time-bounded grants matching approval document SHA-256 digests (`active` public scopes also require live DNS TXT control proof).
 3. **Run within enforced boundaries (`infraguard audit`):**
    - Native edge checks (`dns`, `email`, `tls`, `http`) pass through `netguard` (pinned DNS, destination IP policy, rate budgets).
-   - External tools (`subfinder`, `amass`, `shodan`, `censys`, `nmap`, `httpx`, `nuclei`, `gitleaks`) execute inside digest-verified Linux namespace sandboxes and rate-limited egress proxies.
-   - Cloud, Kubernetes, and host modules evaluate read-only JSON snapshots under published least-privilege IAM/RBAC/host profiles and optional `max_snapshot_age` freshness limits (`SKIPPED snapshot_stale` or `connector_unavailable` otherwise).
-4. **Capture narrow, tamper-evident records:** Persist only allowlisted, secret-redacted evidence fields into `0700` `ext4` storage alongside `audit.jsonl`, schema-verified `report.json`, and optional `report.html`.
+   - External tools (`subfinder`, `amass`, `nmap`, `httpx`, `nuclei`, `zap`, `gitleaks`) are designed to run inside digest-verified Linux namespace sandboxes. **None runs in this build:** the scanner manifest is empty, so their checks are not run. `shodan` and `censys` are API calls through `netguard`, not external tools.
+   - Cloud, Kubernetes, and host modules evaluate read-only JSON snapshots under published least-privilege IAM/RBAC/host profiles and optional `max_snapshot_age` freshness limits (`SKIPPED snapshot_stale` or `connector_unavailable` when there is no snapshot file). A snapshot that is incomplete or names another target does not pass.
+4. **Capture narrow, tamper-evident records:** Persist only allowlisted, secret-redacted evidence fields into `0700` `ext4` storage alongside `audit.jsonl`, schema-verified (schema 1.4) `report.json`, and optional `report.html`.
 5. **Triage & prioritize fixes (`report` & `correlate`):**
    - `infraguard report` sequences per-asset remediation steps by dependency order (e.g. TLS before strict HSTS; SPF/DKIM before DMARC `reject`).
    - `infraguard correlate` links multiple reports across external, secrets, cloud, cluster, and host layers to rank multi-hop attack chains and chokepoint fixes while flagging indirect prompt-injection text.
@@ -79,12 +79,12 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 | Domain | Activity / Network | Modules / Checks | Execution Model |
 |---|---|---|---|
 | **Baseline external & private posture** | `baseline` (`public`, `private`) | `dns` (`resolution`, `zone`, `caa`, `dnssec`), `email` (`mx`, `spf`, `dmarc`, `dkim`), `tls` (`certificate`, `protocols`), `http` (`response`) | Native Go via `netguard` |
-| **Passive asset discovery** | `passive` (`provider`) | `discovery` (`shodan`, `censys`, `subfinder`, `amass`), persistent `inventory` | `netguard.ProviderGet` + sandbox; special-use suffixes blocked |
-| **Active network & web exposure** | `active` (`public`, `private`) | `port-scan`, `service-detection`, `vuln-check`, `web-passive` | Constrained active egress proxy, grant port list, DNS TXT control proof on public scopes |
-| **Repository secrets** | `repository` (`offline`) | `repo-secrets` | Read-only bind-mounted offline sandbox; no network |
+| **Passive asset discovery** | `passive` (`provider`) | `discovery` (`shodan`, `censys`; `subfinder` and `amass` **not yet usable**), persistent `inventory` | `netguard.ProviderGet` with an API key; special-use suffixes blocked |
+| **Active network & web exposure** (**not yet usable**) | `active` (`public`, `private`) | `port-scan`, `service-detection`, `vuln-check`, `web-passive` | Designed for a sandbox behind a constrained egress proxy with grant port list and DNS TXT control proof; no scanner is enabled |
+| **Repository secrets** (**not yet usable**) | `repository` (`offline`) | `repo-secrets` | Designed for a read-only offline sandbox; no scanner is enabled |
 | **AWS posture** | `cloud` (`provider`) | `aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published least-privilege IAM policy; detects root/wildcard/PassRole escalation, IMDSv1, open admin & AI/vector ports (`11434`, `8000`, `6333`, `8888`, etc.) |
 | **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published `get`/`list` ClusterRole; checks privileged pods, `hostPath`, SA tokens, writable rootfs, RBAC, NetworkPolicies, and exposed AI ports |
-| **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot ([collect-snapshots.sh](scripts/infra/collect-snapshots.sh)) + read-only host path allowlist & freshness enforcement |
+| **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot ([collectors](#snapshot-collectors)) + read-only host path allowlist & freshness enforcement |
 | **Correlation, reporting & history** | Offline | `report` (HTML playbooks), `correlate` (cross-layer attack chains & chokepoints), `diff`, `history` | Reads verified reports and immutable ledgers only; flags indirect prompt-injection strings |
 | **Supply chain & release** | Offline | `sbom` (CycloneDX 1.5 + OSI license policy), `anchor` (`ig-anchor-1`), Ed25519 detached signatures | Go stdlib cryptography only; zero bundled cloud SDKs |
 
@@ -97,7 +97,7 @@ flowchart TD
     B -->|missing or invalid| R[Refuse Execution]
     C --> D[Execution Supervisor]
     D --> E[Guarded Native Checks<br/>netguard: DNS / Email / TLS / HTTP]
-    D --> F[Isolated Sandbox & Active Egress<br/>Passive / Active / Repo Adapters]
+    D --> F[Provider APIs and Sandboxed Adapters<br/>Passive / Active / Repo; no scanner enabled yet]
     D --> G[Offline Infra & Least-Privilege Evaluators<br/>AWS / Kubernetes / Host Snapshots]
     E --> H[(Hardened Run Store<br/>audit.jsonl + report.json + report.html)]
     F --> H
@@ -154,30 +154,53 @@ bash scripts/install.sh
 
 ## Quick start
 
-1. Create a private `0700` configuration directory and copy a starter configuration (`0600`, no symlinks or group/world write bits in any parent directory; if `$HOME/.config` is `0775` under umask `0002`, use `$HOME/infraguard-config` or run `chmod go-w "$HOME/.config"`):
+Check the machine you are on, with no configuration to write:
 
-   ```bash
-   mkdir -p -m 0700 "$HOME/infraguard-config"
-   install -m 0600 configs/example.yaml "$HOME/infraguard-config/example.yaml"
-   ```
+```bash
+infraguard init
+~/infraguard-workspace/run.sh
+```
 
-2. Verify host compatibility, configuration, and execution plan:
+`init` works offline. It creates a private workspace (default `~/infraguard-workspace`), writes the configuration, copies in the read-only collectors and writes `run.sh`, which collects fresh snapshots and audits them. It never overwrites a file. The report paths are printed at the end of the run.
 
-   ```bash
-   infraguard doctor
-   infraguard validate --config "$HOME/infraguard-config/example.yaml"
-   infraguard plan --config "$HOME/infraguard-config/example.yaml"
-   ```
+Add other targets in the same command, using an empty `--dir`:
 
-3. Run an assessment, correlate findings, render HTML, and inspect posture changes over time:
+```bash
+infraguard init --dir ~/ig-web --domain example.com,api.example.com
+```
 
-   ```bash
-   infraguard audit --config "$HOME/infraguard-config/example.yaml"
-   infraguard report --input ./reports/<run_id>/report.json --format html > report.html
-   infraguard correlate --reports ./reports/<edge_id>/report.json,./reports/<aws_id>/report.json
-   infraguard diff --previous ./reports/<old_id>/report.json --current ./reports/<new_id>/report.json --format html > diff.html
-   infraguard history --dir ./reports
-   ```
+```bash
+infraguard init --dir ~/ig-prod --cluster my-cluster --account 123456789012 \
+  --approval-document ./ticket.pdf --approved-by "Name, role" --reference CHG-1 --valid-days 30
+```
+
+Cluster and account checks need an approval you already have. InfraGuard records it in `grants.yaml` and does not write one for you. `run.sh` needs `python3`, plus `kubectl` or `aws` for those targets. Put only host names you own or are authorized to assess in `--domain`.
+
+To look at the results:
+
+```bash
+infraguard report --input ./reports/<profile>/<run_id>/report.json --format html > report.html
+infraguard diff --previous <old>/report.json --current <new>/report.json
+infraguard history --dir ./reports/<profile>
+```
+
+To write configuration by hand instead, start from [configs/example.yaml](configs/example.yaml) and [CONFIG-SPECIFICATION.md](docs/CONFIG-SPECIFICATION.md), then run `infraguard validate` and `infraguard plan`.
+
+## Snapshot collectors
+
+`cloud`, `kubernetes` and `host` runs read a JSON file named by `infra.snapshot_file`. These scripts write it with your own credentials, using read operations only. The argument is the output file.
+
+| Script | Needs | Environment |
+|---|---|---|
+| [collect-aws.sh](scripts/infra/collect-aws.sh) | `aws`, `python3` | `AWS_REGION` or `AWS_DEFAULT_REGION` (global calls), `INFRAGUARD_AWS_REGIONS` (comma list; narrows the regions read) |
+| [collect-k8s.sh](scripts/infra/collect-k8s.sh) | `kubectl`, `python3` | `INFRAGUARD_CLUSTER`: the name in `scope.clusters` |
+| [collect-snapshots.sh](scripts/infra/collect-snapshots.sh) (host) | `python3`; `docker`, `sshd` where present | `INFRAGUARD_HOST`: the name in `scope.hosts`; `INFRAGUARD_HOST_ROOT` (path prefix for a mounted host filesystem) |
+
+```bash
+INFRAGUARD_CLUSTER=stage-cluster bash scripts/infra/collect-k8s.sh k8s-snapshot.json
+```
+
+A section that cannot be read gives `UNKNOWN snapshot_incomplete`, not `PASS` (see [limits](docs/LIMITATIONS.md#assessment--protocol-coverage)).
 
 ## CLI commands
 
@@ -185,6 +208,7 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 
 | Command | Purpose |
 |---|---|
+| `init [--dir DIR] [targets]` | Create a workspace with configuration, grants for your approval, collectors and `run.sh`, offline |
 | `validate --config FILE` | Validate YAML schema, scope, grants, and approval SHA-256 offline |
 | `plan --config FILE` | Print effective settings, target scope, checks, coverage set, and blockers |
 | `audit --config FILE [--no-exceptions]` | Execute authorized checks under guardrails and write tamper-evident JSON/HTML reports |
@@ -194,7 +218,7 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 | `history --dir DIR` | Inspect and list verified run directories chronologically |
 | `sbom` | Emit a verified CycloneDX 1.5 JSON SBOM and enforce the OSI license allowlist |
 | `anchor --dir DIR --run ID` | Export or `--verify` an external `ig-anchor-1` audit-ledger/report anchor receipt |
-| `doctor` | Check Linux kernel/filesystem readiness and declared binary digests |
+| `doctor` | Check Linux kernel and platform readiness (it does not hash scanner binaries) |
 | `version` / `help` | Print build/schema metadata or command help |
 
 ### Exit codes
@@ -225,7 +249,8 @@ A known finding can be accepted for up to 90 days, with a named approval and its
 See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full technical list:
 
 - **Offline cloud/Kubernetes snapshots:** InfraGuard evaluates exported JSON posture snapshots without bundling live cloud/Kubernetes client SDKs (`connector_unavailable` is reported when no snapshot file is supplied).
-- **Host & sandbox requirements:** Durable `audit` storage requires Linux 5.6+ on `ext2`/`ext3`/`ext4`; external scanner adapters require the declared external tools to be installed and digest-verified in `doctor`.
+- **External scanners:** `subfinder`, `amass`, the active modules and `repo-secrets` are not yet usable; no scanner binary is enabled in this build.
+- **Host requirements:** Durable `audit` storage requires Linux 5.6+ on `ext2`/`ext3`/`ext4`.
 - **Independent review:** Full external security review and signed tag publication remain pending before a formal `v1.0` production release; assessment output reflects configured scope and coverage rather than certifying security.
 
 ## Security vulnerability reporting

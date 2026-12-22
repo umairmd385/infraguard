@@ -1,6 +1,6 @@
 # M3-S External Scanner Sandbox Design
 
-**Status:** M3-S foundation implemented in isolation (`internal/sandbox`, unlinked from `cmd/infraguard` pending Linux qualification and independent review).
+**Status:** implemented (`internal/sandbox`) and linked into `cmd/infraguard` and `internal/cli`. The wiring gate in section 3 is **not met**: no qualification run or independent review is recorded. `manifest.json` is empty, so no external binary runs.
 
 ## 1. Chosen Mechanism (ADR-0003)
 
@@ -25,6 +25,6 @@ InfraGuard selects **rootless Linux namespaces + `pivot_root` + `PR_SET_NO_NEW_P
 
 ## 3. Qualification & Integration Gate
 
-- `internal/sandbox` is intentionally **not imported** by `cmd/infraguard` or `internal/cli` during M3-S, keeping `TestShippedBinaryNetworksOnlyThroughNetguard` (`no os/exec in shipped command`) passing.
-- Wiring `internal/sandbox` into `cmd/infraguard` for external passive adapters (`M3`) requires green execution of `qualify_linux_test.go` on `linux/amd64` and `linux/arm64` plus independent security review per [DEVELOPMENT-ROADMAP](DEVELOPMENT-ROADMAP.md).
-- **Known limitation (M3-S):** Without root or delegated systemd/cgroup v2 controllers (`pids.max`), live concurrent fork-count ceilings (`Limits.Procs`) are not bounded via `RLIMIT_NPROC` inside single-UID rootless namespaces because Linux `RLIMIT_NPROC` counts all threads across the real host UID; `CLONE_NEWPID` + `RLIMIT_CPU` + `RLIMIT_DATA` + process-group `SIGKILL` bound process lifetime and clean teardown instead. External passive provider network access stays in Go (`netguard`) per [SCANNER-ADAPTER-SPEC](SCANNER-ADAPTER-SPEC.md); any future passive binary requiring direct provider egress must add a `netguard`-backed local forwarder before execution.
+- Rule during M3-S: `internal/sandbox` is **not imported** by `cmd/infraguard` or `internal/cli` (no longer true). The shipped command must still import no `os/exec` (`TestShippedBinaryNetworksOnlyThroughNetguard`).
+- **Not met:** wiring `internal/sandbox` into `cmd/infraguard` for external passive adapters (`M3`) requires green execution of `qualify_linux_test.go` on `linux/amd64` and `linux/arm64` plus independent security review per [DEVELOPMENT-ROADMAP](DEVELOPMENT-ROADMAP.md).
+- **Known limitation (M3-S):** Without root or delegated systemd/cgroup v2 controllers (`pids.max`), live concurrent fork-count ceilings (`Limits.Procs`) are not bounded via `RLIMIT_NPROC` inside single-UID rootless namespaces because Linux `RLIMIT_NPROC` counts all threads across the real host UID; `CLONE_NEWPID` + `RLIMIT_CPU` + `RLIMIT_DATA` + process-group `SIGKILL` bound process lifetime and clean teardown instead. External passive provider network access stays in Go (`netguard`) per [SCANNER-ADAPTER-SPEC](SCANNER-ADAPTER-SPEC.md); any future passive binary requiring direct provider egress must add a `netguard`-backed local forwarder before execution (such a forwarder now exists: `internal/netguard/provider_egress.go`).

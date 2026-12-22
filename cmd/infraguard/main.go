@@ -30,6 +30,12 @@ func main() {
 			signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 			return c, func() { signal.Stop(c) }
 		},
-		Exit: os.Exit,
+		Exit:       os.Exit,
+		Hostname:   os.Hostname,
+		Executable: os.Executable,
+		HasDocker: func() bool {
+			_, err := os.Stat("/var/run/docker.sock")
+			return err == nil
+		},
 	}))
 }

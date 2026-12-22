@@ -75,8 +75,5 @@ case ":$PATH:" in
   echo "Add $BINDIR to PATH first (export PATH=\"$BINDIR:\$PATH\"), then start with:"
   ;;
 esac
-if [ -f "$CONFIG_DIR/example.yaml" ]; then
-  echo "  infraguard validate --config \"$CONFIG_DIR/example.yaml\""
-else
-  echo "  infraguard doctor"
-fi
+echo "  infraguard init"
+echo "  ~/infraguard-workspace/run.sh"

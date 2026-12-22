@@ -130,12 +130,13 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-hostpath-mount:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "Workload " + label + " mounts node hostPath volumes",
-					Impact:       "Writable or sensitive hostPath mounts allow node filesystem tampering and kubelet credential theft.",
-					Verification: "kubectl get pods -n " + w.Namespace + " -o jsonpath='{.items[*].spec.volumes[*].hostPath}'",
+					Title:  "Workload " + label + " mounts node hostPath volumes",
+					Impact: "Writable or sensitive hostPath mounts allow node filesystem tampering and kubelet credential theft.",
+					Verification: verification("Inspect spec.volumes[*].hostPath on pods in the namespace named above.",
+						"kubectl get pods -n "+w.Namespace+" -o jsonpath='{.items[*].spec.volumes[*].hostPath}'", w.Namespace),
 					Remediation: findings.Remediation{
 						General:          "Remove hostPath volumes and enforce Pod Security Restricted baseline.",
-						PlatformSpecific: []string{"kubectl label ns " + w.Namespace + " pod-security.kubernetes.io/enforce=restricted"},
+						PlatformSpecific: command("kubectl label ns "+w.Namespace+" pod-security.kubernetes.io/enforce=restricted", w.Namespace),
 					},
 				}); err == nil {
 					mf = append(mf, f)

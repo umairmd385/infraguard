@@ -1,5 +1,6 @@
 # ADR-0013: One run object that loads its own configuration
 Status: Accepted by the owner 2026-12-04. Resolves M1B-B01, B02, H01. Amends ADR-0006.
+Note (2026-12-22): during an audit the guard's own watcher starts a check every 500 ms; `Run.Watch` is not used by the shipped commands.
 
 **Decision.**
 - `authz.Open(ctx, path, clock)` is the only way to obtain authorization. It reads and

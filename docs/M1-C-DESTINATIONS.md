@@ -26,7 +26,7 @@ The last means an IPv6-only host relying on NAT64 cannot reach IPv4-only targets
 | `100.100.100.200` | Alibaba metadata | [Alibaba](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata) |
 | `169.254.170.2` | ECS task endpoint | **Not confirmed**: the page read gives no literal address. Keep blocked |
 | `fd00:ec2::23` | EKS Pod Identity, IPv6 | **Not confirmed**: not on the page read. Keep blocked |
-| **`fd00:c1::a9fe:a9fe`** | **Oracle metadata, IPv6-only** | Oracle page above. **Not currently blocked** |
+| **`fd00:c1::a9fe:a9fe`** | **Oracle metadata, IPv6-only** | Oracle page above. Not blocked when checked; blocked since D-1 |
 
 ## Approved changes
 Correction to D-4: `authz` already refused transition forms for targets; step 1 keeps that

@@ -2,7 +2,8 @@
 
 Enforced by `tools/boundarycheck` (`checks.go`), which `scripts/release/verify-boundary.sh`
 runs and `ci.yml` and `qualify.yml` run through it. The lists in `capabilities()` are the
-rule; this page explains them. Anything not listed is refused. No check exists yet.
+rule; this page explains them. Anything not listed is refused. The check packages are
+`internal/checks/{dns,email,tls,http}`.
 
 ## Namespace
 Native checks live under `internal/checks/`. Every directory there holding source is a
@@ -32,7 +33,8 @@ What the pure standard packages import internally is not examined: that is an ap
 A check never names `netguard.Guard`. It declares an interface with the methods it needs
 from `Query`, `Addresses`, `Resolve`, `Handshake`, `HandshakeAt`, `Get`, and is given the guard as
 that. No interface in the closure may declare `AddEvidence`, `Close`, `Ended`, `Issue`,
-`Population`, `Publish`, `Release` or `Resolver`, so none can be reached by type assertion. A test fails
+`Population`, `ProviderGet`, `Publish`, `RecordExceptions`, `Release`, `Resolver` or
+`VerifyControl`, so none can be reached by type assertion. A test fails
 if the guard gains a method that is on neither list.
 
 ## Placement (P8)
@@ -74,12 +76,13 @@ dependency, a changed toolchain or build, or someone who edits the lists.
 - `go.mod` replacements, `vendor` and the sources of approved external dependencies are
   review matters for M1-Q (IG-M2-P7-L01).
 - Test files are not examined.
-- A check cannot use `crypto/tls` version constants; M2-C needs the numbers or guard constants.
+- A check cannot use `crypto/tls` version constants; checks use numbers or guard constants.
 
 ## Delegation (IG-M2-P8-L03, open)
 Package names, concrete types and imports do not show that a check hands a capability
 to something outside the boundary through a function value, an interface value or a
-goroutine. For each check, before registration, the independent implementation review
+goroutine. **Not met:** the checks are registered (`internal/cli/wire.go`) and no record of
+this review is in the repository. The rule stands: for each check, before registration, the independent implementation review
 lists every such value that crosses the check's edge (in either direction), what it can
 reach, and shows that none carries guard capability or the check's verdict. The checker
 cannot do this, and no check may be called reviewed because it passes the checker.

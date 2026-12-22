@@ -1,25 +1,30 @@
 # CLI specification
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. None of these commands exist yet.
+Status: Accepted at M0 (2026-12-04). These commands are implemented; the generated flag reference is [CLI-REFERENCE.md](CLI-REFERENCE.md). Gaps are marked **not met**.
 
 | Command | Does | Network | Since |
 |---|---|---|---|
+| `init [--dir D] [--domain N] [--cluster C] [--account A] [--host H]` | Create a workspace offline: configuration, grants from a supplied approval, collectors, `run.sh`; never overwrites | None | Post-M10 |
 | `validate --config F` | Parse; check scope, grant, document digest | None (control proof is not checked) | M1-A, grants M1-B |
 | `plan --config F` | Effective config, targets, checks, mandatory set, limits, blockers | None | M1-B |
 | `version` | Print version and build information | None | M1-A |
-| `doctor` | Platform features; hashes of declared dependencies | None | M1-A, M3-S |
-| `audit --config F [--activity A] [--no-exceptions]` | Run; repository scanning is `activity: repository`; `--no-exceptions` applies no finding exceptions but still validates them | Yes | M1-D, checks M2 |
+| `doctor` | Platform features; hashes of declared dependencies (hashing **not met**, below) | None | M1-A, M3-S |
+| `audit --config F [--no-exceptions]` | Run; repository scanning is `activity: repository`; `--no-exceptions` applies no finding exceptions but still validates them | Yes | M1-D, checks M2 |
 | `report --input R --format html` | Render | None | M5 |
 | `correlate --reports R1[,R2...] [--format text\|json]` | Synthesize cross-layer attack chains, chokepoints, and injection warnings | None | Post-M10 |
 | `diff --previous A --current B` | Compare | None | M6 |
 | `history --dir D [--format text\|json]` | Inspect verified run directories chronologically | None | M6 |
 | `sbom` | Emit CycloneDX 1.5 JSON SBOM and enforce OSI license allowlist | None | M10 |
 | `anchor --dir D --run ID [--verify F]` | Export or verify external `ig-anchor-1` audit-ledger/report anchor | None | M10 |
+| `help [COMMAND]` | Show usage | None | M1-A |
 
 The earlier `secrets` command is removed: a repository path must come from config.
 
 `doctor` verifies a binary's digest before anything else and never executes an
 unverified one. Version queries run only inside a qualified sandbox; before M3-S it
 only hashes.
+
+**Not met:** `doctor` declares no external dependencies and hashes nothing. A scanner's
+digest is checked only when an adapter looks it up, and no scanner is enabled in this build.
 
 ## Exit codes
 | Code | Meaning |
@@ -55,12 +60,11 @@ immediately, leaving no `report.json`.
 Fatal runtime errors cannot be recovered and may still exit 2, so CI must also require
 `report.json`. `go run` does not preserve exit codes; test the built binary.
 
-**M1-B.** `validate` and `plan` verify grants offline and print what was not verified:
-domain control, destination addresses, resolver, reachability. `plan` lists planned check
-names; none is implemented before M2. Neither resolves a name.
+`validate` and `plan` verify grants offline and print what was not verified:
+domain control, destination addresses, resolver, reachability. Neither resolves a name.
 
 Stdout carries requested output; diagnostics go to stderr; both pass through redaction.
 
-**M1-D.** `audit --config F` exists. `--activity` is not accepted (owner decision D-3). No
-check is implemented, so it sends nothing and ends with exit 4. A report directory that
-storage refuses is exit 6 (D-4); `validate` says it was not checked.
+`--activity` is not accepted (owner decision D-3). A report directory that storage
+refuses is exit 6 (D-4); `validate` says it was not checked. External scanners do not run in
+this build ([LIMITATIONS.md](LIMITATIONS.md)).

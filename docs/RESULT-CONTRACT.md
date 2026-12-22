@@ -4,6 +4,12 @@ Four things are separate: a finding's severity; the check's state; whether the a
 procedure **completed**; and whether every **endpoint** was covered.
 
 ## Who decides
+This section and the outcome table describe the supervisor, which runs the native `dns`,
+`email`, `tls` and `http` checks. The `passive`, `active`, `repository`, `cloud`,
+`kubernetes` and `host` activities set check state and completeness themselves and do not
+pass through it (**not met** for those activities). An offline snapshot module records one
+`observed` member for the snapshot, or `UNKNOWN snapshot_incomplete`.
+
 The check reports a state, findings and what became of each member of its scope. The
 **supervisor** decides completeness, from:
 1. the expected scope, supplied by `Supervisor.Expect`, never by the check;
@@ -25,8 +31,8 @@ only if `Verified` holds it; otherwise `reported`, which completes nothing. A ch
 decided entirely from validated local inputs can be verified by whoever validated them.
 Since P11 the guard's own evidence (`Handle.Observed`, `docs/RESOLUTION-OBSERVATION.md`)
 verifies a member it saw complete, and `Scope.PopulationKnown` and
-`Scope.NotApplicableBasis` carry population and absence evidence. No build supplies a
-scope (`audit` gives none), so nothing in a shipped run is conclusive.
+`Scope.NotApplicableBasis` carry population and absence evidence. `audit` supplies the
+scopes of the native checks (`internal/cli/wire.go`).
 
 ## Scope
 `Expected` members of the procedure; `Untested` members that exist but are left out under
@@ -111,8 +117,8 @@ hard-deadline results stay rejected, and the end of the run takes precedence ove
 it. IG-M2-P9-M01 therefore stays open: the stronger guarantee needs findings that carry
 the time or the evidence they rest on. No callback or background submission exists.
 
-## What wiring must still supply (before any native check is registered)
-`Expect` must build `Expected` from guard evidence members, `PopulationKnown` from
+## What the wiring supplies
+`ExpectWithGuard` (`internal/cli/wire.go`) is to build `Expected` from guard evidence members, `PopulationKnown` from
 `Guard.Population`, and `NotApplicableBasis` from the members that justify an absence.
 The supervisor cannot verify that it did. See `docs/RESOLUTION-OBSERVATION.md`.
 

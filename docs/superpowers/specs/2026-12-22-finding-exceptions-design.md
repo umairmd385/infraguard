@@ -1,6 +1,6 @@
 # Expiring finding exceptions: design
 
-Status: approved 2026-12-22; implemented (report schema 1.4). Plan: ../plans/2026-12-22-finding-exceptions.md
+Status: approved 2026-12-22; implemented (report schema 1.4).
 
 ## Intent
 

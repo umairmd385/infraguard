@@ -43,6 +43,16 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 		return ExitUnmet
 	}
 
+	// Refuse before anything is created: publication relies on every one of these.
+	if probes := platform.Probe(env.System); !platform.Passed(probes) {
+		for _, r := range probes {
+			if !r.OK {
+				diag.Line("refusing to audit: %s: %s", r.Name, r.Detail)
+			}
+		}
+		return ExitUnmet
+	}
+
 	assessment := netguard.Begin(run, settings.Assessment.RunTimeout)
 	ctx, cancel := assessment.Context(), assessment.Cancel
 	defer cancel()

@@ -1,5 +1,5 @@
 # Safety contract
-Status: Accepted at M0 (2026-12-04); not yet verified by implementation. These rules cannot be relaxed by configuration or flags.
+Status: Accepted at M0 (2026-12-04). Implemented except for the gaps listed below; not qualified (M1-Q) and not externally reviewed. These rules cannot be relaxed by configuration or flags.
 Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
 
 ## Requirements
@@ -10,7 +10,7 @@ Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
 | S03 | Rebinding protection | Resolve, validate all, pin, dial IP, re-check at dial | M1-C |
 | S04 | Block private, loopback, link-local, metadata | Destination policy below | M1-C |
 | S05 | IPv4 and IPv6 validation | `net/netip`; unmap first | M1-C |
-| S06 | Redirect validation | Not followed by default. If enabled: each hop is authorized again; same port and https only; max 3 | M2 |
+| S06 | Redirect validation | Not followed; `follow_redirects: true` is refused in this build. If ever enabled: each hop is authorized again; same port and https only; max 3 | M2 |
 | S07 | Global and per-target rate limits | Separate DNS, TCP and HTTP budgets | M1-C |
 | S08 | Timeouts, cancellation | `context` everywhere; sockets closed on cancel | M1-D |
 | S09 | No shell execution | argv arrays; verified absolute path; import and lint checks | M1-A |
@@ -27,6 +27,18 @@ Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
 | S20 | Explicit completion | ADR-0008 | M1-D |
 
 No silent fallback: if a control cannot be established, refuse.
+
+**Rules not met by the code (2026-12-22).** The rules stand; the code must change. G1-G4 and G8 concern
+external scanners, none of which can run while the manifest is empty; they must be closed
+before any entry is enabled. G5-G7 were closed on 2026-12-22 and their numbers are not reused.
+
+| Gap | Rule | What the code does |
+|---|---|---|
+| G1 | S01, S07, S15 | The active and provider egress proxies take no Handle, write no connection records, apply no per-target rate, and are not stopped by a ledger failure |
+| G2 | ADR-0002, ADR-0010 | The provider egress proxy resolves names with the operating system's resolver, not the run's |
+| G3 | S10, ADR-0003 | The active proxy admits every address in the grant, not only the run's; the sandbox process limit is validated but not enforced; adapters are not refused when run as root |
+| G4 | S19 | Nuclei runs without a template allowlist; ZAP is started with `-quickurl`, which is not a passive-only mode |
+| G8 | S18, ADR-0003 | The sandbox drops no capabilities and has no seccomp filter, so a scanner running as namespace root can remount its read-only inputs, including the scanned repository, writable |
 
 ## Hostname canonicalisation
 Lowercase; strip one trailing dot; IDNA lookup rules, match on the ASCII form. Reject
@@ -59,7 +71,7 @@ The last two entries, and `fd00:c1::a9fe:a9fe`, were approved at M1-C step 0 (20
 or the cloud endpoints.
 
 If any address returned for a name is blocked, the whole target is blocked. Verify both
-lists against IANA registries and provider documentation at M1-C and each release.
+lists against IANA registries and provider documentation at each release.
 
 ## Environment (boundary B7)
 Proxy variables, `SSL_CERT_FILE`, and `SSL_CERT_DIR` are ignored (netguard uses only
@@ -97,7 +109,8 @@ another owner.
 
 ## Output
 All report, log, error and panic text passes through one sink that redacts, strips
-control characters and bounds length. Errors carry a code and safe fields; raw remote
+control characters and bounds length (in HTML and JSON documents, control
+characters are replaced and layout kept; redaction happens where findings are built). Errors carry a code and safe fields; raw remote
 bytes and file contents are not echoed. A recovered panic prints a code, not its value.
 Runtime fatal traces bypass the sink (LIMITATIONS).
 

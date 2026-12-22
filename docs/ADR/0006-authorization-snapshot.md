@@ -1,5 +1,6 @@
 # ADR-0006: Immutable run snapshot, cancel on any change
 Status: Accepted at M0 (2026-12-04). Resolves M0-B01.
+Note (2026-12-22): pinned addresses are held by netguard for the run, not in the snapshot. Finding exceptions are read once and not watched.
 
 **Decision.**
 - Config, grants file and approval document are each read **once** into memory, hashed,

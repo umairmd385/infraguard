@@ -135,6 +135,24 @@ func private(f *os.File) bool {
 		st.Uid == uint32(os.Geteuid()) && st.Mode&0o7777 == 0o700
 }
 
+// QualifyDir says whether root can hold reports: ours, mode 0700, in a trusted
+// chain, on ext2, ext3 or ext4. Missing directories are created 0700.
+func QualifyDir(root string) error {
+	dir, err := safefile.OpenOutputRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if !private(dir) {
+		return ErrRoot
+	}
+	var fs unix.Statfs_t
+	if statfs(int(dir.Fd()), &fs) != nil || int64(fs.Type) != extMagic {
+		return ErrFilesystem
+	}
+	return nil
+}
+
 // Create opens the report root, qualifies it and starts a run directory with a
 // durable audit ledger. Nothing may happen in a run before this succeeds.
 func Create(parent context.Context, root, runID string, now func() time.Time) (_ *Run, err error) {

@@ -43,15 +43,20 @@ type Env struct {
 	// the process on the second one. Both may be absent.
 	Signals func() (<-chan os.Signal, func())
 	Exit    func(int)
+	// Hostname and HasDocker are what init may learn about this machine.
+	Hostname   func() (string, error)
+	HasDocker  func() bool
+	Executable func() (string, error) // the binary run.sh calls by default
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
+const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
 
 // command is a parsed command line.
 type command struct {
 	name, config, input, format, topic, prev, curr, dir, runID, verify string
 	reports                                                            []string
 	noExceptions                                                       bool // audit only
+	init                                                               initFlags
 }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
@@ -61,7 +66,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -76,6 +81,10 @@ func parse(args []string) (command, bool) {
 		}
 		path, ok := configFlag(rest)
 		c.config = path
+		return c, ok
+	case "init":
+		f, ok := parseInitFlags(args[1:])
+		c.init = f
 		return c, ok
 	case "report":
 		in, fmtName, ok := parseReportFlags(args[1:])
@@ -142,6 +151,9 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 	c, ok := parse(args)
 	if !ok {
 		diag.Line("invalid command or arguments")
+		if len(args) > 0 && args[0] == "init" {
+			diag.Line("for the init options run: infraguard help init")
+		}
 		diag.Line(usage)
 		return ExitInvalid
 	}
@@ -174,38 +186,44 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			return audit(authorized, exceptions, env, out, diag)
 		}
 		return report(c.name, authorized, out, diag)
+	case "init":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to init: %s", err)
+			return ExitUnmet
+		}
+		return runInit(c.init, env, out, diag)
 	case "report":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to report: %s", err)
 			return ExitUnmet
 		}
-		return runReport(c.input, stdout, diag)
+		return runReport(c.input, output.Document(stdout), diag)
 	case "correlate":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to correlate: %s", err)
 			return ExitUnmet
 		}
-		return runCorrelate(c.reports, c.format, stdout, diag)
+		return runCorrelate(c.reports, c.format, output.Document(stdout), diag)
 	case "diff":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to diff: %s", err)
 			return ExitUnmet
 		}
-		return runDiff(c.prev, c.curr, c.format, stdout, diag)
+		return runDiff(c.prev, c.curr, c.format, output.Document(stdout), diag)
 	case "history":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to read history: %s", err)
 			return ExitUnmet
 		}
-		return runHistory(c.dir, c.format, stdout, diag)
+		return runHistory(c.dir, c.format, output.Document(stdout), diag)
 	case "sbom":
-		return runSBOM(stdout, diag)
+		return runSBOM(output.Document(stdout), diag)
 	case "anchor":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to anchor: %s", err)
 			return ExitUnmet
 		}
-		return runAnchor(c.dir, c.runID, c.verify, stdout, diag)
+		return runAnchor(c.dir, c.runID, c.verify, output.Document(stdout), diag)
 	case "version":
 		version(out)
 	case "doctor":
