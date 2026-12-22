@@ -159,7 +159,7 @@ secrets: {shodan_api_key_env: INFRAGUARD_TEST_SHODAN_KEY}
 	}}
 
 	t0 := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
-	got, discovered, _ := runPassiveChecksWith(assessment.Context(), runObj, guard, client, stubSandboxRunner{}, plan, e, settings, t0)
+	got, discovered, _ := runPassiveChecksWith(assessment.Context(), runObj, guard, client, stubSandboxRunner{}, plan, e, settings, runObj.Exceptions(), t0)
 	if len(got.Checks) != 3 ||
 		got.Checks[0].State != findings.Pass ||
 		got.Checks[1].State != findings.Warning || got.Checks[1].Reason != "provider_rate_limited" ||

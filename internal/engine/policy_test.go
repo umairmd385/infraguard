@@ -177,3 +177,30 @@ func TestInternalFailureIsAnAbortedExecution(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// An accepted finding does not fail the gate; it excuses nothing else.
+func TestExitCodeIgnoresAcceptedFindings(t *testing.T) {
+	done := Summary{Execution: "complete", Outcome: "findings", Coverage: findings.Coverage{Status: "sufficient"}}
+	broke, short := done, done
+	broke.Execution, short.Coverage.Status = "incomplete", "insufficient"
+	live := findings.Finding{Severity: "critical", Confidence: "high"}
+	accepted, unknown := live, live
+	accepted.Acceptance = &findings.Acceptance{ExceptionID: "EX-1"}
+	unknown.Acceptance, unknown.Severity = accepted.Acceptance, "urgent"
+	policy := findings.Policy{FailOn: "low", FailOnMinConfidence: "low"}
+	for name, c := range map[string]struct {
+		s     Summary
+		found []findings.Finding
+		want  int
+	}{
+		"accepted":               {done, []findings.Finding{accepted}, ExitOK},
+		"accepted, incomplete":   {broke, []findings.Finding{accepted}, ExitIncomplete},
+		"accepted, low coverage": {short, []findings.Finding{accepted}, ExitInsufficient},
+		"accepted and live":      {done, []findings.Finding{accepted, live}, ExitFindings},
+		"accepted but malformed": {done, []findings.Finding{unknown}, ExitInternal},
+	} {
+		if got := ExitCode(c.s, c.found, policy, false); got != c.want {
+			t.Errorf("%s: exit %d, want %d", name, got, c.want)
+		}
+	}
+}

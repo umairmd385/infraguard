@@ -60,6 +60,9 @@ type Supervisor struct {
 	// Guard.Population) for wired checks; when non-nil it takes precedence over Expect.
 	ExpectWithGuard func(planner.Check, netguard.Handle) *Scope
 
+	// Exceptions accepts findings of the run; the zero value accepts nothing.
+	Exceptions findings.ExceptionSet
+
 	mu        sync.Mutex
 	collector findings.Collector
 	omitted   findings.Omitted // beyond a single check's limit
@@ -91,7 +94,7 @@ func (s *Supervisor) Run(ctx context.Context, plan []planner.Check) (Results, er
 	if len(s.Registry.checks) > 0 {
 		s.active = s.Registry.checks
 	}
-	s.collector, s.omitted, s.internal = findings.Collector{}, findings.Omitted{}, false
+	s.collector, s.omitted, s.internal = findings.Collector{Exceptions: s.Exceptions}, findings.Omitted{}, false
 	// Live check executions. A slot is held until the check returns, and belongs
 	// to this run: a check abandoned by it can free nothing of a later run.
 	slots := make(chan struct{}, s.Concurrency)
@@ -477,7 +480,9 @@ func (s *Supervisor) failed() {
 // validate checks what a check claims of its findings, without keeping any of it.
 // The collector it returns holds what would be kept.
 func (s *Supervisor) validate(p planner.Check, r Result) (*findings.Collector, bool) {
-	var trial findings.Collector // validity, duplicates and the per-check limit
+	// Validity, duplicates and the per-check limit. It needs the exceptions as
+	// well: an accepted finding must not be cut here as a live one.
+	trial := findings.Collector{Exceptions: s.Exceptions}
 	switch r.State {
 	case findings.Pass, findings.Unknown:
 		return &trial, len(r.Findings) == 0

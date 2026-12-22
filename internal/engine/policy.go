@@ -91,7 +91,8 @@ var (
 	confidences = []string{"low", "medium", "high"}
 )
 
-// ExitCode applies the order 1, 5, 4, 7, 0. A value it does not know is an
+// ExitCode applies the order 1, 5, 4, 7, 0. An accepted finding does not fail
+// the policy, and changes nothing else. A value it does not know is an
 // internal failure, never success.
 func ExitCode(s Summary, found []findings.Finding, p findings.Policy, internal bool) int {
 	threshold := slices.Index(severities, p.FailOn)
@@ -105,7 +106,7 @@ func ExitCode(s Summary, found []findings.Finding, p findings.Policy, internal b
 		if severity < 0 || confidence < 0 {
 			return ExitInternal
 		}
-		failed = failed || p.FailOn != "never" && severity >= threshold && confidence >= minimum
+		failed = failed || f.Acceptance == nil && p.FailOn != "never" && severity >= threshold && confidence >= minimum
 	}
 	switch {
 	case failed:

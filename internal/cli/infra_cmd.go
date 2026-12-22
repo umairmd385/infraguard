@@ -15,7 +15,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
-func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config) engine.Results {
+func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
 	if settings.Infra.SnapshotFile == "" {
 		return markAllInfra(plan, findings.Skipped, "connector_unavailable", false)
 	}
@@ -72,7 +72,7 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	}
 
 	checks := make([]findings.Check, len(plan))
-	var collector findings.Collector
+	collector := findings.Collector{Exceptions: exceptions}
 	internal := false
 	for i, pc := range plan {
 		if ctx.Err() != nil {

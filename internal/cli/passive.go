@@ -17,15 +17,15 @@ import (
 	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
-func runPassiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, env Env, settings config.Config) (engine.Results, []findings.DiscoveredAsset, int) {
-	return runPassiveChecksWith(ctx, run, guard, guard, sandbox.Runner{}, plan, env, settings, time.Now().UTC())
+func runPassiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, env Env, settings config.Config, exceptions findings.ExceptionSet) (engine.Results, []findings.DiscoveredAsset, int) {
+	return runPassiveChecksWith(ctx, run, guard, guard, sandbox.Runner{}, plan, env, settings, exceptions, time.Now().UTC())
 }
 
-func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.Guard, client passive.ProviderClient, runner passive.SandboxRunner, plan []planner.Check, env Env, settings config.Config, now time.Time) (engine.Results, []findings.DiscoveredAsset, int) {
+func runPassiveChecksWith(ctx context.Context, run *authz.Run, guard *netguard.Guard, client passive.ProviderClient, runner passive.SandboxRunner, plan []planner.Check, env Env, settings config.Config, exceptions findings.ExceptionSet, now time.Time) (engine.Results, []findings.DiscoveredAsset, int) {
 	checks := make([]findings.Check, len(plan))
 	var (
 		mu        sync.Mutex
-		collector findings.Collector
+		collector = findings.Collector{Exceptions: exceptions}
 		internal  bool
 		rec       passive.Recorder
 	)

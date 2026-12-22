@@ -79,7 +79,7 @@ func capabilities() capability {
 		ContractUsers:     []string{"internal/cli", "internal/engine"},
 		CheckLinkAllowed:  []string{"internal/cli/wire.go"},
 		CheckGuardMethods: []string{"Query", "Addresses", "Resolve", "Handshake", "HandshakeAt", "Get"},
-		PrivilegedMethods: []string{"AddEvidence", "Close", "Ended", "Issue", "Population", "ProviderGet", "Publish", "Release", "Resolver", "VerifyControl"},
+		PrivilegedMethods: []string{"AddEvidence", "Close", "Ended", "Issue", "Population", "ProviderGet", "Publish", "RecordExceptions", "Release", "Resolver", "VerifyControl"},
 	}
 }
 

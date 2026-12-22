@@ -55,15 +55,17 @@ var commandDocs = []CommandDoc{
 	},
 	{
 		Name:      "audit",
-		Synopsis:  "infraguard audit --config FILE",
+		Synopsis:  "infraguard audit --config FILE [--no-exceptions]",
 		Summary:   "Execute authorized checks under runtime guardrails, write an immutable audit ledger and report.json (plus report.html if configured), and exit according to policy.",
 		Network:   "Authorized targets/providers/resolvers only (none for offline repository audits)",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
 			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file."},
+			{Name: "--no-exceptions", Required: false, Description: "Apply no finding exceptions, so that every finding counts toward fail_on. The exceptions file is still validated."},
 		},
 		Examples: []string{
 			"infraguard audit --config docs/examples/public-baseline.yaml",
+			"infraguard audit --config docs/examples/public-baseline.yaml --no-exceptions",
 		},
 	},
 	{
@@ -286,12 +288,12 @@ func RenderMarkdownDocs() string {
 		}
 	}
 	b.WriteString("\n## Exit Codes\n\n")
-	b.WriteString("- `0`: Complete, coverage sufficient, no finding at or above `fail_on`.\n")
+	b.WriteString("- `0`: Complete, coverage sufficient, no unaccepted finding at or above `fail_on`.\n")
 	b.WriteString("- `1`: Internal error or required report output could not be written.\n")
 	b.WriteString("- `2`: Invalid CLI usage, configuration, or report input.\n")
 	b.WriteString("- `3`: Authorization or scope refusal before execution.\n")
 	b.WriteString("- `4`: Incomplete or aborted execution (cancellation, expiry, timeout, or runtime block).\n")
-	b.WriteString("- `5`: One or more findings met `fail_on` policy.\n")
+	b.WriteString("- `5`: One or more findings not covered by an exception met `fail_on` policy.\n")
 	b.WriteString("- `6`: Host platform, environment, or storage prerequisite unmet before execution.\n")
 	b.WriteString("- `7`: Complete execution, but coverage fell below `min_conclusive_ratio`.\n")
 	return b.String()

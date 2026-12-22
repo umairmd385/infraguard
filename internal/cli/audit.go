@@ -32,8 +32,9 @@ var checksFor = func(*engine.Supervisor, []planner.Check) {}
 // nothing can be complete.
 var expectFor = func(planner.Check) *engine.Scope { return nil }
 
-// audit runs the plan under supervision and publishes what happened.
-func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
+// audit runs the plan under supervision and publishes what happened. The
+// exceptions are the run's, or none.
+func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag *output.Sink) int {
 	start := time.Now()
 	settings := run.Settings()
 	plan := planner.Build(run).Checks
@@ -72,7 +73,8 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 
 	supervisor := &engine.Supervisor{Guard: guard, Registry: registry, Expect: expectFor,
 		ExpectWithGuard: expectWithGuard(guard, settings.Scope.DKIMSelectors),
-		Concurrency:     settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout}
+		Concurrency:     settings.Assessment.Concurrency, CheckTimeout: settings.Assessment.CheckTimeout,
+		Exceptions: exceptions}
 	checksFor(supervisor, plan) // fixture builds inject test stubs here
 	if len(supervisor.Checks) > 0 {
 		supervisor.Registry = engine.Registry{}
@@ -84,7 +86,7 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		switch run.Activity() {
 		case "passive":
 			var dropped int
-			got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings)
+			got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings, exceptions)
 			say("passive discovery completed: %d discovered, %d out-of-scope dropped", len(discovered), dropped)
 			if len(discovered) > 0 {
 				if _, _, ierr := inventory.Append(root, discovered); ierr != nil {
@@ -99,11 +101,11 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 				discovered = nil
 			}
 		case "active":
-			got = runActiveChecks(ctx, run, guard, plan, settings)
+			got = runActiveChecks(ctx, run, guard, plan, settings, exceptions)
 		case "repository":
-			got = runRepoChecks(ctx, run, guard, plan, settings)
+			got = runRepoChecks(ctx, run, guard, plan, settings, exceptions)
 		case "cloud", "kubernetes", "host":
-			got = runInfraChecks(ctx, run, guard, plan, settings)
+			got = runInfraChecks(ctx, run, guard, plan, settings, exceptions)
 		default:
 			got, err = supervisor.Run(ctx, plan)
 			if err != nil {
@@ -120,6 +122,10 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 	}
 	during("before-publish", run)
 	got.Aborted = got.Aborted || ctx.Err() != nil || run.Check() != nil
+	if err := guard.RecordExceptions(exceptions.Applied(got.Findings)); err != nil {
+		say("exceptions could not be recorded: %s", err)
+		got.Aborted = true
+	}
 
 	plat := reportPlatform(env.System)
 	assemble := func() (findings.Report, engine.Summary) {
@@ -157,6 +163,11 @@ func audit(run *authz.Run, env Env, out, diag *output.Sink) int {
 		return ExitInternal
 	}
 	printSummary(out, run, summary, summaryResults(got, err, published))
+	exceptionWarnings(out, exceptions)
+	// Of what was found, not of what an oversized report had room for.
+	for _, id := range exceptions.Unused(got.Findings) {
+		out.Line("exception %s matched no finding", id)
+	}
 	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
 	out.Line("report digest sha256 %s", published.Digest)
 	code = maybeWriteAuditHTML(settings.Reporting.Formats, root, run.RunID(), published.Report, out, say, code)
@@ -217,6 +228,13 @@ func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine
 		out.Line("checks %s: %d", key, counts[key])
 	}
 	out.Line("findings: %d, omitted: %d", len(got.Findings), got.Omitted.Findings)
+	accepted := 0
+	for _, f := range got.Findings {
+		if f.Acceptance != nil {
+			accepted++
+		}
+	}
+	out.Line("accepted: %d", accepted)
 	for _, o := range got.Omitted.ByCheck {
 		out.Line("omitted %s %s: %d", o.CheckID, o.Severity, o.Count)
 	}

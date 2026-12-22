@@ -9,11 +9,13 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
 	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/platform"
@@ -43,12 +45,13 @@ type Env struct {
 	Exit    func(int)
 }
 
-const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
+const usage = "usage: infraguard version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | help"
 
 // command is a parsed command line.
 type command struct {
 	name, config, input, format, topic, prev, curr, dir, runID, verify string
 	reports                                                            []string
+	noExceptions                                                       bool // audit only
 }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
@@ -67,7 +70,11 @@ func parse(args []string) (command, bool) {
 	}
 	switch c.name {
 	case "validate", "plan", "audit":
-		path, ok := configFlag(args[1:])
+		rest := args[1:]
+		if i := slices.Index(rest, "--no-exceptions"); c.name == "audit" && i >= 0 {
+			c.noExceptions, rest = true, slices.Delete(slices.Clone(rest), i, i+1)
+		}
+		path, ok := configFlag(rest)
 		c.config = path
 		return c, ok
 	case "report":
@@ -159,7 +166,12 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		}
 		defer authorized.Cancel()
 		if c.name == "audit" {
-			return audit(authorized, env, out, diag)
+			exceptions := authorized.Exceptions()
+			if c.noExceptions { // the file was still loaded and verified
+				exceptions = findings.ExceptionSet{}
+				diag.Line("exceptions: not applied (--no-exceptions)")
+			}
+			return audit(authorized, exceptions, env, out, diag)
 		}
 		return report(c.name, authorized, out, diag)
 	case "report":
@@ -301,11 +313,19 @@ func coverage(out *output.Sink, run *authz.Run) {
 	out.Line("coverage: all four baseline modules; this is not comprehensive infrastructure coverage")
 }
 
+// exceptionWarnings lists the exceptions that no longer apply or soon will not.
+func exceptionWarnings(out *output.Sink, set findings.ExceptionSet) {
+	for _, w := range set.Warnings() {
+		out.Line("warning: %s", w)
+	}
+}
+
 func validate(out *output.Sink, run *authz.Run) {
 	out.Line("configuration valid: activity=%s network=%s domains=%d cidrs=%d modules=%s",
 		run.Activity(), run.Network(), len(run.Domains()), len(run.CIDRs()), strings.Join(run.Modules(), ","))
 	status(out, run)
 	coverage(out, run)
+	exceptionWarnings(out, run.Exceptions())
 	out.Line("Not checked: the report directory; audit checks it before it starts.")
 	out.Line("No assessment was performed; validate checks configuration offline only.")
 }
@@ -319,8 +339,9 @@ func plan(out *output.Sink, s *authz.Run) {
 	out.Line("run activity=%s network=%s modules=%s", s.Activity(), s.Network(), strings.Join(s.Modules(), ","))
 	status(out, s)
 	coverage(out, s)
+	exceptionWarnings(out, s.Exceptions())
 	digests := s.Digests()
-	for _, name := range []string{"config", "grants", "document"} {
+	for _, name := range []string{"config", "grants", "document", "exceptions"} {
 		if d, ok := digests[name]; ok {
 			out.Line("digest %s %s", name, d)
 		}

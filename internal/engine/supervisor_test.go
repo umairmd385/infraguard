@@ -168,6 +168,38 @@ func TestFindingsAreKeptWithinLimitsAndTheRestCounted(t *testing.T) {
 	}
 }
 
+// Accepted findings are marked before the per-check limit applies, so a check
+// that fills it with live ones neither loses them nor is made incomplete by them.
+func TestExceptionsApplyBeforeThePerCheckLimit(t *testing.T) {
+	var list []findings.Finding
+	for i := range findings.MaxFindingsPerCheck {
+		list = append(list, found(t, "dns.x", "app.example.com", strconv.Itoa(i)))
+	}
+	known := found(t, "dns.x", "app.example.com", "known")
+	list = append(list, known)
+	s, _ := supervisor(map[string]Check{"dns.x": fake(func(context.Context, string) (Result, error) {
+		return Result{State: findings.Fail, Findings: list}, nil
+	})})
+	now := time.Now()
+	set, err := findings.NewExceptionSet([]findings.Exception{{
+		ID: "EX-1", Activity: "baseline", Fingerprint: known.Fingerprint, CheckID: known.CheckID,
+		AssetKind: known.Asset.Kind, Asset: known.Asset.Name, StableKey: known.Key, MaxSeverity: "critical",
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}}, "baseline", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Exceptions = set
+	for range 2 { // the set outlives a run
+		got, err := s.Run(context.Background(), planned("dns.x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Findings) != len(list) || got.Omitted.Findings != 0 || len(set.Applied(got.Findings)) != 1 {
+			t.Fatalf("%d findings, %d omitted, applied %v", len(got.Findings), got.Omitted.Findings, set.Applied(got.Findings))
+		}
+	}
+}
+
 func TestRefusedHandleIsAnErrorAndNothingRuns(t *testing.T) {
 	var ran atomic.Bool
 	s, g := supervisor(map[string]Check{"a": fake(func(context.Context, string) (Result, error) {

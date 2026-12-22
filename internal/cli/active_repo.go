@@ -19,11 +19,11 @@ import (
 	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
-func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config) engine.Results {
+func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
 	checks := make([]findings.Check, len(plan))
 	var (
 		mu        sync.Mutex
-		collector findings.Collector
+		collector = findings.Collector{Exceptions: exceptions}
 		internal  bool
 	)
 
@@ -146,11 +146,11 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 	}
 }
 
-func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config) engine.Results {
+func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
 	checks := make([]findings.Check, len(plan))
 	var (
 		mu        sync.Mutex
-		collector findings.Collector
+		collector = findings.Collector{Exceptions: exceptions}
 		internal  bool
 	)
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
