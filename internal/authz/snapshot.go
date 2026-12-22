@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/netaddr"
 )
@@ -34,6 +35,7 @@ type snapshot struct {
 	digests                           map[string]string
 	files                             []watched
 	settings                          config.Config
+	exceptions                        findings.ExceptionSet
 
 	notBefore, notAfter time.Time // zero without a grant
 

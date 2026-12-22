@@ -41,6 +41,21 @@ func digest(data []byte) string {
 // re-check, so that tests can change things at exactly those moments.
 var afterRead = func(string) {}
 
+// readBeside safely reads a file named relative to the configuration file's
+// directory. Absolute refuses "..", and nothing is cleaned away first.
+func readBeside(c *config.Config, field, relative string, max int64) (string, []byte, error) {
+	base := c.Source.Path[:strings.LastIndex(c.Source.Path, "/")+1]
+	path, err := safefile.Absolute(base + relative)
+	if err != nil {
+		return "", nil, fileError(field, err)
+	}
+	data, err := safefile.Read(path, max)
+	if err != nil {
+		return "", nil, fileError(field, err)
+	}
+	return path, data, nil
+}
+
 // authorize applies the rules to a configuration this package loaded itself.
 // It must stay unexported: its input is trusted to match the file.
 func authorize(c *config.Config, now time.Time) (*snapshot, error) {
@@ -91,6 +106,10 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		files:           []watched{{c.Source.Path, config.MaxBytes, c.Source.Digest}},
 		wall0:           now,
 		settings:        c.Clone(),
+	}
+	// Before the branches below, which return early.
+	if err := s.loadExceptions(c); err != nil {
+		return nil, err
 	}
 	if a.Activity == "repository" {
 		for _, repoPath := range s.repositories {
@@ -144,17 +163,10 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 }
 
 func (s *snapshot) applyGrant(c *config.Config) error {
-	// Both paths are relative to the configuration file's directory. Absolute
-	// refuses "..", and nothing is cleaned away first.
-	base := c.Source.Path[:strings.LastIndex(c.Source.Path, "/")+1]
 	read := func(field, name, relative string, max int64) ([]byte, error) {
-		path, err := safefile.Absolute(base + relative)
+		path, data, err := readBeside(c, field, relative, max)
 		if err != nil {
-			return nil, fileError(field, err)
-		}
-		data, err := safefile.Read(path, max)
-		if err != nil {
-			return nil, fileError(field, err)
+			return nil, err
 		}
 		s.digests[name] = digest(data)
 		s.files = append(s.files, watched{path, max, s.digests[name]})

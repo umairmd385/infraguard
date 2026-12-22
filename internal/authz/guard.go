@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
@@ -315,7 +316,12 @@ func (r *Run) ExcludedDomains() []string { return slices.Clone(r.get().excludedD
 // ExcludedCIDRs lists excluded ranges.
 func (r *Run) ExcludedCIDRs() []netip.Prefix { return slices.Clone(r.get().excluded) }
 
-// Digests are the SHA-256 values of the files read: config, grants, document.
+// Exceptions are the finding exceptions loaded at run start. Like the other
+// records they remain after the run ends: they permit no operation.
+func (r *Run) Exceptions() findings.ExceptionSet { return r.get().exceptions }
+
+// Digests are the SHA-256 values of the files read: config, grants, document,
+// exceptions.
 func (r *Run) Digests() map[string]string { return maps.Clone(r.get().digests) }
 
 // NotAfter is the grant expiry, if there is a grant.

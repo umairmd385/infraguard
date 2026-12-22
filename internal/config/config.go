@@ -103,6 +103,7 @@ type Authorization struct{ GrantsFile, GrantID string }
 type Policy struct {
 	FailOn, FailOnMinConfidence string
 	MinConclusiveRatio          float64
+	ExceptionsFile              string // relative to the configuration directory
 }
 
 // Reporting selects report output.
@@ -551,12 +552,18 @@ func (c *Config) settings(d *decoder, root object) {
 	}
 
 	policy := root.child("policy", "fail_on", "fail_on_min_confidence",
-		"min_conclusive_ratio", "additional_mandatory_checks")
+		"min_conclusive_ratio", "additional_mandatory_checks", "exceptions_file")
 	c.Policy.FailOn = policy.enum("fail_on", "high", "info", "low", "medium", "high", "critical", "never")
 	c.Policy.FailOnMinConfidence = policy.enum("fail_on_min_confidence", "medium", "low", "medium", "high")
 	c.Policy.MinConclusiveRatio = policy.ratio("min_conclusive_ratio", 0.8)
 	if c.Policy.FailOn == "" || c.Policy.FailOnMinConfidence == "" {
 		d.fail("policy", nil, "values must not be empty")
+	}
+	if n := policy.m["exceptions_file"]; n != nil {
+		c.Policy.ExceptionsFile = policy.str("exceptions_file", "")
+		if !isLocalFilePath(c.Policy.ExceptionsFile) {
+			d.fail("policy.exceptions_file", n, "must be a relative path inside the configuration directory")
+		}
 	}
 	if len(policy.list("additional_mandatory_checks")) > 0 {
 		d.fail("policy.additional_mandatory_checks", policy.m["additional_mandatory_checks"], "names no check known to this build")
