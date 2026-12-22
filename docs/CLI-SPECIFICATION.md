@@ -7,7 +7,7 @@ Status: Accepted at M0 (2026-12-04); not yet verified by implementation. None of
 | `plan --config F` | Effective config, targets, checks, mandatory set, limits, blockers | None | M1-B |
 | `version` | Print version and build information | None | M1-A |
 | `doctor` | Platform features; hashes of declared dependencies | None | M1-A, M3-S |
-| `audit --config F [--activity A]` | Run; repository scanning is `activity: repository` | Yes | M1-D, checks M2 |
+| `audit --config F [--activity A] [--no-exceptions]` | Run; repository scanning is `activity: repository`; `--no-exceptions` applies no finding exceptions but still validates them | Yes | M1-D, checks M2 |
 | `report --input R --format html` | Render | None | M5 |
 | `correlate --reports R1[,R2...] [--format text\|json]` | Synthesize cross-layer attack chains, chokepoints, and injection warnings | None | Post-M10 |
 | `diff --previous A --current B` | Compare | None | M6 |
@@ -24,14 +24,18 @@ only hashes.
 ## Exit codes
 | Code | Meaning |
 |---|---|
-| 0 | Execution complete, coverage sufficient, nothing at or above `fail_on` |
+| 0 | Execution complete, coverage sufficient, nothing unaccepted at or above `fail_on` |
 | 1 | Internal failure |
 | 2 | Invalid configuration or usage |
 | 3 | Authorization or scope violation before execution; no target contact |
 | 4 | Execution incomplete or aborted (cancel, revocation, expiry, runtime block) |
-| 5 | Findings at or above `fail_on` |
+| 5 | Unaccepted findings at or above `fail_on` (`diff`: a regression) |
 | 6 | Platform, dependency or sandbox requirement unmet before execution |
 | 7 | Complete but coverage insufficient |
+
+Findings accepted by a finding exception (CONFIG-SPECIFICATION) do not count toward
+`fail_on`. Nothing else changes: an incomplete run is still 4 and low coverage still 7.
+`diff` exits 5 for a new unaccepted finding or a lapsed acceptance.
 
 Order before execution: (a) command-line usage errors, 2; (b) startup refusals, 6:
 refused environment variables and unsupported platform, decided before any file is read;

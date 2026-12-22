@@ -46,6 +46,7 @@ policy:
   fail_on_min_confidence: medium
   min_conclusive_ratio: 0.8     # 0..1
   additional_mandatory_checks: []
+  exceptions_file: ""         # optional; relative path to finding exceptions (below)
 reporting: {output_directory: ./reports, formats: [json]}
 secrets: {shodan_api_key_env: ""}
 ```
@@ -59,7 +60,8 @@ secrets: {shodan_api_key_env: ""}
 | Everything else | Optional; the value shown above is the default |
 
 - Explicit `null` is rejected everywhere.
-- The YAML timestamp type is accepted only for grant `not_before` and `not_after`.
+- The YAML timestamp type is accepted only for the `not_before` and `not_after`
+  of grants and finding exceptions.
 - An empty list means "none", never "all". `modules: []` is an error.
 - At least one in-scope item suited to the activity.
 - Unknown keys, modules, activities, providers, formats and enum values are errors.
@@ -75,17 +77,80 @@ secrets: {shodan_api_key_env: ""}
 ## Paths
 Relative to the config file's directory. A `..` component is refused; nothing is removed
 from a path before inspection; symlinked components are rejected; every parent directory
-must satisfy ADR-0012. The same applies to `--config`. `grants_file` and `document` must be regular files
+must satisfy ADR-0012. The same applies to `--config`. `grants_file`, `exceptions_file` and every
+`document` must be regular files
 inside the config directory tree. Output directory must not be inside a scanned
 repository. Repository containment is enforced at M4 relative to an opened directory.
 
 ## Precedence and effective configuration
-There are no environment or flag overrides. `--activity` may only assert equality with
-the file. `plan` prints the effective configuration: canonical, defaults filled, secret
+There are no environment or flag overrides of the file. `--activity` may only assert equality with
+it. The one run-time switch, `audit --no-exceptions`, applies no finding exceptions. `plan` prints the effective configuration: canonical, defaults filled, secret
 variable names only. Its digest is recorded in the report.
 
 ## Safety of the files
 Regular file, link count 1, owned by the user or root, not group/world writable.
+
+## Finding exceptions
+
+An exception accepts one exact finding until a date. The finding stays in the report,
+marked accepted, and does not count toward `policy.fail_on`. Design:
+`docs/superpowers/specs/2026-12-22-finding-exceptions-design.md`.
+
+`policy.exceptions_file` names the file, relative to the config file's directory.
+
+```yaml
+version: 1
+exceptions:
+  - id: EX-2026-001
+    fingerprint: "<64 hex, the finding's fingerprint in report.json>"
+    activity: kubernetes
+    check_id: k8s.workloads
+    asset_kind: k8s_cluster
+    asset: stage-cluster
+    stable_key: "k8s-privileged-pod:kube-system/daemonset/aws-node"
+    max_severity: critical
+    not_before: 2026-12-22T00:00:00Z
+    not_after: 2027-03-22T00:00:00Z
+    reason: "EKS VPC CNI requires privileged mode"
+    approved_by: "Name, role"
+    reference: "TICKET-123"
+    document: ./approvals/TICKET-123.pdf
+    document_sha256: "<64 lowercase hex>"
+    revoked: false
+```
+
+`version` (which must be 1) and `exceptions` are required. Every entry field is required
+except `revoked` (default `false`).
+
+| Field | Rule |
+|---|---|
+| `id` | 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit; unique |
+| `fingerprint` | Must equal the fingerprint recomputed from the next four fields; unique |
+| `activity` | The entry applies only to runs of this activity. A value that matches no run is not an error; the entry is never applied |
+| `check_id`, `asset_kind`, `asset`, `stable_key` | Copied from the finding (`check_id`, `asset.kind`, `asset.name`, `stable_key`). Only `aws.`, `k8s.`, `host.`, `dns.`, `email.`, `tls.` and `http.` checks; some keys are refused (LIMITATIONS) |
+| `max_severity` | `info`, `low`, `medium`, `high` or `critical`. A finding more severe than this is not accepted |
+| `not_before`, `not_after` | UTC whole seconds. `not_after` is later than `not_before` by at most 90 days |
+| `reason` | Not empty |
+| `approved_by`, `reference` | 1-256 bytes, not blank. Copied, redacted, into the report |
+| `document` | Relative to the config file's directory; no `..` |
+| `document_sha256` | SHA-256 of that document |
+
+At most 200 entries. One invalid entry rejects the whole file.
+
+A finding is accepted when its fingerprint equals the entry's, its severity is not above
+`max_severity`, the run started within `[not_before, not_after)`, the entry is not revoked
+and its `activity` is the run's.
+
+The file and documents are read once, at run start, by `validate`, `plan` and `audit`, for
+every activity, and are not watched during the run. A named file or document that is
+missing, unreadable, unsafe, too large or does not match its digest refuses the run (exit
+3); invalid content is exit 2. `validate` and `plan` list revoked, expired and
+soon-expiring (14 days) entries as warnings; `audit` does too, and lists each entry that
+was not applied to any finding.
+
+`audit --no-exceptions` applies none of them, so every finding counts toward `fail_on`. It
+**still validates the file** and the documents, and refuses the run as above if they are
+bad.
 
 ## Versions
 A missing or unknown `version` is an error. A breaking change increments it and ships a

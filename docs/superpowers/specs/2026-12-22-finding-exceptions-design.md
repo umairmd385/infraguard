@@ -1,6 +1,6 @@
 # Expiring finding exceptions: design
 
-Status: approved 2026-12-22. Nothing here is implemented. Plan: ../plans/2026-12-22-finding-exceptions.md
+Status: approved 2026-12-22; implemented (report schema 1.4). Plan: ../plans/2026-12-22-finding-exceptions.md
 
 ## Intent
 
@@ -76,6 +76,13 @@ Refused by `validate`, because one key would cover more than one problem:
   accepted silently.
 - `repo.secrets`: rule, file and line, so a new secret on the same line would be accepted.
 - Any "scan was partial or limited" warning, which is keyed by its reason only.
+- `passive.*`. Only `aws.`, `k8s.`, `host.`, `dns.`, `email.`, `tls.` and `http.` checks are
+  eligible.
+- Findings that list several items under one stable key, so that accepting one would accept
+  items added later: `cookie-no-secure`, `cookie-no-httponly`, `cookie-no-samesite`,
+  `csp-unsafe`, `disclosure-server-version`, `disclosure-debug`, `spf-broad-range`,
+  `mx-target-is-ip`, `caa-unknown-critical`, `soa-timers` (with or without a `#` or `:`
+  suffix).
 
 ## Matching
 
@@ -162,6 +169,10 @@ attack chains.
 - Like grants, an exception proves that a matching document exists, not who wrote it. Anyone
   who can edit the configuration directory can accept a finding. In CI, protect both files
   with code review.
+- `tls.certificate` keys are one per host and problem across addresses, so an accepted
+  certificate problem also covers a new one of that kind on another address.
+- An acceptance in an aborted run's report may have no ledger record.
+- `--no-exceptions` is not recorded in the report or the ledger.
 - Fingerprints depend on stable keys. The CronJob name rule is a naming heuristic.
 - If a key changes in a later release, the exception stops matching and the finding fails
   again. That is the safe direction.

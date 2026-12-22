@@ -10,6 +10,10 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | Config file | | 256 KiB fixed | Exit 2 |
 | Grants file | | 256 KiB fixed | Exit 2 |
 | Approval document | | 10 MiB fixed | Exit 3 |
+| Exceptions file | | 256 KiB fixed | Exit 3 |
+| Exceptions per file | | 200 fixed | Exit 2 |
+| Exception approval document, each | | 10 MiB fixed | Exit 3 |
+| Exception lifetime (`not_after` - `not_before`) | | 90 days fixed | Exit 2 |
 | YAML depth | | 10 fixed | Exit 2 |
 | YAML elements per collection / total | | 1 000 / 10 000 fixed | Exit 2 |
 | Scalar length | | 4 KiB fixed | Exit 2 |
@@ -36,7 +40,8 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | HTTP response header bytes | | 64 KiB fixed | ERROR |
 | HTTP response body | not read | not read | |
 | Evidence per observation / total per run | | 8 KiB / 32 MiB fixed | Marked truncated; check ERROR if decision needs it |
-| Findings per check / per run | | 200 / 2 000 fixed | Run incomplete; omitted count recorded, broken down by check and severity |
+| Findings per check / per run (unaccepted) | | 200 / 2 000 fixed | Run incomplete; omitted count recorded, broken down by check and severity |
+| Accepted findings per run | | 200 fixed | Bounded by the exceptions per file; counted toward no other findings limit, no evidence kept |
 | Error message | | 1 KiB fixed | Truncated |
 | Audit log per run | | 64 MiB fixed | Stop run; reserved space holds final record |
 | Serialized report | | 64 MiB fixed | Summary-only incomplete report |

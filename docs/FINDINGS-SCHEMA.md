@@ -41,7 +41,8 @@ Other paths, methods and authenticated behaviour are not covered.
 finding_id, fingerprint, fingerprint_version, check_id, check_version,
 asset {kind, name, resolved_ips}, state, severity, confidence, title, impact,
 evidence[] {type, data, observed_at, truncated, sha256},
-remediation {general, platform_specific[]}, verification, references[]
+remediation {general, platform_specific[]}, verification, references[],
+stable_key, acceptance {exception_id, not_after, approved_by, reference} (optional)
 ```
 
 ## Fingerprint v1
@@ -67,9 +68,36 @@ version must carry both. A 1.0 report stays readable; it has `trust_store` `syst
 none, may not carry a digest, and identifies no anchors, so a certificate-trust result in
 it is not reproducible.
 
+**Schema 1.4**, the version written now, adds finding exceptions (CONFIG-SPECIFICATION).
+An accepted finding stays in `findings[]` with its check's `FAIL` or `WARNING` state, and
+gains `acceptance`: `exception_id`, `not_after` (RFC 3339), `approved_by` and `reference`.
+It carries no `evidence`. `digests.exceptions` is the SHA-256 of the exceptions file; it is
+present whenever a file is configured, even if nothing was accepted or
+`--no-exceptions` was used. `outcome` is still `findings` when every finding is accepted.
+The limits of 200 per check and asset and 2 000 per run count unaccepted findings only; a
+report holds at most 200 accepted ones besides. Validation refuses an `acceptance` with a
+malformed `exception_id` or `not_after`, or without `digests.exceptions`. Each exception
+that accepted a finding is written to the audit ledger before the report is published, as
+an `exception` record: `exception_id`, `fingerprint`, `document_sha256`, `not_after`
+(see LIMITATIONS for aborted runs). 1.0-1.3 reports are still read. A reader that ignores
+`acceptance` sees a live finding; a build that writes 1.3 also refuses a report with more
+than 200 findings for one check.
+
+**`diff`.** An accepted finding is compared by fingerprint like any other, so accepting it
+does not make it fixed. A new finding that is accepted is not a regression. A finding that
+was accepted before and is not now (`acceptance_lapsed`) is one, and `diff` exits 5. The
+summary adds `accepted` (current findings) and `lapsed`; text and HTML mark both. So
+comparing a normal run with a later `--no-exceptions` run reports every acceptance as
+lapsed.
+
+**`report`, `correlate`.** HTML lists accepted findings in a separate "Accepted" section,
+outside the remediation order; they still count as open prerequisites of live findings on
+the same asset. `correlate` keeps them in attack chains, marked (`accepted_finding_ids`,
+and `accepted` on a chokepoint). When input reports disagree about one finding, the
+unaccepted copy wins.
+
 **Schema 1.3** raises the per-check limit from 20 to 200 and adds `omitted.by_check`
-(`check_id`, `severity`, `count`), so what was left out is stated. Only 1.3 is written; 1.0–1.2
-reports are still read. Older builds may refuse a 1.3 report holding more than 20 findings
+(`check_id`, `severity`, `count`), so what was left out is stated. 1.3 is no longer written. Older builds may refuse a 1.3 report holding more than 20 findings
 for one check.
 
 **Schema 1.2** (M2-0 P9) adds to each check `completeness` (`complete` or `partial`),
@@ -151,7 +179,8 @@ errors, skips or omissions; `no_findings` without sufficient coverage; coverage 
 do not match the checks). Computing them is M1-D.
 
 **Limits** enforced: observation 8 KiB (longest values shortened and marked), evidence
-32 MiB per run, in files and embedded; 200 findings per check and asset, 2 000 per run;
+32 MiB per run, in files and embedded; 200 unaccepted findings per check and asset, 2 000
+per run, plus 200 accepted per run;
 report 64 MiB (otherwise a summary marked incomplete); audit 64 MiB with space kept for
 final records; record 16 KiB; 600 MiB free at start. The 512 MiB disk budget cannot be
 reached by the parts above, whose ceilings sum to less.

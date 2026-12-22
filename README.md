@@ -187,7 +187,7 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 |---|---|
 | `validate --config FILE` | Validate YAML schema, scope, grants, and approval SHA-256 offline |
 | `plan --config FILE` | Print effective settings, target scope, checks, coverage set, and blockers |
-| `audit --config FILE` | Execute authorized checks under guardrails and write tamper-evident JSON/HTML reports |
+| `audit --config FILE [--no-exceptions]` | Execute authorized checks under guardrails and write tamper-evident JSON/HTML reports |
 | `report --input FILE --format html` | Render correlated findings and dependency-ordered remediation playbooks offline |
 | `correlate --reports FILE[,FILE...]` | Synthesize cross-layer attack chains, remediation chokepoints, and prompt-injection warnings across reports |
 | `diff --previous FILE --current FILE` | Compare two verified runs conservatively (`text`, `json`, or `html`) |
@@ -199,14 +199,18 @@ See [docs/CLI-REFERENCE.md](docs/CLI-REFERENCE.md) for the complete generated fl
 
 ### Exit codes
 
-- `0`: Complete, sufficient coverage, no finding meeting `policy.fail_on`.
+- `0`: Complete, sufficient coverage, no unaccepted finding meeting `policy.fail_on`.
 - `1`: Internal error or required output failure.
 - `2`: Invalid CLI arguments, configuration, or report file.
 - `3`: Authorization or scope refusal before execution.
 - `4`: Incomplete or aborted assessment (cancellation, expiry, timeout, or runtime block).
-- `5`: Finding(s) met `policy.fail_on` at or above `fail_on_min_confidence`.
+- `5`: Unaccepted finding(s) met `policy.fail_on` at or above `fail_on_min_confidence`.
 - `6`: Unmet Linux kernel, environment, or `ext4` storage prerequisite.
 - `7`: Complete execution, but coverage fell below `policy.min_conclusive_ratio`.
+
+### Finding exceptions
+
+A known finding can be accepted for up to 90 days, with a named approval and its document, in the file named by `policy.exceptions_file`. It stays in the report, marked accepted, and does not count toward `fail_on`. `audit --no-exceptions` applies none. See the [format](docs/CONFIG-SPECIFICATION.md#finding-exceptions) and [limits](docs/LIMITATIONS.md#finding-exceptions).
 
 ## Supply chain and external anchoring
 
