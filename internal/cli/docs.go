@@ -75,7 +75,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--input FILE", Required: true, Description: "Path to a published InfraGuard report.json file (schema v1.0, v1.1, or v1.2)."},
+			{Name: "--input FILE", Required: true, Description: "Path to a published InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, or v1.4)."},
 			{Name: "--format FORMAT", Required: true, Description: "Output format. Must be html."},
 		},
 		Examples: []string{

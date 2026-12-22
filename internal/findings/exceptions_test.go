@@ -420,3 +420,27 @@ func TestReportValidatesAcceptance(t *testing.T) {
 		}
 	}
 }
+
+func TestWarningsNameAnExceptionThatIsNotYetValid(t *testing.T) {
+	e := entry(accepted(t, "k", "critical"))
+	e.NotBefore, e.NotAfter = exceptionAt.Add(time.Hour), exceptionAt.Add(2*time.Hour)
+	got := exceptionSet(t, "kubernetes", e).Warnings()
+	want := []string{"exception EX-1 is not valid until 2026-12-22T13:00:00Z"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestExceptionSetRefusesAnActivityNoRunHas(t *testing.T) {
+	e := entry(accepted(t, "k", "critical"))
+	for _, activity := range []string{"baseline", "passive", "active", "repository", "cloud", "kubernetes", "host"} {
+		e.Activity = activity
+		exceptionSet(t, "kubernetes", e)
+	}
+	for _, activity := range []string{"hsot", "Host", "host "} {
+		e.Activity = activity
+		if _, err := NewExceptionSet([]Exception{e}, "host", exceptionAt); err == nil {
+			t.Errorf("activity %q: accepted", activity)
+		}
+	}
+}

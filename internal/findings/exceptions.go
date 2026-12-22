@@ -77,8 +77,8 @@ func NewExceptionSet(list []Exception, activity string, at time.Time) (Exception
 			problem = "repeats an id"
 		case duplicate:
 			problem = "repeats a fingerprint"
-		case e.Activity == "":
-			problem = "has no activity"
+		case !slices.Contains(activities, e.Activity):
+			problem = "has an unknown activity"
 		case !slices.ContainsFunc(eligibleChecks, func(p string) bool { return strings.HasPrefix(e.CheckID, p) }):
 			problem = "names a check that cannot be excepted"
 		case bundledKey(e.StableKey):
@@ -138,7 +138,8 @@ func (s ExceptionSet) Unused(found []Finding) []string {
 	return ids
 }
 
-// Warnings lists exceptions that are revoked, expired or about to expire.
+// Warnings lists exceptions that are revoked, expired, not yet valid or about to
+// expire.
 func (s ExceptionSet) Warnings() []string {
 	var out []string
 	for _, e := range s.sorted() {
@@ -148,6 +149,8 @@ func (s ExceptionSet) Warnings() []string {
 			out = append(out, "exception "+id+" is revoked")
 		case !s.at.Before(e.NotAfter):
 			out = append(out, "exception "+id+" expired "+end)
+		case s.at.Before(e.NotBefore):
+			out = append(out, "exception "+id+" is not valid until "+e.NotBefore.UTC().Format(time.RFC3339))
 		case e.NotAfter.Sub(s.at) <= ExceptionWarnWindow:
 			out = append(out, "exception "+id+" expires "+end)
 		}

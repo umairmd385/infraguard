@@ -79,7 +79,7 @@ Read a verified JSON report offline, correlate findings per asset with dependenc
 
 | Flag | Required | Description |
 |---|---|---|
-| `--input FILE` | Yes | Path to a published InfraGuard report.json file (schema v1.0, v1.1, or v1.2). |
+| `--input FILE` | Yes | Path to a published InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, or v1.4). |
 | `--format FORMAT` | Yes | Output format. Must be html. |
 
 ```sh

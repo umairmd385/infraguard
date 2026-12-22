@@ -8,7 +8,7 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | Resource | Default | Maximum | On reaching it |
 |---|---|---|---|
 | Config file | | 256 KiB fixed | Exit 2 |
-| Grants file | | 256 KiB fixed | Exit 2 |
+| Grants file | | 256 KiB fixed | Exit 3 |
 | Approval document | | 10 MiB fixed | Exit 3 |
 | Exceptions file | | 256 KiB fixed | Exit 3 |
 | Exceptions per file | | 200 fixed | Exit 2 |

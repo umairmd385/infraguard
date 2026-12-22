@@ -242,6 +242,13 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		})
 	}
 	slices.SortFunc(chokepoints, func(a, b Chokepoint) int {
+		// Live ones first: the text output of correlate shows only the top ten.
+		if a.Accepted != b.Accepted {
+			if a.Accepted {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Or(
 			cmp.Compare(b.ChainsBroken, a.ChainsBroken),
 			cmp.Compare(severityRank[b.Severity], severityRank[a.Severity]),

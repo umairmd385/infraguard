@@ -1,6 +1,7 @@
 package report
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -172,5 +173,38 @@ func TestCorrelatePrefersTheLiveCopy(t *testing.T) {
 		if cp.Accepted != (cp.FindingID == priv.ID) {
 			t.Fatalf("chokepoint label wrong: %+v", cp)
 		}
+	}
+}
+
+func TestAcceptedChokepointsSortAfterLiveOnes(t *testing.T) {
+	mk := func(checkID, key, kind, severity string, accepted bool) findings.Finding {
+		f, err := findings.New(findings.Input{
+			CheckID: checkID, CheckVersion: "1", Key: key,
+			Asset: findings.Asset{Kind: kind, Name: "n1"},
+			State: findings.Fail, Severity: severity, Confidence: "high",
+			Title: "T", Impact: "I.", Verification: "V.",
+			Remediation: findings.Remediation{General: "Fix."},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if accepted {
+			f.Acceptance = &findings.Acceptance{ExceptionID: "EX-1"}
+		}
+		return f
+	}
+	finds := []findings.Finding{mk("host.docker", "docker-unencrypted-tcp", "host", "critical", true)}
+	for i := range 11 {
+		finds = append(finds, mk("k8s.workloads", fmt.Sprintf("k8s-privileged-pod:ml/a%02d", i), "k8s_cluster", "critical", true))
+	}
+	live := mk("k8s.workloads", "k8s-privileged-pod:ml/z", "k8s_cluster", "high", false)
+	got := AnalyzeAttackPaths([]findings.Report{{Findings: append(finds, live)}}).Chokepoints
+
+	if len(got) != len(finds)+1 || got[0].FindingID != live.ID || got[0].Accepted {
+		t.Fatalf("live chokepoint must come first: %+v", got)
+	}
+	// The order within the accepted group is unchanged.
+	if !slices.IsSortedFunc(got[1:], func(a, b Chokepoint) int { return strings.Compare(a.Key, b.Key) }) {
+		t.Fatalf("accepted order changed: %+v", got[1:])
 	}
 }
