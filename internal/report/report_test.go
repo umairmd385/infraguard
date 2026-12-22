@@ -90,7 +90,7 @@ func TestCorrelateDependencyOrderingAndVerification(t *testing.T) {
 		t.Fatalf("invalid report: %v", err)
 	}
 
-	groups := Correlate(rep)
+	groups, _ := Correlate(rep)
 	if len(groups) != 1 {
 		t.Fatalf("expected 1 group, got %d", len(groups))
 	}
@@ -119,7 +119,7 @@ func TestCorrelateDependencyOrderingAndVerification(t *testing.T) {
 	passiveOnly.Checks = passiveOnly.Checks[:1]
 	passiveOnly.Coverage = findings.Coverage{Status: "sufficient", Conclusive: 1, Applicable: 1, Ratio: 1}
 	passiveOnly.Discovered = rep.Discovered
-	if gs := Correlate(passiveOnly); len(gs) != 0 {
+	if gs, _ := Correlate(passiveOnly); len(gs) != 0 {
 		t.Fatalf("expected 0 action groups without findings, got %d", len(gs))
 	}
 
@@ -149,7 +149,7 @@ func TestCorrelateDependencyOrderingAndVerification(t *testing.T) {
 		Name: "app.example.com", ParentDomain: "example.com",
 		Source: "provider:shodan", Status: "discovered", FirstSeen: multi.Start,
 	}}
-	mg := Correlate(multi)
+	mg, _ := Correlate(multi)
 	if len(mg) != 3 || mg[0].AssetKind != "repository" || mg[1].AssetKind != "domain" || mg[2].AssetKind != "cidr" {
 		t.Fatalf("unexpected multi-asset order: %+v", mg)
 	}
@@ -268,5 +268,53 @@ func TestRenderHTMLInjectionContainmentAndCSP(t *testing.T) {
 	rep.RunID = "not-hex"
 	if err := RenderHTML(&buf, rep); !errors.Is(err, findings.ErrReport) {
 		t.Fatalf("corrupt report got %v, want ErrReport", err)
+	}
+}
+
+func TestHTMLListsAcceptedSeparately(t *testing.T) {
+	rep := baseReport(t)
+	rep.Digests["exceptions"] = strings.Repeat("2", 64)
+	live := makeFinding(t, "email.spf", "spf-missing", "low", "SPF missing", "No sender policy.", "Publish SPF.", nil, nil, nil)
+	accepted := makeFinding(t, "email.dmarc", "dmarc-none", "high", "DMARC p=none", "Spoofing.", "Tighten DMARC.", nil, nil, nil)
+	accepted.Acceptance = &findings.Acceptance{ExceptionID: "EX-7", NotAfter: "2027-01-01T00:00:00Z", ApprovedBy: "<b>lead</b>", Reference: "T-1"}
+	rep.Checks = rep.Checks[:3]
+	rep.Coverage = findings.Coverage{Status: "sufficient", Conclusive: 3, Applicable: 3, Ratio: 1}
+	rep.Findings = []findings.Finding{accepted, live}
+
+	groups, set := Correlate(rep)
+	if len(groups) != 1 || len(groups[0].Steps) != 1 || groups[0].Steps[0].Finding.ID != live.ID ||
+		groups[0].HighestSev != "low" || len(groups[0].Notes) != 0 {
+		t.Fatalf("accepted finding must stay out of the action groups: %+v", groups)
+	}
+	if len(set) != 1 || set[0].ID != accepted.ID {
+		t.Fatalf("accepted = %+v", set)
+	}
+
+	render := func() (playbooks, section string) {
+		var buf bytes.Buffer
+		if err := RenderHTML(&buf, rep); err != nil {
+			t.Fatal(err)
+		}
+		playbooks, section, _ = strings.Cut(buf.String(), "<h2>Accepted")
+		return playbooks, section
+	}
+	playbooks, section := render()
+	for _, want := range []string{"DMARC p=none", "EX-7", "&lt;b&gt;lead&lt;/b&gt;", "2027-01-01T00:00:00Z", "T-1"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("Accepted section missing %q", want)
+		}
+	}
+	if strings.Contains(playbooks, "DMARC p=none") || !strings.Contains(playbooks, "SPF missing") {
+		t.Errorf("remediation order wrong:\n%s", playbooks)
+	}
+
+	// Only accepted findings: the page must not claim there are none.
+	rep.Checks = rep.Checks[2:3]
+	rep.Checks = append(rep.Checks, baseReport(t).Checks[0])
+	rep.Coverage = findings.Coverage{Status: "sufficient", Conclusive: 2, Applicable: 2, Ratio: 1}
+	rep.Findings = []findings.Finding{accepted}
+	playbooks, _ = render()
+	if strings.Contains(playbooks, "No findings recorded") {
+		t.Error("page claims no findings while one is accepted")
 	}
 }

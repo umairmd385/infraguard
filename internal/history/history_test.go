@@ -3,6 +3,7 @@ package history
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -276,5 +277,89 @@ func TestCompareClassifiesNewPersistentAndEscapesHTML(t *testing.T) {
 	}
 	if err := RenderHistoryJSON(&histJSON, recs); err != nil || !strings.Contains(histJSON.String(), "UNVERIFIED") && !strings.Contains(histJSON.String(), `"published": false`) {
 		t.Fatalf("RenderHistoryJSON failed: %v %s", err, histJSON.String())
+	}
+}
+
+func TestDiffTreatsAcceptedNewAsNoRegressionAndLapsedAsRegression(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	live := mkFinding(t, "http.response", "hsts-missing", "medium", "HSTS missing")
+	accepted := live
+	accepted.Acceptance = &findings.Acceptance{ExceptionID: "EX-1", NotAfter: "2027-01-01T00:00:00Z", ApprovedBy: "lead", Reference: "T-1"}
+	other := mkFinding(t, "dns.caa", "caa-missing", "low", "CAA missing")
+
+	report := func(run string, at time.Time, finds ...findings.Finding) findings.Report {
+		httpCheck := passCheck("http.response")
+		if len(finds) > 0 {
+			httpCheck = failCheck("http.response")
+		}
+		outcome := "no_findings"
+		if len(finds) > 0 {
+			outcome = "findings"
+		}
+		r := mkReport(t, run, at, "complete", outcome, []findings.Check{httpCheck}, finds)
+		r.Digests["exceptions"] = strings.Repeat("2", 64)
+		return r
+	}
+	none := report("aa", t0)
+	wasAccepted := report("bb", t0, accepted)
+
+	cases := []struct {
+		name             string
+		prev, curr       findings.Report
+		regression       bool
+		accepted, lapsed int
+	}{
+		{"new accepted", none, report("cc", t0.Add(time.Hour), accepted), false, 1, 0},
+		{"lapsed", wasAccepted, report("cc", t0.Add(time.Hour), live), true, 0, 1},
+		{"still accepted", wasAccepted, report("cc", t0.Add(time.Hour), accepted), false, 1, 0},
+		{"newly accepted", report("bb", t0, live), report("cc", t0.Add(time.Hour), accepted), false, 1, 0},
+	}
+	for _, tc := range cases {
+		comp, err := Compare(tc.prev, tc.curr)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		s := comp.Summary
+		if s.Regression != tc.regression || s.Accepted != tc.accepted || s.Lapsed != tc.lapsed || s.Fixed != 0 || len(comp.Fixed) != 0 {
+			t.Errorf("%s: %+v", tc.name, s)
+		}
+		for _, p := range comp.Persistent {
+			if p.AcceptanceLapsed != (tc.lapsed == 1) {
+				t.Errorf("%s: AcceptanceLapsed=%t", tc.name, p.AcceptanceLapsed)
+			}
+		}
+		var text, html bytes.Buffer
+		if err := errors.Join(RenderText(&text, comp), RenderHTML(&html, comp)); err != nil {
+			t.Fatal(err)
+		}
+		counts := fmt.Sprintf("accepted=%d lapsed=%d", tc.accepted, tc.lapsed)
+		if !strings.Contains(text.String(), counts) {
+			t.Errorf("%s: text missing %q:\n%s", tc.name, counts, text.String())
+		}
+		for _, want := range []string{fmt.Sprintf("Accepted=%d", tc.accepted), fmt.Sprintf("Lapsed=%d", tc.lapsed)} {
+			if !strings.Contains(html.String(), want) {
+				t.Errorf("%s: html missing %q", tc.name, want)
+			}
+		}
+		for out, body := range map[string]string{"text": text.String(), "html": html.String()} {
+			if got := strings.Contains(body, "acceptance lapsed"); got != (tc.lapsed == 1) {
+				t.Errorf("%s: %s lapsed mark=%t", tc.name, out, got)
+			}
+			if got := strings.Contains(body, "accepted by EX-1"); got != (tc.accepted == 1) {
+				t.Errorf("%s: %s accepted mark=%t", tc.name, out, got)
+			}
+		}
+	}
+
+	// A live new finding is a regression even beside an accepted one.
+	curr := report("cc", t0.Add(time.Hour), accepted, other)
+	curr.Checks = append(curr.Checks, failCheck("dns.caa"))
+	curr.Coverage = findings.Coverage{Status: "sufficient", Conclusive: 2, Applicable: 2, Ratio: 1}
+	comp, err := Compare(none, curr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !comp.Summary.Regression || comp.Summary.Accepted != 1 {
+		t.Errorf("mixed: %+v", comp.Summary)
 	}
 }

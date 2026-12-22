@@ -70,7 +70,7 @@ func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.
 		out.Line("WARNING prompt_injection: %s", w)
 	}
 	for _, c := range analysis.Chains {
-		out.Line("[%s] %s (%s) findings=%d", strings.ToUpper(c.Severity), c.Title, strings.Join(c.Layers, " -> "), len(c.EvidenceIDs))
+		out.Line("[%s] %s (%s) findings=%d accepted=%d", strings.ToUpper(c.Severity), c.Title, strings.Join(c.Layers, " -> "), len(c.EvidenceIDs), len(c.AcceptedIDs))
 		out.Line("  fix: %s", c.Remediation)
 	}
 	for i, cp := range analysis.Chokepoints {
@@ -78,7 +78,11 @@ func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.
 			out.Line("... %d more chokepoints omitted (use --format json for full list)", len(analysis.Chokepoints)-10)
 			break
 		}
-		out.Line("chokepoint %d [%s chains=%d] %s: %s", i+1, cp.Severity, cp.ChainsBroken, cp.Key, cp.Remediation)
+		label := ""
+		if cp.Accepted {
+			label = " accepted"
+		}
+		out.Line("chokepoint %d [%s chains=%d%s] %s: %s", i+1, cp.Severity, cp.ChainsBroken, label, cp.Key, cp.Remediation)
 	}
 	if out.Err() != nil {
 		diag.Line("internal error: output could not be written")

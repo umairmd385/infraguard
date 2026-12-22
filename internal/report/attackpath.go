@@ -17,6 +17,8 @@ type AttackChain struct {
 	Severity    string   `json:"severity"`
 	Layers      []string `json:"layers"`
 	EvidenceIDs []string `json:"finding_ids"`
+	// AcceptedIDs are the evidence findings covered by an exception.
+	AcceptedIDs []string `json:"accepted_finding_ids,omitempty"`
 	Summary     string   `json:"summary"`
 	Remediation string   `json:"remediation"`
 }
@@ -29,6 +31,7 @@ type Chokepoint struct {
 	Asset            string   `json:"asset"`
 	Severity         string   `json:"severity"`
 	Title            string   `json:"title"`
+	Accepted         bool     `json:"accepted,omitempty"`
 	ChainsBroken     int      `json:"chains_broken"`
 	Remediation      string   `json:"remediation"`
 	PlatformSpecific []string `json:"platform_specific,omitempty"`
@@ -67,22 +70,26 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		f     findings.Finding
 	}
 	var all []item
-	seenID := map[string]bool{}
+	index := map[string]int{} // finding ID -> position in all
 	var warnings []string
 
 	for _, rep := range reports {
 		for _, f := range rep.Findings {
-			if seenID[f.ID] {
-				continue
-			}
-			seenID[f.ID] = true
 			if _, flagged := output.SanitizeUntrusted(f.Title); flagged {
 				warnings = append(warnings, f.ID+" ("+f.Asset.Name+"): title flagged for prompt-injection pattern")
 			}
 			if _, flagged := output.SanitizeUntrusted(f.Key); flagged {
 				warnings = append(warnings, f.ID+" ("+f.Asset.Name+"): key flagged for prompt-injection pattern")
 			}
-			all = append(all, item{layer: findingLayer(f), f: f})
+			i, seen := index[f.ID]
+			switch {
+			case !seen:
+				index[f.ID] = len(all)
+				all = append(all, item{layer: findingLayer(f), f: f})
+			case all[i].f.Acceptance != nil && f.Acceptance == nil:
+				// Reports disagree: the unaccepted copy wins.
+				all[i] = item{layer: findingLayer(f), f: f}
+			}
 		}
 	}
 
@@ -207,9 +214,12 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 	}
 
 	chainCount := map[string]int{}
-	for _, c := range chains {
+	for i, c := range chains {
 		for _, id := range c.EvidenceIDs {
 			chainCount[id]++
+			if byID[id].f.Acceptance != nil {
+				chains[i].AcceptedIDs = append(chains[i].AcceptedIDs, id)
+			}
 		}
 	}
 
@@ -225,6 +235,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 			Asset:            safeAsset,
 			Severity:         it.f.Severity,
 			Title:            safeTitle,
+			Accepted:         it.f.Acceptance != nil,
 			ChainsBroken:     count,
 			Remediation:      it.f.Remediation.General,
 			PlatformSpecific: slices.Clone(it.f.Remediation.PlatformSpecific),
@@ -235,9 +246,11 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 			cmp.Compare(b.ChainsBroken, a.ChainsBroken),
 			cmp.Compare(severityRank[b.Severity], severityRank[a.Severity]),
 			cmp.Compare(a.Key, b.Key),
+			cmp.Compare(a.FindingID, b.FindingID),
 		)
 	})
 	slices.Sort(warnings)
+	warnings = slices.Compact(warnings) // one finding may be in several reports
 
 	return AttackPathAnalysis{
 		ReportsAnalyzed:   len(reports),

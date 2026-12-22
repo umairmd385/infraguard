@@ -41,6 +41,8 @@ type PersistentFinding struct {
 	Previous        findings.Finding `json:"previous"`
 	Current         findings.Finding `json:"current"`
 	SeverityChanged bool             `json:"severity_changed"`
+	// AcceptanceLapsed is set when an accepted finding is live again.
+	AcceptanceLapsed bool `json:"acceptance_lapsed"`
 }
 
 // IndeterminateFinding is a previous finding absent from current that cannot be
@@ -62,11 +64,14 @@ type CheckDelta struct {
 
 // Summary counts comparison outcomes.
 type Summary struct {
-	New           int  `json:"new"`
-	Persistent    int  `json:"persistent"`
-	Fixed         int  `json:"fixed"`
-	Indeterminate int  `json:"indeterminate"`
-	Regression    bool `json:"regression"`
+	New           int `json:"new"`
+	Persistent    int `json:"persistent"`
+	Fixed         int `json:"fixed"`
+	Indeterminate int `json:"indeterminate"`
+	// Accepted counts the current findings covered by an exception.
+	Accepted   int  `json:"accepted"`
+	Lapsed     int  `json:"lapsed"`
+	Regression bool `json:"regression"`
 }
 
 // Comparison is the structured result of diffing previous against current.
@@ -169,14 +174,26 @@ func Compare(prev, curr findings.Report) (Comparison, error) {
 		Current:  metaOf(curr),
 	}
 
+	accepted, lapsed, liveNew := 0, 0, 0
 	for _, f := range curr.Findings {
+		if f.Acceptance != nil {
+			accepted++
+		}
 		if pf, existed := prevByFP[f.Fingerprint]; existed {
-			comp.Persistent = append(comp.Persistent, PersistentFinding{
-				Previous:        pf,
-				Current:         f,
-				SeverityChanged: pf.Severity != f.Severity,
-			})
+			p := PersistentFinding{
+				Previous:         pf,
+				Current:          f,
+				SeverityChanged:  pf.Severity != f.Severity,
+				AcceptanceLapsed: pf.Acceptance != nil && f.Acceptance == nil,
+			}
+			if p.AcceptanceLapsed {
+				lapsed++
+			}
+			comp.Persistent = append(comp.Persistent, p)
 		} else {
+			if f.Acceptance == nil {
+				liveNew++
+			}
 			comp.New = append(comp.New, f)
 		}
 	}
@@ -244,7 +261,9 @@ func Compare(prev, curr findings.Report) (Comparison, error) {
 		Persistent:    len(comp.Persistent),
 		Fixed:         len(comp.Fixed),
 		Indeterminate: len(comp.Indeterminate),
-		Regression:    len(comp.New) > 0,
+		Accepted:      accepted,
+		Lapsed:        lapsed,
+		Regression:    liveNew > 0 || lapsed > 0,
 	}
 	return comp, nil
 }
@@ -292,13 +311,23 @@ func RenderText(w io.Writer, c Comparison) error {
 		c.Previous.RunID, c.Previous.Start.UTC().Format(time.RFC3339), clean(c.Previous.Activity), clean(c.Previous.Network), c.Previous.SchemaVersion, c.Previous.Execution, c.Previous.Outcome)
 	fmt.Fprintf(&b, "current  %s (%s, %s/%s, schema %s, execution=%s, outcome=%s)\n",
 		c.Current.RunID, c.Current.Start.UTC().Format(time.RFC3339), clean(c.Current.Activity), clean(c.Current.Network), c.Current.SchemaVersion, c.Current.Execution, c.Current.Outcome)
-	fmt.Fprintf(&b, "summary: new=%d persistent=%d fixed=%d indeterminate=%d regression=%t\n",
-		c.Summary.New, c.Summary.Persistent, c.Summary.Fixed, c.Summary.Indeterminate, c.Summary.Regression)
+	fmt.Fprintf(&b, "summary: new=%d persistent=%d fixed=%d indeterminate=%d accepted=%d lapsed=%d regression=%t\n",
+		c.Summary.New, c.Summary.Persistent, c.Summary.Fixed, c.Summary.Indeterminate, c.Summary.Accepted, c.Summary.Lapsed, c.Summary.Regression)
+	mark := func(f findings.Finding) string {
+		if f.Acceptance == nil {
+			return ""
+		}
+		return " [accepted by " + clean(f.Acceptance.ExceptionID) + " until " + clean(f.Acceptance.NotAfter) + "]"
+	}
 	for _, f := range c.New {
-		fmt.Fprintf(&b, "NEW           [%s] %s %s (%s): %s\n", f.Severity, clean(f.Asset.Name), clean(f.CheckID), clean(f.ID), clean(f.Title))
+		fmt.Fprintf(&b, "NEW           [%s] %s %s (%s): %s%s\n", f.Severity, clean(f.Asset.Name), clean(f.CheckID), clean(f.ID), clean(f.Title), mark(f))
 	}
 	for _, p := range c.Persistent {
-		fmt.Fprintf(&b, "PERSISTENT    [%s] %s %s (%s): %s\n", p.Current.Severity, clean(p.Current.Asset.Name), clean(p.Current.CheckID), clean(p.Current.ID), clean(p.Current.Title))
+		note := mark(p.Current)
+		if p.AcceptanceLapsed {
+			note = " [acceptance lapsed]"
+		}
+		fmt.Fprintf(&b, "PERSISTENT    [%s] %s %s (%s): %s%s\n", p.Current.Severity, clean(p.Current.Asset.Name), clean(p.Current.CheckID), clean(p.Current.ID), clean(p.Current.Title), note)
 	}
 	for _, f := range c.Fixed {
 		fmt.Fprintf(&b, "FIXED         [%s] %s %s (%s): %s\n", f.Severity, clean(f.Asset.Name), clean(f.CheckID), clean(f.ID), clean(f.Title))
@@ -348,13 +377,13 @@ var diffHTMLTmpl = template.Must(template.New("diff").Parse(`<!DOCTYPE html>
   <h1>InfraGuard Historical Diff</h1>
   <p><strong>Previous:</strong> <code>{{.Previous.RunID}}</code> ({{.Previous.Execution}} / {{.Previous.Outcome}} / schema {{.Previous.SchemaVersion}})</p>
   <p><strong>Current:</strong> <code>{{.Current.RunID}}</code> ({{.Current.Execution}} / {{.Current.Outcome}} / schema {{.Current.SchemaVersion}})</p>
-  <p><strong>Summary:</strong> New={{.Summary.New}} &middot; Persistent={{.Summary.Persistent}} &middot; Fixed={{.Summary.Fixed}} &middot; Indeterminate={{.Summary.Indeterminate}} &middot; Regression={{.Summary.Regression}}</p>
+  <p><strong>Summary:</strong> New={{.Summary.New}} &middot; Persistent={{.Summary.Persistent}} &middot; Fixed={{.Summary.Fixed}} &middot; Indeterminate={{.Summary.Indeterminate}} &middot; Accepted={{.Summary.Accepted}} &middot; Lapsed={{.Summary.Lapsed}} &middot; Regression={{.Summary.Regression}}</p>
 </header>
 {{if ne .Current.Execution "complete"}}
 <section class="card warn"><strong>Incomplete Current Run:</strong> Missing findings cannot be claimed as fixed (execution={{.Current.Execution}}).</section>
 {{end}}
-<section class="card"><h2>New Regressions ({{.Summary.New}})</h2>
-  {{if not .New}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th></tr></thead><tbody>{{range .New}}<tr><td>{{.Severity}}</td><td><code>{{.Asset.Name}}</code></td><td><code>{{.CheckID}}</code></td><td>{{.Title}}</td></tr>{{end}}</tbody></table>{{end}}
+<section class="card"><h2>New ({{.Summary.New}})</h2>
+  {{if not .New}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th></tr></thead><tbody>{{range .New}}<tr><td>{{.Severity}}</td><td><code>{{.Asset.Name}}</code></td><td><code>{{.CheckID}}</code></td><td>{{.Title}}{{with .Acceptance}} <em>(accepted by {{.ExceptionID}} until {{.NotAfter}})</em>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 </section>
 <section class="card"><h2>Indeterminate ({{.Summary.Indeterminate}})</h2>
   {{if not .Indeterminate}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Reason</th><th>Title</th></tr></thead><tbody>{{range .Indeterminate}}<tr><td>{{.Finding.Severity}}</td><td><code>{{.Finding.Asset.Name}}</code></td><td><code>{{.Finding.CheckID}}</code></td><td><code>{{.Reason}}</code></td><td>{{.Finding.Title}}</td></tr>{{end}}</tbody></table>{{end}}
@@ -363,7 +392,7 @@ var diffHTMLTmpl = template.Must(template.New("diff").Parse(`<!DOCTYPE html>
   {{if not .Fixed}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th></tr></thead><tbody>{{range .Fixed}}<tr><td>{{.Severity}}</td><td><code>{{.Asset.Name}}</code></td><td><code>{{.CheckID}}</code></td><td>{{.Title}}</td></tr>{{end}}</tbody></table>{{end}}
 </section>
 <section class="card"><h2>Persistent ({{.Summary.Persistent}})</h2>
-  {{if not .Persistent}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th></tr></thead><tbody>{{range .Persistent}}<tr><td>{{.Current.Severity}}</td><td><code>{{.Current.Asset.Name}}</code></td><td><code>{{.Current.CheckID}}</code></td><td>{{.Current.Title}}</td></tr>{{end}}</tbody></table>{{end}}
+  {{if not .Persistent}}<p>None.</p>{{else}}<table><thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th></tr></thead><tbody>{{range .Persistent}}<tr><td>{{.Current.Severity}}</td><td><code>{{.Current.Asset.Name}}</code></td><td><code>{{.Current.CheckID}}</code></td><td>{{.Current.Title}}{{if .AcceptanceLapsed}} <strong>(acceptance lapsed)</strong>{{end}}{{with .Current.Acceptance}} <em>(accepted by {{.ExceptionID}} until {{.NotAfter}})</em>{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 </section>
 </body>
 </html>

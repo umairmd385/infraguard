@@ -1,6 +1,7 @@
 package report
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,6 +117,60 @@ func TestAnalyzeAttackPathsAndPromptInjectionWarnings(t *testing.T) {
 	for _, want := range []string{"chain.external-to-k8s-pivot", "chain.k8s-escape-to-weak-host"} {
 		if !slices.Contains(extIDs, want) {
 			t.Fatalf("missing chain %q in %v", want, extIDs)
+		}
+	}
+}
+
+func TestCorrelatePrefersTheLiveCopy(t *testing.T) {
+	mk := func(checkID, key, kind string) findings.Finding {
+		f, err := findings.New(findings.Input{
+			CheckID: checkID, CheckVersion: "1", Key: key,
+			Asset: findings.Asset{Kind: kind, Name: "n1"},
+			State: findings.Fail, Severity: "high", Confidence: "high",
+			Title: "T", Impact: "I.", Verification: "V.",
+			Remediation: findings.Remediation{General: "Fix."},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	priv := mk("k8s.workloads", "k8s-privileged-pod:ml/vllm", "k8s_cluster")
+	sock := mk("host.docker", "docker-unencrypted-tcp", "host")
+	accept := func(f findings.Finding) findings.Finding {
+		f.Acceptance = &findings.Acceptance{ExceptionID: "EX-1"}
+		return f
+	}
+	reps := func(finds ...findings.Finding) []findings.Report {
+		var out []findings.Report
+		for _, f := range finds {
+			out = append(out, findings.Report{Findings: []findings.Finding{f}})
+		}
+		return out
+	}
+
+	a := AnalyzeAttackPaths(reps(accept(priv), priv, sock))
+	b := AnalyzeAttackPaths(reps(priv, accept(priv), sock))
+	if !reflect.DeepEqual(a.Chains, b.Chains) || !reflect.DeepEqual(a.Chokepoints, b.Chokepoints) {
+		t.Fatalf("order changes the result:\n%+v\n%+v", a, b)
+	}
+	if a.FindingsAnalyzed != 2 || len(a.Chains) != 1 || len(a.Chains[0].AcceptedIDs) != 0 {
+		t.Fatalf("live copy must win: %+v", a)
+	}
+	for _, cp := range a.Chokepoints {
+		if cp.Accepted {
+			t.Fatalf("live finding marked accepted: %+v", cp)
+		}
+	}
+
+	// Accepted findings still form chains, and are labelled.
+	c := AnalyzeAttackPaths(reps(accept(priv), sock))
+	if len(c.Chains) != 1 || !slices.Equal(c.Chains[0].AcceptedIDs, []string{priv.ID}) {
+		t.Fatalf("chain must label accepted evidence: %+v", c.Chains)
+	}
+	for _, cp := range c.Chokepoints {
+		if cp.Accepted != (cp.FindingID == priv.ID) {
+			t.Fatalf("chokepoint label wrong: %+v", cp)
 		}
 	}
 }

@@ -44,12 +44,13 @@ type groupView struct {
 type view struct {
 	Report       findings.Report
 	Groups       []groupView
+	Accepted     []findings.Finding
 	HasGapBanner bool
 	GapSummary   string
 }
 
 func buildView(rep findings.Report) view {
-	groups := Correlate(rep)
+	groups, accepted := Correlate(rep)
 	gv := make([]groupView, len(groups))
 	for i, g := range groups {
 		sv := make([]findingView, len(g.Steps))
@@ -87,6 +88,7 @@ func buildView(rep findings.Report) view {
 	return view{
 		Report:       rep,
 		Groups:       gv,
+		Accepted:     accepted,
 		HasGapBanner: len(gap) > 0,
 		GapSummary:   strings.Join(gap, " | "),
 	}
@@ -146,7 +148,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 
 <section class="card">
   <h2>Correlated Remediation Playbooks</h2>
-  {{if not .Groups}}<p class="muted">No findings recorded in this report.</p>{{end}}
+  {{if not .Groups}}<p class="muted">{{if .Accepted}}No open findings; accepted findings are listed below.{{else}}No findings recorded in this report.{{end}}</p>{{end}}
   {{range .Groups}}
   <article class="card">
     <h3>[{{.AssetKind}}] {{.Asset}} <span class="badge sev-{{.HighestSev}}">{{.HighestSev}}</span></h3>
@@ -176,6 +178,21 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   </article>
   {{end}}
 </section>
+
+{{if .Accepted}}
+<section class="card">
+  <h2>Accepted ({{len .Accepted}})</h2>
+  <p class="muted">Covered by a finding exception. Still present; not part of the remediation order.</p>
+  <table>
+    <thead><tr><th>Severity</th><th>Asset</th><th>Check</th><th>Title</th><th>Exception</th><th>Approved by</th><th>Reference</th><th>Not after</th></tr></thead>
+    <tbody>
+    {{range .Accepted}}
+      <tr><td>{{.Severity}}</td><td><code>{{.Asset.Name}}</code></td><td><code>{{.CheckID}}</code></td><td>{{.Title}}</td><td><code>{{.Acceptance.ExceptionID}}</code></td><td>{{.Acceptance.ApprovedBy}}</td><td>{{.Acceptance.Reference}}</td><td>{{.Acceptance.NotAfter}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
 
 <section class="card">
   <h2>Checks ({{len .Report.Checks}})</h2>

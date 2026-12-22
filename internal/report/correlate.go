@@ -43,8 +43,9 @@ type ActionGroup struct {
 }
 
 // Correlate groups findings per asset and orders them by remediation
-// dependencies, severity, check ID, stable key, and finding ID.
-func Correlate(rep findings.Report) []ActionGroup {
+// dependencies, severity, check ID, stable key, and finding ID. Accepted
+// findings need no remediation and are returned separately, in report order.
+func Correlate(rep findings.Report) (groups []ActionGroup, accepted []findings.Finding) {
 	type bucket struct {
 		kind  string
 		asset string
@@ -64,6 +65,10 @@ func Correlate(rep findings.Report) []ActionGroup {
 	}
 
 	for _, f := range rep.Findings {
+		if f.Acceptance != nil {
+			accepted = append(accepted, f)
+			continue
+		}
 		b := ensure(f.Asset.Kind, f.Asset.Name)
 		b.finds = append(b.finds, f)
 		for _, ip := range f.Asset.ResolvedIPs {
@@ -81,7 +86,7 @@ func Correlate(rep findings.Report) []ActionGroup {
 		}
 	}
 
-	groups := make([]ActionGroup, 0, len(byKey))
+	groups = make([]ActionGroup, 0, len(byKey))
 	for _, b := range byKey {
 		hasTLS, hasHSTSOrCookie := false, false
 		hasSPFOrDKIM, hasDMARC := false, false
@@ -206,5 +211,5 @@ func Correlate(rep findings.Report) []ActionGroup {
 			cmp.Compare(a.Asset, b.Asset),
 		)
 	})
-	return groups
+	return groups, accepted
 }
