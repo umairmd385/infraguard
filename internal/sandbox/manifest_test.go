@@ -20,7 +20,7 @@ func validEntryForHost(hashHex string) Entry {
 		Name:               "testtool",
 		Version:            "1.0.0",
 		Class:              "offline",
-		Platform:           "linux/amd64",
+		Platform:           runtime.GOOS + "/" + runtime.GOARCH,
 		SHA256:             hashHex,
 		SourceURL:          "https://example.org/releases/testtool.tar.gz",
 		VerificationMethod: "signed-checksum",
