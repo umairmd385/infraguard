@@ -3,6 +3,7 @@
 package netguard
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -59,6 +60,12 @@ func startLoopbackBridge(unixSock string) (string, func(), error) {
 				defer func() { _ = src.Close() }()
 				stopSrc := context.AfterFunc(ctx, func() { _ = src.Close() })
 				defer stopSrc()
+				// The proxy hears of a connection only once it speaks: one that
+				// only looks whether something listens asked it for nothing.
+				first := make([]byte, 1)
+				if _, err := io.ReadFull(src, first); err != nil {
+					return
+				}
 				dst, err := net.DialTimeout("unix", unixSock, 5*time.Second)
 				if err != nil {
 					return
@@ -68,7 +75,7 @@ func startLoopbackBridge(unixSock string) (string, func(), error) {
 				defer stopDst()
 				done := make(chan struct{}, 2)
 				go func() {
-					_, _ = io.Copy(dst, src)
+					_, _ = io.Copy(dst, io.MultiReader(bytes.NewReader(first), src))
 					if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 						_ = cw.CloseWrite()
 					}
