@@ -101,7 +101,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		switch {
 		case it.layer == "external" && (it.f.CheckID == "http.response" || strings.HasPrefix(it.f.CheckID, "active.") || strings.HasPrefix(it.f.CheckID, "tls.")):
 			extExp = append(extExp, it.f)
-		case strings.HasPrefix(k, "vpc-open-all-ports:") || strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
+		case strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
 			aiExp = append(aiExp, it.f)
 		case strings.HasPrefix(k, "aws-ec2-imdsv1-enabled:") || strings.HasPrefix(k, "iam-escalation-path:") || strings.HasPrefix(k, "iam-wildcard-admin:") || k == "root-access-keys-present":
 			imdsOrIAM = append(imdsOrIAM, it.f)
@@ -147,21 +147,27 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 			Remediation: "Enforce IMDSv2 (HttpTokens required) and eliminate PassRole/wildcard IAM escalation edges alongside edge hardening.",
 		})
 	}
+	// Only the exposure itself: what else is in the account or cluster does not
+	// show a path from this port to it.
 	if len(aiExp) > 0 {
-		sev := "high"
-		layers := []string{"cloud"}
-		if len(k8sPriv) > 0 || len(imdsOrIAM) > 0 {
-			sev = "critical"
-			layers = append(layers, "kubernetes")
+		sev, layers := aiExp[0].Severity, []string{}
+		for _, f := range aiExp {
+			if severityRank[f.Severity] > severityRank[sev] {
+				sev = f.Severity
+			}
+			if l := findingLayer(f); !slices.Contains(layers, l) {
+				layers = append(layers, l)
+			}
 		}
+		slices.Sort(layers)
 		chains = append(chains, AttackChain{
 			ID:          "chain.shadow-ai-abuse",
-			Title:       "Unauthenticated AI/Vector Service Exposure & Lateral Pivot",
+			Title:       "Port Commonly Used by AI or Vector Services Is Exposed",
 			Severity:    sev,
 			Layers:      layers,
-			EvidenceIDs: collectIDs(aiExp, k8sPriv, imdsOrIAM),
-			Summary:     "Exposed LLM inference, notebook, or vector database ports paired with cluster/cloud metadata access allow unauthorized model/data extraction and lateral pivot.",
-			Remediation: "Move AI/vector endpoints off 0.0.0.0/0 onto private networks with authenticated gateways and disable ServiceAccount token automount / IMDSv1.",
+			EvidenceIDs: collectIDs(aiExp),
+			Summary:     "A port that AI inference, notebook and vector database software commonly uses is exposed. Other software uses these ports too: InfraGuard did not check what is listening or whether it asks for authentication.",
+			Remediation: "Find what listens there. Restrict who can reach it, and require authentication if it serves a model or data.",
 		})
 	}
 	if len(secLeaks) > 0 && (len(imdsOrIAM) > 0 || len(k8sRBAC) > 0) {
@@ -216,6 +222,15 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 	found := make(map[string]findings.Finding, len(all))
 	for _, it := range all {
 		found[it.f.ID] = it.f
+	}
+	// The chains so far rest on findings occurring together, which is not proof
+	// of a path between them. The IRSA chains below match an actual role.
+	for i := range chains {
+		if chains[i].ID == "chain.shadow-ai-abuse" {
+			continue
+		}
+		chains[i].Title = "Possible: " + chains[i].Title
+		chains[i].Summary += " InfraGuard has not checked that these findings are connected."
 	}
 	chains = append(chains, irsaChains(found, ssoAdminRoles(reports))...)
 
