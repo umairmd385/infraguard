@@ -202,6 +202,9 @@ func TestIncompleteDiscoveryFailsClosed(t *testing.T) {
 				os.WriteFile(filepath.Join(dir, "ok.go"), []byte("package h\n"), 0o644),
 				os.WriteFile(filepath.Join(dir, "h.go"), []byte("package h\nfunc {\n"), 0o644))
 		},
+		"nested module above a package": func(root string) error {
+			return os.WriteFile(filepath.Join(root, "internal/go.mod"), []byte("module other\n"), 0o644)
+		},
 		"nested module": func(root string) error {
 			return os.WriteFile(filepath.Join(root, "internal/helper/go.mod"), []byte("module other\n"), 0o644)
 		},

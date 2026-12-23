@@ -94,6 +94,13 @@ func report(runID string) findings.Report {
 	}
 }
 
+// passed is a completed check with the observation metadata the schema requires.
+func passed(target string) findings.Check {
+	return findings.Check{ID: "dns.q", Version: "1", Target: target, State: findings.Pass,
+		Completeness: findings.Complete, EndpointCoverage: findings.Unverified,
+		Observations: []findings.Observation{{ID: target, Status: findings.Observed}}}
+}
+
 func aborted(runID string) findings.Report {
 	r := report(runID)
 	r.Execution, r.Outcome = "aborted", "undetermined"

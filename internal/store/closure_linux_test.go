@@ -174,8 +174,7 @@ func TestQualifyFullReportLifecycle(t *testing.T) {
 	rep := report(id('a'))
 	rep.Checks = nil
 	for i := range checks {
-		rep.Checks = append(rep.Checks, findings.Check{ID: "dns.q", Version: "1",
-			Target: fmt.Sprintf("h%d.example", i), State: findings.Pass})
+		rep.Checks = append(rep.Checks, passed(fmt.Sprintf("h%d.example", i)))
 	}
 	var c findings.Collector
 	for i := range findings.MaxFindings {
