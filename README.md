@@ -23,8 +23,8 @@ It downloads the newest release, checks it against the release's `SHA256SUMS` an
 Check the machine you are on. There is no configuration to write, and `python3` is required:
 
 ```bash
-infraguard init
-~/infraguard-workspace/run.sh
+infraguard init                      # creates ~/infraguard-workspace/, including run.sh
+~/infraguard-workspace/run.sh        # runs the script that was just created
 ```
 
 `init` works offline. It creates a private workspace with `host.yaml`, `exceptions.yaml`, the read-only collector and `run.sh`, and never overwrites a file. `run.sh` collects a fresh snapshot, audits it and prints the report paths. Exit status `5` means findings met the `fail_on` threshold, and `4` means something was not assessed.
