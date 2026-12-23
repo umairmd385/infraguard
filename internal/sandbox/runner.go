@@ -60,6 +60,11 @@ func (c EgressCapability) Validate(hasSocket bool) (EgressCapability, bool, erro
 	}
 }
 
+// ProxyPlaceholder is the fixed flag the sandbox replaces with the URL of its
+// loopback bridge, for a scanner that takes its proxy on the command line only.
+// The port is chosen inside the sandbox, so nothing outside it can say it.
+const ProxyPlaceholder = "@PROXY@"
+
 // Spec describes one isolated execution of a manifest-verified external binary.
 type Spec struct {
 	CheckID          string // the check this start serves; recorded
@@ -152,6 +157,9 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 		if err := ValidateDataArg(d); err != nil {
 			return Result{}, err
 		}
+		if d == ProxyPlaceholder {
+			return Result{}, fmt.Errorf("%w: a data argument is the proxy placeholder", ErrInjection)
+		}
 		argv = append(argv, d)
 	}
 	if spec.InputDir != "" {
@@ -184,6 +192,9 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Result, error) {
 	_, loopBridge, err := spec.EgressCapability.Validate(spec.EgressSocket != "")
 	if err != nil {
 		return Result{}, err
+	}
+	if !loopBridge && slices.Contains(spec.Flags, ProxyPlaceholder) {
+		return Result{}, fmt.Errorf("%w: a proxy argument without a loopback bridge", ErrInjection)
 	}
 	if spec.EgressSocket != "" && !loopBridge && (spec.InputDir != "" || spec.RepoDir != "") {
 		// Such a target may use UNIX sockets, and one in the directory, now or

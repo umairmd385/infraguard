@@ -102,6 +102,14 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "proxyarg": // the proxy named on the command line is the one of the environment
+		if len(os.Args) != 4 || os.Args[2] != os.Getenv("HTTP_PROXY") || os.Args[3] != "x@PROXY@" ||
+			!strings.HasPrefix(os.Args[2], "http://127.0.0.1:") {
+			fmt.Fprintln(os.Stderr, "args:", os.Args, os.Getenv("HTTP_PROXY"))
+			os.Exit(60)
+		}
+		fmt.Println("proxyarg-ok")
+
 	case "env":
 		for _, kv := range os.Environ() {
 			if strings.Contains(kv, "HOST_SECRET") {

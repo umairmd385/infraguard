@@ -394,6 +394,11 @@ func runInitChild() error {
 			"NO_PROXY=",
 			"no_proxy=",
 		)
+		for i, arg := range cfg.Argv {
+			if arg == ProxyPlaceholder {
+				cfg.Argv[i] = proxyURL
+			}
+		}
 		// Stdin is already the host's /dev/null; the new root has no /dev.
 		p, err := os.StartProcess("/bin/target", cfg.Argv, &os.ProcAttr{
 			Env:   childEnv,
