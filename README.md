@@ -191,6 +191,8 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 
 ## Vulnerability check (experimental)
 
+For what each external scanner is, why it is here and whether it runs, see the [scanner guide](docs/SCANNERS.md).
+
 `active.vuln-check` looks for known exposures on a web server you are authorized to test: an exposed `.git`, `.svn`, `.env`, `.DS_Store` or `.htpasswd`, `phpinfo`, debug and metrics endpoints, server status pages and published Swagger or OpenAPI files. It runs 13 templates from [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates) v10.5.4 (MIT), all `GET`, about 127 requests per port. No fuzzing, login attempts or out-of-band tests.
 
 It is **experimental**: it has had no independent security review, and it runs on **linux/amd64 only**. Read [its limits](docs/LIMITATIONS.md#vulnerability-check-experimental) before relying on a result.
