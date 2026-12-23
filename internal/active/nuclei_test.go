@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -29,7 +30,9 @@ type scan struct {
 func cleanScan(url string) *scan {
 	s := &scan{url: url, stats: map[string]string{"errors": "0", "templates": "13",
 		"requests": strconv.Itoa(requestsPerURL()), "total": strconv.Itoa(requestsPerURL())}}
-	for id := range pinnedTemplates {
+	// In a fixed order: a case that drops the first line must not drop, at random,
+	// the one another step matched.
+	for _, id := range slices.Sorted(maps.Keys(pinnedTemplates)) {
 		s.lines = append(s.lines, map[string]any{"template-id": id, "url": url, "matcher-status": false,
 			"info": map[string]any{"name": "REMOTE TEXT", "severity": "critical"}})
 	}
