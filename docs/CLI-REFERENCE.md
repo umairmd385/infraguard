@@ -19,6 +19,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 | `doctor` | `infraguard doctor` | None | linux/amd64, linux/arm64 |
 | `version` | `infraguard version` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 | `discover-script` | `infraguard discover-script` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
+| `uninstall` | `infraguard uninstall` | None | linux/amd64, linux/arm64 |
 | `help` | `infraguard help [COMMAND]` | None | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 |
 
 ## `init`
@@ -31,7 +32,7 @@ Create a private workspace offline: configuration, grants for your approval, rea
 
 | Flag | Required | Description |
 |---|---|---|
-| `--dir DIR` | No | Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700. |
+| `--dir DIR` | No | Workspace directory. Default ./infraguard-workspace; where the current folder is not safe for one, a folder per project under $HOME/infraguard-workspaces. An existing directory must already be mode 0700. |
 | `--domain NAME` | No | Public host name to assess; repeat or separate with commas. No wildcards. |
 | `--web-domain NAME` | No | Public web or API host: DNS, TLS and HTTP checks without the email checks. |
 | `--private-domain NAME` | No | Host name on a private network. Needs --cidr and an approval. |
@@ -244,6 +245,18 @@ Print the read-only discovery script, which suggests an init command. InfraGuard
 infraguard discover-script > discover.sh
 infraguard discover-script | bash
 infraguard discover-script | bash -s -- --no-resolve
+```
+
+## `uninstall`
+
+Remove the infraguard binary that is running. Workspaces, reports, audit logs and configuration are kept and listed.
+
+- **Usage:** `infraguard uninstall`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+```sh
+infraguard uninstall
 ```
 
 ## `help`

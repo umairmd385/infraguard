@@ -34,7 +34,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--dir DIR", Required: false, Description: "Workspace directory. Default $HOME/infraguard-workspace. An existing directory must already be mode 0700."},
+			{Name: "--dir DIR", Required: false, Description: "Workspace directory. Default ./infraguard-workspace; where the current folder is not safe for one, a folder per project under $HOME/infraguard-workspaces. An existing directory must already be mode 0700."},
 			{Name: "--domain NAME", Required: false, Description: "Public host name to assess; repeat or separate with commas. No wildcards."},
 			{Name: "--web-domain NAME", Required: false, Description: "Public web or API host: DNS, TLS and HTTP checks without the email checks."},
 			{Name: "--private-domain NAME", Required: false, Description: "Host name on a private network. Needs --cidr and an approval."},
@@ -215,6 +215,16 @@ var commandDocs = []CommandDoc{
 			"infraguard discover-script > discover.sh",
 			"infraguard discover-script | bash",
 			"infraguard discover-script | bash -s -- --no-resolve",
+		},
+	},
+	{
+		Name:      "uninstall",
+		Synopsis:  "infraguard uninstall",
+		Summary:   "Remove the infraguard binary that is running. Workspaces, reports, audit logs and configuration are kept and listed.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Examples: []string{
+			"infraguard uninstall",
 		},
 	},
 	{

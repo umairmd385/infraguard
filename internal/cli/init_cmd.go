@@ -2,7 +2,11 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,13 +71,21 @@ func parseInitFlags(args []string) (initFlags, bool) {
 
 func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 	o := f.options
+	// Without --dir the workspace goes into the current folder, so that each
+	// project has its own; project is that folder.
+	project := ""
 	if o.Dir == "" {
-		home, ok := env.LookupEnv("HOME")
-		if !ok || home == "" {
+		if env.Getwd != nil {
+			if wd, err := env.Getwd(); err == nil && filepath.IsAbs(wd) {
+				project = wd
+			}
+		}
+		if project != "" {
+			o.Dir = filepath.Join(project, "infraguard-workspace")
+		} else if o.Dir = perProjectDir(env, ""); o.Dir == "" {
 			diag.Line("init: HOME is not set; give --dir")
 			return ExitInvalid
 		}
-		o.Dir = filepath.Join(home, "infraguard-workspace")
 	}
 	if f.thisHost && o.Host != "" {
 		diag.Line("init: give --this-host or --host, not both")
@@ -100,6 +112,17 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 	}
 
 	res, err := bootstrap.Create(o, time.Now())
+	moved := false
+	// The current folder cannot hold a workspace (another user could change it,
+	// or it is not on ext4). One that already exists there is never bypassed.
+	if project != "" && errors.Is(err, bootstrap.ErrHost) {
+		if _, statErr := os.Lstat(o.Dir); errors.Is(statErr, fs.ErrNotExist) {
+			if dir := perProjectDir(env, project); dir != "" {
+				o.Dir, moved = dir, true
+				res, err = bootstrap.Create(o, time.Now())
+			}
+		}
+	}
 	if err != nil {
 		diag.Line("init: %s", err)
 		switch {
@@ -122,6 +145,9 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 		run.Cancel()
 	}
 
+	if moved {
+		out.Line("note: %s is not safe for a workspace (another user could change it, or it is not on ext4), so this one is kept in your home folder", project)
+	}
 	out.Line("created %s", res.Dir)
 	for _, name := range res.Files {
 		out.Line("  %s", name)
@@ -138,4 +164,19 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 		out.Line("note: the environment is labelled staging; set --environment for anything else")
 	}
 	return ExitOK
+}
+
+// perProjectDir is the workspace kept in the home folder for a project folder:
+// its name plus a few bytes of its path, so two projects never share one. With
+// no project folder it is the single default workspace. "" without HOME.
+func perProjectDir(env Env, project string) string {
+	home, ok := env.LookupEnv("HOME")
+	if !ok || home == "" {
+		return ""
+	}
+	if project == "" {
+		return filepath.Join(home, "infraguard-workspace")
+	}
+	sum := sha256.Sum256([]byte(project))
+	return filepath.Join(home, "infraguard-workspaces", fmt.Sprintf("%s-%x", bootstrap.ProjectName(project), sum[:3]))
 }

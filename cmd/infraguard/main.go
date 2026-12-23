@@ -33,6 +33,7 @@ func main() {
 		Exit:       os.Exit,
 		Hostname:   os.Hostname,
 		Executable: os.Executable,
+		Getwd:      os.Getwd,
 		HasDocker: func() bool {
 			_, err := os.Stat("/var/run/docker.sock")
 			return err == nil

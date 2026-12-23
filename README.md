@@ -4,7 +4,7 @@
 
 InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accounts, Kubernetes clusters and Linux/Docker hosts that you are authorized to assess. It produces redacted evidence, a tamper-evident audit ledger and JSON/HTML reports, then helps you prioritize fixes and compare runs. It is not a WAF, SIEM, EDR, exploit tool or auto-remediation engine.
 
-**Contents:** [Install](#install) · [Quick start](#quick-start) · [More targets](#more-targets) · [Results](#results) · [CLI commands](#cli-commands) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Security model](#architecture-and-security-model) · [Limitations](#limitations)
+**Contents:** [Install](#install) · [Uninstall](#uninstall) · [Quick start](#quick-start) · [More targets](#more-targets) · [Results](#results) · [CLI commands](#cli-commands) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Security model](#architecture-and-security-model) · [Limitations](#limitations)
 
 ## Install
 
@@ -18,14 +18,31 @@ It downloads the newest release, checks it against the release's `SHA256SUMS` an
 - **Read it first:** download [the script](scripts/install.sh), or take the binary and `SHA256SUMS` from the [releases page](https://github.com/umairmd385/infraguard/releases). The checksum catches a damaged download, not a compromised release: releases are not signed yet.
 - **From source (Go 1.27.5):** `go install github.com/umairmd385/infraguard/cmd/infraguard@latest`, or run `bash scripts/install.sh` in a clone, which builds that clone and writes an example config into `~/.config/infraguard` (or `~/infraguard-config` if `~/.config` is group- or world-writable).
 
+## Uninstall
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/uninstall.sh | bash
+```
+
+This removes the binary and keeps your workspaces and configuration, which hold reports and audit logs. To also delete the workspaces in your home folder and the example config, which cannot be undone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/uninstall.sh | bash -s -- --purge
+```
+
+Workspaces inside project folders or made with `init --dir` are never deleted; remove them yourself. From v0.1.1, `infraguard uninstall` also removes the binary. If you installed into another directory, put `BINDIR=DIR` before `bash`.
+
 ## Quick start
 
 Check the machine you are on. There is no configuration to write, and `python3` is required:
 
 ```bash
-infraguard init                      # creates ~/infraguard-workspace/, including run.sh
-~/infraguard-workspace/run.sh        # runs the script that was just created
+cd ~/code/my-project
+infraguard init                      # creates ./infraguard-workspace/, including run.sh
+./infraguard-workspace/run.sh        # runs the script that was just created
 ```
+
+Each project folder gets its own workspace, with a `.gitignore` so its reports are not committed. A workspace is refused where another user could change it, such as under a world-writable directory; `init` then keeps it in `~/infraguard-workspaces/<folder>-<id>/` instead, says so, and prints the `run.sh` path. From v0.1.1; v0.1.0 always uses `~/infraguard-workspace`.
 
 `init` works offline. It creates a private workspace with `host.yaml`, `exceptions.yaml`, the read-only collector and `run.sh`, and never overwrites a file. `run.sh` collects a fresh snapshot, audits it and prints the report paths. Exit status `5` means findings met the `fail_on` threshold, and `4` means something was not assessed.
 
@@ -97,6 +114,7 @@ Run `infraguard help <command>` for flags, or see [docs/CLI-REFERENCE.md](docs/C
 | `anchor --dir DIR --run ID` | Export or `--verify` an external `ig-anchor-1` audit-ledger/report anchor receipt |
 | `doctor` | Check Linux kernel and platform readiness and the digests of manifest scanner binaries (none in this build) |
 | `discover-script` | Print the read-only discovery script that suggests an `init` command |
+| `uninstall` | Remove the binary; workspaces and configuration are kept |
 | `version` / `help` | Print build/schema metadata or command help |
 
 ### Exit codes

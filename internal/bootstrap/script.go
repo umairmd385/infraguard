@@ -37,6 +37,7 @@ trap 'echo "terminated" >&2; exit 143' TERM
 
 status=0
 reports=()
+pages=()
 skipped=()
 
 note() { # keep 5 (findings) over any other failure
@@ -67,14 +68,16 @@ needs() { # config tool...
 }
 
 audit() {
-  local rc path
+  local rc path html
   echo "== audit $1"
   log="$(mktemp)" || exit 1
   "$infraguard" audit --config "$PWD/$1" | tee -i "$log"
   rc="${PIPESTATUS[0]}"
   path="$(sed -n 's/^report \(\/.*report\.json\)$/\1/p' "$log" | tail -n 1)"
+  html="$(sed -n 's/^report_html \(\/.*\)$/\1/p' "$log" | tail -n 1)"
   rm -f -- "$log"
   if [ -n "$path" ]; then reports+=("$path"); fi
+  if [ -n "$html" ]; then pages+=("$html"); fi
   note "$rc"
 }
 
@@ -147,6 +150,11 @@ fi
 if [ "${#reports[@]}" -gt 1 ]; then
   echo "== correlate"
   "$infraguard" correlate --reports "$(IFS=,; echo "${reports[*]}")" || note $?
+fi
+if [ "${#pages[@]}" -gt 0 ]; then
+  echo
+  echo "Read the findings and fixes in:"
+  printf '  %s\n' "${pages[@]}"
 fi
 if [ "${#skipped[@]}" -gt 0 ]; then
   echo "NOT ASSESSED: ${skipped[*]}" >&2

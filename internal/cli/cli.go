@@ -49,6 +49,7 @@ type Env struct {
 	Hostname   func() (string, error)
 	HasDocker  func() bool
 	Executable func() (string, error) // the binary run.sh calls by default
+	Getwd      func() (string, error) // where init puts a workspace by default
 	// Geteuid, Scanners and ScannerDirs are nil outside tests: the process's
 	// own UID, the embedded manifest and the usual binary directories.
 	Geteuid     func() int
@@ -56,7 +57,7 @@ type Env struct {
 	ScannerDirs []string
 }
 
-const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | help"
+const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | uninstall | help"
 
 // command is a parsed command line.
 type command struct {
@@ -73,7 +74,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "uninstall":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -115,7 +116,7 @@ func parse(args []string) (command, bool) {
 		d, rid, v, ok := parseAnchorFlags(args[1:])
 		c.dir, c.runID, c.verify = d, rid, v
 		return c, ok
-	case "version", "doctor", "discover-script":
+	case "version", "doctor", "discover-script", "uninstall":
 		return c, len(args) == 1
 	case "help", "--help", "-h":
 		if len(args) == 1 {
@@ -160,6 +161,13 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		diag.Line("invalid command or arguments")
 		if len(args) > 0 && args[0] == "init" {
 			diag.Line("for the init options run: infraguard help init")
+		}
+		if len(args) > 0 {
+			if near := suggest(args[0]); near != "" && near != args[0] {
+				diag.Line("did you mean: infraguard %s", near)
+				diag.Line("for all commands run: infraguard help")
+				return ExitInvalid
+			}
 		}
 		diag.Line(usage)
 		return ExitInvalid
@@ -237,6 +245,8 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		return discoverScript(output.Document(stdout), diag)
 	case "doctor":
 		return doctor(out, env)
+	case "uninstall":
+		return uninstall(env, out, diag)
 	default:
 		renderHelp(out, c.topic)
 	}

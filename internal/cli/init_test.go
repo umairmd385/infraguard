@@ -459,3 +459,15 @@ func TestInitSizesMaxTargetsToTheHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestRunScriptSaysWhereToReadTheFindings(t *testing.T) {
+	r := newScriptRun(t, "--domain", "example.com")
+	r.stub(t, "infraguard", `case "$1" in
+validate) exit 0 ;;
+esac
+echo "report /r/1/report.json"; echo "report_html /r/1/report.html"; exit 5`)
+	out, code, _ := r.run()
+	if code != engine.ExitFindings || !strings.HasSuffix(strings.TrimSpace(out), "Read the findings and fixes in:\n  /r/1/report.html") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}

@@ -395,6 +395,8 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 		}
 	}
 	add("run.sh", runScript(o, audits, clusterARN, contextName), 0o700)
+	// A workspace inside a project must not have its reports committed with it.
+	add(".gitignore", []byte("*\n"), 0o600)
 	if err := errors.Join(errs...); err != nil {
 		return fail(err)
 	}
@@ -415,6 +417,15 @@ func hostTargets(n int) int {
 
 // defaultProject labels reports after the workspace directory.
 func defaultProject(dir string) string {
+	// Every workspace made in a project folder has the same name; use the folder's.
+	if filepath.Base(dir) == "infraguard-workspace" {
+		dir = filepath.Dir(dir)
+	}
+	return ProjectName(dir)
+}
+
+// ProjectName is a folder's name reduced to what a project name allows.
+func ProjectName(dir string) string {
 	name := nonProject.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-")
 	name = strings.TrimLeft(name, "-")
 	name = strings.TrimRight(name[:min(len(name), 64)], "-")

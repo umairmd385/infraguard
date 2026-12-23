@@ -108,7 +108,7 @@ main() {
   *) echo "Add $bindir to PATH first (export PATH=\"$bindir:\$PATH\"), then start with:" ;;
   esac
   echo "  infraguard init"
-  echo "  ~/infraguard-workspace/run.sh"
+  echo "  ./infraguard-workspace/run.sh      # init prints the exact path"
 }
 
 # Last line: a download cut off part way runs nothing.
