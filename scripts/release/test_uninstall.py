@@ -55,6 +55,12 @@ class Uninstall(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(self.run_sh.exists())
 
+    def test_removes_the_copy_in_gos_bin_directory(self):
+        other = self.put("go/bin/infraguard")
+        code, out = self.uninstall()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(other.exists())
+
     def test_nothing_installed_is_not_an_error(self):
         self.binary.unlink()
         code, out = self.uninstall()

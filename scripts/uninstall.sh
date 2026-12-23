@@ -23,10 +23,9 @@ main() {
   : "${HOME:?HOME is not set}"
 
   local bins=("${BINDIR:-$HOME/.local/bin}/infraguard")
-  # "make install" and "go install" put it in Go's bin directory.
-  if command -v go >/dev/null 2>&1; then
-    dir="$(go env GOPATH 2>/dev/null)" && [ -n "$dir" ] && bins+=("$dir/bin/infraguard")
-  fi
+  # "make install" and "go install" put it in Go's bin directory. Go itself is
+  # not run: that writes its own files into HOME.
+  bins+=("${GOBIN:-${GOPATH:-$HOME/go}/bin}/infraguard")
   for bin in "${bins[@]}"; do
     if [ -f "$bin" ] || [ -L "$bin" ]; then
       rm -f -- "$bin"
