@@ -8,23 +8,15 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 ## Install
 
-You need Linux 5.6+ (`amd64` or `arm64`), Go 1.27.5, and an `ext2`/`ext3`/`ext4` filesystem for reports. `arm64` is not runtime-qualified, and no platform is formally qualified yet ([platform support](docs/PLATFORM-SUPPORT.md)). On Windows, use WSL2 on an `ext4` directory.
-
-With Go:
-
 ```bash
-go install github.com/umairmd385/infraguard/cmd/infraguard@latest
-export PATH="$(go env GOPATH)/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/install.sh | bash
 ```
 
-Or from the root of a clone:
+It downloads the newest release, checks it against the release's `SHA256SUMS` and installs `infraguard` into `~/.local/bin`; add that to your `PATH` if it is not there. No Go is needed. You need Linux 5.6+ (`amd64` or `arm64`) and an `ext2`/`ext3`/`ext4` filesystem for reports. `arm64` is not runtime-qualified, and no platform is formally qualified yet ([platform support](docs/PLATFORM-SUPPORT.md)). On Windows, use WSL2 on an `ext4` directory.
 
-```bash
-bash scripts/install.sh                 # installs into ~/.local/bin and runs doctor
-export PATH="$HOME/.local/bin:$PATH"    # if it is not already there
-```
-
-The script also puts an example config in `~/.config/infraguard` (or `~/infraguard-config` if `~/.config` is group- or world-writable). `make install` is an alternative that installs into Go's bin directory.
+- **A specific release:** put `INFRAGUARD_VERSION=v0.1.0` before `bash`. `BINDIR=DIR` changes the install directory.
+- **Read it first:** download [the script](scripts/install.sh), or take the binary and `SHA256SUMS` from the [releases page](https://github.com/umairmd385/infraguard/releases). The checksum catches a damaged download, not a compromised release: releases are not signed yet.
+- **From source (Go 1.27.5):** `go install github.com/umairmd385/infraguard/cmd/infraguard@latest`, or run `bash scripts/install.sh` in a clone, which builds that clone and writes an example config into `~/.config/infraguard` (or `~/infraguard-config` if `~/.config` is group- or world-writable).
 
 ## Quick start
 
@@ -202,7 +194,7 @@ flowchart TD
 - **Release scripts and boundary checks:**
   - `make test` runs race-enabled unit/integration tests plus the isolated `netguard` no-egress harness.
   - [verify-boundary.sh](scripts/release/verify-boundary.sh) verifies package capability boundaries (`tools/boundarycheck`) and zero test-package leakage into production binaries.
-  - [package-release.sh](scripts/release/package-release.sh) builds `-trimpath` `CGO_ENABLED=0` `linux/amd64` and `linux/arm64` binaries, runs binary inspection, emits `infraguard.cdx.json`, and writes `SHA256SUMS`.
+  - [package-release.sh](scripts/release/package-release.sh) builds `-trimpath` `CGO_ENABLED=0` `linux/amd64` and `linux/arm64` binaries, runs binary inspection, emits `infraguard.cdx.json`, and writes `SHA256SUMS`. Pushing a `v*` tag runs [release.yml](.github/workflows/release.yml), which publishes them as a pre-release.
 - **External audit anchoring:** exporting `infraguard anchor --dir reports/<name> --run <run_id> > run-anchor.json` and storing that receipt outside the target host allows adding `--verify run-anchor.json` later to detect full-directory ledger rewrites, not only partial record edits.
 
 ## Limitations
