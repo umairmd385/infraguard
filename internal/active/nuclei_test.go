@@ -363,3 +363,24 @@ func FuzzNucleiOutput(f *testing.F) {
 		}
 	})
 }
+
+// MaxPorts is what init allows: that many must be planned and one more not.
+func TestMaxPortsMatchesThePlan(t *testing.T) {
+	n := MaxPorts(5, 2*time.Minute)
+	if n != 4 {
+		t.Fatalf("MaxPorts = %d", n)
+	}
+	for extra, want := range map[int]findings.State{0: "", 1: findings.Skipped} {
+		ports := make([]uint16, n+extra)
+		for i := range ports {
+			ports[i] = uint16(1000 + i)
+		}
+		_, state, reason := planScan(Request{Target: "app.example.com", ScanTarget: "10.0.0.1", GrantPorts: ports, Rate: 5, Timeout: 2 * time.Minute})
+		if state != want {
+			t.Errorf("%d ports: %q %s", len(ports), state, reason)
+		}
+	}
+	if MaxPorts(0, time.Minute) != 0 {
+		t.Error("no rate, no ports")
+	}
+}

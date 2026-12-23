@@ -93,8 +93,8 @@ collect() { # config snapshot-name command...
 }
 `)
 	for _, name := range hostAudits {
-		if name == "private.yaml" { // grant-gated: say why when it has expired
-			b.WriteString("\nif allowed private.yaml; then audit private.yaml; fi\n")
+		if name == "private.yaml" || name == "active.yaml" { // grant-gated: say why when it has expired
+			b.WriteString("\nif allowed " + name + "; then audit " + name + "; fi\n")
 		} else {
 			b.WriteString("\naudit " + name + "\n")
 		}

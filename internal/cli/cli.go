@@ -57,7 +57,7 @@ type Env struct {
 	ScannerDirs []string
 }
 
-const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | uninstall | help"
+const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | uninstall | help"
 
 // command is a parsed command line.
 type command struct {

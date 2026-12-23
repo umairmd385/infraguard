@@ -186,6 +186,35 @@ reporting: {output_directory: ./reports}
 	return rep, ledger.String()
 }
 
+// initE2E scans a workspace exactly as init wrote it: nothing is edited.
+func initE2E(t *testing.T, binary string, addr netip.Addr, port uint16) findings.Report {
+	t.Helper()
+	resolver, zone := startMockDNS(t)
+	zone.mu.Lock()
+	zone.recs[e2eName+". A"] = []dns.RR{mustRR(t, e2eName+". 60 IN A "+addr.String())}
+	zone.mu.Unlock()
+	root := workspaceRoot(t)
+	ws, doc := filepath.Join(root, "ws"), filepath.Join(root, "approval.txt")
+	if err := os.WriteFile(doc, []byte("approved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := initEnv(nil)
+	e.ScannerDirs = []string{filepath.Dir(binary)}
+	code, out, diag := run(e, initArgs(ws, doc, "--scan-domain", e2eName,
+		"--cidr", netip.PrefixFrom(addr, addr.BitLen()).String(),
+		"--scan-port", strconv.Itoa(int(port)), "--dns-resolver", resolver)...)
+	if code != ExitOK {
+		t.Fatalf("init: exit %d\n%s%s", code, out, diag)
+	}
+	code, out, diag = run(e, "audit", "--config", filepath.Join(ws, "active.yaml"))
+	t.Logf("exit %d\n%s%s", code, out, diag)
+	rep, err := findings.Decode(readLatestReport(t, filepath.Join(ws, "reports", "active")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
 // A real Nuclei, in the real sandbox, through the real egress proxy, against
 // servers on this machine. It needs the reviewed binary and an address of this
 // host that the destination policy permits a private grant: see ci.yml.
@@ -278,6 +307,18 @@ func TestNucleiEndToEnd(t *testing.T) {
 			t.Errorf("%s: %d connections and started=%v on record", c.name, dialled, started)
 		}
 	}
+	initialised := startE2ETarget(t, addr, map[string]string{"/.env": "APP_KEY=base64:planted\nDB_PASSWORD=planted\n"})
+	rep := initE2E(t, binary, addr, initialised.port)
+	if len(rep.Checks) != 1 || rep.Checks[0].State != findings.Warning || rep.Checks[0].Completeness != findings.Complete ||
+		len(rep.Findings) != 1 || rep.Findings[0].Key != "nuclei:"+strconv.Itoa(int(initialised.port))+":laravel-env" {
+		t.Errorf("a workspace from init: %+v %+v", rep.Checks, rep.Findings)
+	}
+	initialised.mu.Lock()
+	if len(initialised.strange) > 0 {
+		t.Errorf("a workspace from init: unexpected requests %v", initialised.strange)
+	}
+	initialised.mu.Unlock()
+
 	if n, m := ungranted.Load(), loopback.Load(); n != 0 || m != 0 {
 		t.Fatalf("connections outside the grant: %d to an ungranted port, %d to loopback", n, m)
 	}

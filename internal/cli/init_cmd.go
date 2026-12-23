@@ -26,17 +26,22 @@ func parseInitFlags(args []string) (initFlags, bool) {
 	o := &f.options
 	single := map[string]*string{
 		"--dir": &o.Dir, "--project": &o.Project, "--environment": &o.Environment,
-		"--cluster": &o.Cluster, "--account": &o.Account, "--host": &o.Host, "--dns-resolver": &o.Resolver,
+		"--scan-domain": &o.ScanDomain, "--cluster": &o.Cluster, "--account": &o.Account, "--host": &o.Host, "--dns-resolver": &o.Resolver,
 		"--approval-document": &o.Approval.Document, "--approved-by": &o.Approval.ApprovedBy, "--reference": &o.Approval.Reference,
 	}
 	list := map[string]*[]string{
 		"--domain": &o.Domains, "--web-domain": &o.WebDomains, "--private-domain": &o.PrivateDomains, "--cidr": &o.CIDRs,
+		"--scan-port": &o.ScanPorts,
 	}
 	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		name, value, joined := strings.Cut(args[i], "=")
 		if name == "--this-host" && !joined {
 			f.thisHost = true
+			continue
+		}
+		if name == "--provider-terms-acknowledged" && !joined {
+			o.ProviderTerms = true
 			continue
 		}
 		if !joined {
@@ -92,7 +97,7 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 		return ExitInvalid
 	}
 	// With no target at all, check the machine we are on.
-	if f.thisHost || len(o.Domains)+len(o.WebDomains)+len(o.PrivateDomains)+len(o.CIDRs) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
+	if f.thisHost || len(o.Domains)+len(o.WebDomains)+len(o.PrivateDomains)+len(o.CIDRs) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" && o.ScanDomain == "" {
 		if env.Hostname == nil {
 			diag.Line("init: the host name is unavailable; give --host")
 			return ExitInvalid
@@ -158,12 +163,43 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 	for _, hint := range res.Hints {
 		out.Line("note: %s", hint)
 	}
+	if o.ScanDomain != "" {
+		scanNotes(env, out)
+	}
+	if res.DNSName != "" {
+		out.Line("Next, add this DNS TXT record; the scan checks it to see that you control the name:")
+		out.Line("  name:  %s", res.DNSName)
+		out.Line("  value: %s", res.DNSValue)
+		out.Line("Every address the name resolves to must be inside --cidr.")
+	}
 	out.Line("Nothing was contacted. Review the files, then collect and audit with:")
 	out.Line("  '%s/run.sh'", strings.ReplaceAll(res.Dir, "'", `'\''`))
 	if o.Environment == "" {
 		out.Line("note: the environment is labelled staging; set --environment for anything else")
 	}
 	return ExitOK
+}
+
+const installNuclei = "curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/install.sh | bash -s -- --with-nuclei"
+
+// scanNotes says what on this machine would stop a scan. Nothing is run or read:
+// audit verifies the scanner itself.
+func scanNotes(env Env, out *output.Sink) {
+	if env.System.GOARCH != "amd64" {
+		out.Line("note: the vulnerability check runs on linux/amd64 only; on this machine it is skipped")
+		return
+	}
+	dirs := env.ScannerDirs
+	if len(dirs) == 0 {
+		dirs = []string{"/usr/local/bin", "/usr/bin"}
+	}
+	for _, dir := range dirs {
+		if _, err := os.Lstat(filepath.Join(dir, "nuclei")); err == nil {
+			return
+		}
+	}
+	out.Line("note: Nuclei is not installed, so the scan would be skipped. Install it with:")
+	out.Line("  %s", installNuclei)
 }
 
 // perProjectDir is the workspace kept in the home folder for a project folder:

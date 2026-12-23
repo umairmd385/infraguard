@@ -6,7 +6,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 
 | Command | Synopsis | Network | Platforms |
 |---|---|---|---|
-| `init` | `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]` | None | linux/amd64, linux/arm64 |
+| `init` | `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX]` | None | linux/amd64, linux/arm64 |
 | `validate` | `infraguard validate --config FILE` | None | linux/amd64, linux/arm64 |
 | `plan` | `infraguard plan --config FILE` | None | linux/amd64, linux/arm64 |
 | `audit` | `infraguard audit --config FILE [--no-exceptions]` | Authorized targets/providers/resolvers only (none for offline repository audits) | linux/amd64, linux/arm64 |
@@ -26,7 +26,7 @@ Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-
 
 Create a private workspace offline: configuration, grants for your approval, read-only collectors and a run.sh that collects and audits. With no target it sets up a check of this machine. It never overwrites a file and contacts nothing.
 
-- **Usage:** `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]`
+- **Usage:** `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX]`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
@@ -36,7 +36,10 @@ Create a private workspace offline: configuration, grants for your approval, rea
 | `--domain NAME` | No | Public host name to assess; repeat or separate with commas. No wildcards. |
 | `--web-domain NAME` | No | Public web or API host: DNS, TLS and HTTP checks without the email checks. |
 | `--private-domain NAME` | No | Host name on a private network. Needs --cidr and an approval. |
-| `--cidr PREFIX` | No | Private range that --private-domain names resolve to. |
+| `--cidr PREFIX` | No | Range that --private-domain names resolve to (private), or the addresses of --scan-domain (all private or all public). |
+| `--scan-domain NAME` | No | Experimental, linux/amd64 only: scan one web server you may test for exposed files over HTTPS. Needs --cidr and an approval of at most 7 days. For public addresses init prints a DNS TXT record to add. Not with --private-domain. |
+| `--scan-port N` | No | HTTPS port for --scan-domain; repeat or separate with commas, at most 4. Default 443. Ports 80 and 8080 are refused. |
+| `--provider-terms-acknowledged` | No | Needed for a public scan: you state that the terms of whoever hosts the addresses allow this testing. |
 | `--cluster NAME` | No | Kubernetes cluster name, or an EKS cluster ARN. Needs an approval. |
 | `--account ID` | No | 12-digit AWS account ID. Needs an approval. |
 | `--host NAME` | No | Name for a check of this machine. |
@@ -53,6 +56,7 @@ Create a private workspace offline: configuration, grants for your approval, rea
 infraguard init
 infraguard init --domain example.com,api.example.com
 infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30
+infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 7
 ```
 
 ## `validate`

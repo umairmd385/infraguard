@@ -5,6 +5,7 @@
 package bootstrap
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,11 +17,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/umairmd385/infraguard/internal/active"
 	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/netaddr"
 	"github.com/umairmd385/infraguard/internal/store"
@@ -59,7 +62,10 @@ type Options struct {
 	WebDomains                []string // host checks without the email module
 	PrivateDomains, CIDRs     []string // private network, with the ranges they resolve to
 	Cluster, Account, Host    string
-	Docker                    bool // include the Docker daemon checks
+	ScanDomain                string   // web server to scan; CIDRs then hold its addresses
+	ScanPorts                 []string // HTTPS ports to scan; none means 443
+	ProviderTerms             bool     // the operator's statement, needed for public addresses
+	Docker                    bool     // include the Docker daemon checks
 	Resolver                  string
 	Approval                  Approval
 	Binary                    string // what run.sh calls by default
@@ -73,6 +79,8 @@ type Result struct {
 	Created []string // directories that did not exist before
 	Hints   []string
 	Expires time.Time // zero without a grant
+	// The DNS TXT record to publish before a public scan.
+	DNSName, DNSValue string
 }
 
 type file struct {
@@ -97,6 +105,13 @@ const (
 	maxTargets   = 1000
 	// defaultTargets is what config allows without assessment.max_targets.
 	defaultTargets = 100
+
+	// What a scan needs to finish: see README and LIMITATIONS.
+	scanRate      = 5
+	scanTimeout   = 2 * time.Minute
+	maxScanDays   = 7 // the longest an active grant may last
+	httpPortPlain = 80
+	httpPortAlt   = 8080
 )
 
 // Create validates o completely, then writes the workspace.
@@ -189,16 +204,29 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 	if err != nil {
 		return fail(err)
 	}
+	var scan scanTarget
 	var cidrs []string
-	for _, c := range o.CIDRs {
-		p, err := netip.ParsePrefix(strings.TrimSpace(c))
-		if err != nil || p != p.Masked() || !netaddr.InPrivateRanges(p) {
-			return fail(refuse(ErrInput, "--cidr %q must be a private range written as its network address, such as 10.20.0.0/16", c))
+	if o.ScanDomain != "" {
+		if len(private) > 0 {
+			return fail(refuse(ErrInput, "--scan-domain cannot be combined with --private-domain: --cidr would not say which it is for. Give each its own --dir"))
 		}
-		cidrs = append(cidrs, p.String())
-	}
-	if len(private) > 0 != (len(cidrs) > 0) {
-		return fail(refuse(ErrInput, "--private-domain and --cidr go together: the names to assess and the private ranges they resolve to"))
+		if scan, err = parseScan(o); err != nil {
+			return fail(err)
+		}
+	} else {
+		if len(o.ScanPorts) > 0 || o.ProviderTerms {
+			return fail(refuse(ErrInput, "--scan-port and --provider-terms-acknowledged go with --scan-domain"))
+		}
+		for _, c := range o.CIDRs {
+			p, err := netip.ParsePrefix(strings.TrimSpace(c))
+			if err != nil || p != p.Masked() || !netaddr.InPrivateRanges(p) {
+				return fail(refuse(ErrInput, "--cidr %q must be a private range written as its network address, such as 10.20.0.0/16", c))
+			}
+			cidrs = append(cidrs, p.String())
+		}
+		if len(private) > 0 != (len(cidrs) > 0) {
+			return fail(refuse(ErrInput, "--private-domain and --cidr go together: the names to assess and the private ranges they resolve to"))
+		}
 	}
 	for _, g := range []struct {
 		flag  string
@@ -244,23 +272,26 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			return fail(refuse(ErrInput, "--dns-resolver: not a usable resolver address: %v", err))
 		}
 	}
-	if len(domains)+len(web)+len(private) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" {
+	if len(domains)+len(web)+len(private) == 0 && o.Cluster == "" && o.Account == "" && o.Host == "" && scan.name == "" {
 		return fail(refuse(ErrInput, "nothing to assess: give --domain, --cluster, --account or --host"))
 	}
 
 	var grants []grant
 	var document []byte
 	var documentName string
-	needsGrant := o.Cluster != "" || o.Account != "" || len(private) > 0
+	needsGrant := o.Cluster != "" || o.Account != "" || len(private) > 0 || scan.name != ""
 	a := o.Approval
 	if needsGrant {
 		if a.Document == "" || strings.TrimSpace(a.ApprovedBy) == "" || strings.TrimSpace(a.Reference) == "" || a.ValidDays == 0 {
-			return fail(refuse(ErrApproval, "private, cluster and account checks need an approval you already have: "+
+			return fail(refuse(ErrApproval, "private, cluster, account and scan checks need an approval you already have: "+
 				"--approval-document FILE --approved-by \"name, role\" --reference TICKET --valid-days N. "+
 				"InfraGuard records it; it does not write one for you"))
 		}
 		if a.ValidDays < 1 || a.ValidDays > maxValidDays {
 			return fail(refuse(ErrInput, "--valid-days must be 1 to %d", maxValidDays))
+		}
+		if scan.name != "" && a.ValidDays > maxScanDays {
+			return fail(refuse(ErrInput, "a scan grant lasts at most %d days: give --valid-days 1 to %d, or keep longer-lived checks in their own --dir", maxScanDays, maxScanDays))
 		}
 		if len(a.ApprovedBy) > 256 || len(a.Reference) > 256 {
 			return fail(refuse(ErrInput, "--approved-by and --reference take at most 256 characters"))
@@ -366,6 +397,27 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			Authorization: &authorization{"grants.yaml", newGrant("GR-AWS", "cloud", "provider", []string{o.Account}, "aws-readonly-audit")}}
 		errs = append(errs, configure("aws", c), collector("collect-aws.sh"))
 	}
+	if scan.name != "" {
+		id := newGrant("GR-SCAN", "active", scan.network, []string{scan.name}, "vuln-check-reviewed")
+		g := &grants[len(grants)-1]
+		g.CIDRs, g.Ports = scan.cidrs, scan.ports
+		if scan.network == "public" {
+			var secret [32]byte
+			if _, err := rand.Read(secret[:]); err != nil {
+				return fail(err)
+			}
+			g.VerificationToken, g.ProviderTerms = hex.EncodeToString(secret[:]), true
+			res.DNSName, res.DNSValue = "_infraguard."+scan.name, "infraguard-verify="+g.VerificationToken
+		}
+		c := config{Scope: scope{Domains: []string{scan.name}},
+			Assessment: assessment{Activity: "active", Network: scan.network, Modules: []string{"vuln-check"},
+				HTTPPerSecond: scanRate, PerTargetHTTPPerSecond: scanRate, CheckTimeout: "2m"},
+			Authorization: &authorization{"grants.yaml", id}}
+		if o.Resolver != "" {
+			c.DNS = &dns{o.Resolver}
+		}
+		errs = append(errs, configure("active", c))
+	}
 	if o.Host != "" {
 		modules := []string{"host-sysctl", "host-ssh"}
 		if o.Docker {
@@ -394,6 +446,9 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 			audits = append(audits, group.name)
 		}
 	}
+	if scan.name != "" {
+		audits = append(audits, "active.yaml")
+	}
 	add("run.sh", runScript(o, audits, clusterARN, contextName), 0o700)
 	// A workspace inside a project must not have its reports committed with it.
 	add(".gitignore", []byte("*\n"), 0o600)
@@ -404,6 +459,71 @@ func plan(o Options, now time.Time) (Result, []file, []string, error) {
 		res.Files = append(res.Files, f.path)
 	}
 	return res, files, dirs, nil
+}
+
+// scanTarget is what --scan-domain, --cidr and --scan-port ask to have scanned.
+type scanTarget struct {
+	name, network string
+	cidrs         []string
+	ports         []uint16
+}
+
+func parseScan(o Options) (scanTarget, error) {
+	var t scanTarget
+	if strings.Contains(o.ScanDomain, "*") {
+		return t, refuse(ErrInput, "%q is a wildcard; name the one host to scan", o.ScanDomain)
+	}
+	name, err := hostname.Canonical(strings.TrimSpace(o.ScanDomain))
+	if err != nil {
+		return t, refuse(ErrInput, "%q is not a valid domain name", o.ScanDomain)
+	}
+	t.name = name
+	if len(o.CIDRs) == 0 {
+		return t, refuse(ErrInput, "--scan-domain needs --cidr: every address %s resolves to, such as 203.0.114.7/32", name)
+	}
+	for _, c := range o.CIDRs {
+		p, err := netip.ParsePrefix(strings.TrimSpace(c))
+		network := "public"
+		if err == nil && netaddr.InPrivateRanges(p) {
+			network = "private"
+		}
+		if err != nil || p != p.Masked() || network == "public" && netaddr.SpecialUse(p) {
+			return t, refuse(ErrInput, "--cidr %q must be a private or public range written as its network address, such as 10.20.0.7/32", c)
+		}
+		if t.network != "" && t.network != network {
+			return t, refuse(ErrInput, "the --cidr ranges of a scan must be all private or all public")
+		}
+		t.network = network
+		if !slices.Contains(t.cidrs, p.String()) {
+			t.cidrs = append(t.cidrs, p.String())
+		}
+	}
+	switch {
+	case t.network == "public" && !o.ProviderTerms:
+		return t, refuse(ErrInput, "a public scan needs --provider-terms-acknowledged, by which you state that the terms of whoever hosts these addresses (cloud, CDN or hosting provider) allow this testing")
+	case t.network == "private" && o.ProviderTerms:
+		return t, refuse(ErrInput, "--provider-terms-acknowledged is for a scan of public addresses only")
+	}
+	for _, v := range o.ScanPorts {
+		n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 16)
+		if err != nil || n == 0 {
+			return t, refuse(ErrInput, "--scan-port %q is not a port number", v)
+		}
+		if n == httpPortPlain || n == httpPortAlt {
+			return t, refuse(ErrInput, "--scan-port %d is not scanned: the check covers HTTPS ports only", n)
+		}
+		if !slices.Contains(t.ports, uint16(n)) {
+			t.ports = append(t.ports, uint16(n))
+		}
+	}
+	if len(t.ports) == 0 {
+		t.ports = []uint16{443}
+	}
+	slices.Sort(t.ports)
+	if limit := active.MaxPorts(scanRate, scanTimeout); len(t.ports) > limit {
+		return t, refuse(ErrInput, "one scan takes at most %d ports, or it cannot finish within its time limit", limit)
+	}
+	return t, nil
 }
 
 // hostTargets is the assessment.max_targets that n names need: zero leaves the
@@ -562,6 +682,10 @@ type assessment struct {
 	Network    string   `yaml:"network"`
 	Modules    []string `yaml:"modules,flow"`
 	MaxTargets int      `yaml:"max_targets,omitempty"`
+
+	HTTPPerSecond          int    `yaml:"http_per_second,omitempty"`
+	PerTargetHTTPPerSecond int    `yaml:"per_target_http_per_second,omitempty"`
+	CheckTimeout           string `yaml:"check_timeout,omitempty"`
 }
 type dns struct {
 	Resolver string `yaml:"resolver"`
@@ -602,6 +726,10 @@ type grant struct {
 	Reference      string   `yaml:"reference"`
 	Document       string   `yaml:"document"`
 	DocumentSHA256 string   `yaml:"document_sha256"`
+
+	Ports             []uint16 `yaml:"ports,omitempty"`
+	VerificationToken string   `yaml:"verification_token,omitempty"`
+	ProviderTerms     bool     `yaml:"provider_terms_acknowledged,omitempty"`
 }
 type grantsFile struct {
 	Version int     `yaml:"version"`

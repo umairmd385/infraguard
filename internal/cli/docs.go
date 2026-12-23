@@ -29,7 +29,7 @@ type CommandDoc struct {
 var commandDocs = []CommandDoc{
 	{
 		Name:      "init",
-		Synopsis:  "infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME]",
+		Synopsis:  "infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX]",
 		Summary:   "Create a private workspace offline: configuration, grants for your approval, read-only collectors and a run.sh that collects and audits. With no target it sets up a check of this machine. It never overwrites a file and contacts nothing.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
@@ -38,7 +38,10 @@ var commandDocs = []CommandDoc{
 			{Name: "--domain NAME", Required: false, Description: "Public host name to assess; repeat or separate with commas. No wildcards."},
 			{Name: "--web-domain NAME", Required: false, Description: "Public web or API host: DNS, TLS and HTTP checks without the email checks."},
 			{Name: "--private-domain NAME", Required: false, Description: "Host name on a private network. Needs --cidr and an approval."},
-			{Name: "--cidr PREFIX", Required: false, Description: "Private range that --private-domain names resolve to."},
+			{Name: "--cidr PREFIX", Required: false, Description: "Range that --private-domain names resolve to (private), or the addresses of --scan-domain (all private or all public)."},
+			{Name: "--scan-domain NAME", Required: false, Description: "Experimental, linux/amd64 only: scan one web server you may test for exposed files over HTTPS. Needs --cidr and an approval of at most 7 days. For public addresses init prints a DNS TXT record to add. Not with --private-domain."},
+			{Name: "--scan-port N", Required: false, Description: "HTTPS port for --scan-domain; repeat or separate with commas, at most 4. Default 443. Ports 80 and 8080 are refused."},
+			{Name: "--provider-terms-acknowledged", Required: false, Description: "Needed for a public scan: you state that the terms of whoever hosts the addresses allow this testing."},
 			{Name: "--cluster NAME", Required: false, Description: "Kubernetes cluster name, or an EKS cluster ARN. Needs an approval."},
 			{Name: "--account ID", Required: false, Description: "12-digit AWS account ID. Needs an approval."},
 			{Name: "--host NAME", Required: false, Description: "Name for a check of this machine."},
@@ -55,6 +58,7 @@ var commandDocs = []CommandDoc{
 			"infraguard init",
 			"infraguard init --domain example.com,api.example.com",
 			"infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30",
+			"infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 7",
 		},
 	},
 	{

@@ -69,15 +69,20 @@ func planScan(req Request) (scanPlan, findings.State, string) {
 	}
 	// Refused before any request: a scan that cannot end in time would only
 	// load the target.
-	limit := min(req.Timeout, sandbox.MaxTimeout)
-	if req.Rate < 1 {
-		return p, findings.Skipped, "rate_or_timeout_too_low"
-	}
-	each := time.Duration(requestsPerURL())*time.Second/time.Duration(req.Rate) + startAllowance
-	if time.Duration(len(p.ports))*each > limit {
+	if len(p.ports) > MaxPorts(req.Rate, req.Timeout) {
 		return p, findings.Skipped, "rate_or_timeout_too_low"
 	}
 	return p, "", ""
+}
+
+// MaxPorts is how many ports of one target can be scanned at this request rate
+// within this check timeout.
+func MaxPorts(rate int, timeout time.Duration) int {
+	if rate < 1 {
+		return 0
+	}
+	each := time.Duration(requestsPerURL())*time.Second/time.Duration(rate) + startAllowance
+	return int(max(0, min(timeout, sandbox.MaxTimeout)) / each)
 }
 
 // nucleiFlags is the whole command line but the URL, which follows -u. Nothing

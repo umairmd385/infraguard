@@ -7,6 +7,8 @@
 # workspaces in your home folder, with their reports and audit logs, and the
 # example config. Workspaces in project folders or made with --dir are kept.
 #
+# Nuclei, if install.sh --with-nuclei or you installed it, is left in place.
+#
 #   BINDIR  the directory you installed into (default ~/.local/bin)
 set -euo pipefail
 
@@ -51,6 +53,10 @@ main() {
   if [ "$purge" -eq 1 ]; then
     rmdir -- "$HOME/infraguard-workspaces" 2>/dev/null || true
     echo "Workspaces inside project folders (infraguard-workspace) were not touched."
+  fi
+  local nuclei="${INFRAGUARD_NUCLEI_DIR:-/usr/local/bin}/nuclei"
+  if [ -f "$nuclei" ] || [ -L "$nuclei" ]; then
+    echo "kept $nuclei: to remove it too, run: sudo rm $nuclei"
   fi
   [ "$purge" -eq 1 ] || echo "To delete those too, including reports and audit logs: bash -s -- --purge"
 }

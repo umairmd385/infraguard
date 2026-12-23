@@ -4,7 +4,7 @@
 
 InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accounts, Kubernetes clusters and Linux/Docker hosts that you are authorized to assess. It produces redacted evidence, a tamper-evident audit ledger and JSON/HTML reports, then helps you prioritize fixes and compare runs. It is not a WAF, SIEM, EDR, exploit tool or auto-remediation engine.
 
-**Contents:** [Install](#install) · [Uninstall](#uninstall) · [Quick start](#quick-start) · [More targets](#more-targets) · [Results](#results) · [CLI commands](#cli-commands) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Security model](#architecture-and-security-model) · [Limitations](#limitations)
+**Contents:** [Install](#install) · [Uninstall](#uninstall) · [Quick start](#quick-start) · [Scan a web app](#scan-a-web-app-for-exposed-files-experimental) · [More targets](#more-targets) · [Results](#results) · [CLI commands](#cli-commands) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Security model](#architecture-and-security-model) · [Limitations](#limitations)
 
 ## Install
 
@@ -45,6 +45,32 @@ infraguard init                      # creates ./infraguard-workspace/, includin
 Each project folder gets its own workspace, with a `.gitignore` so its reports are not committed. A workspace is refused where another user could change it, such as under a world-writable directory; `init` then keeps it in `~/infraguard-workspaces/<folder>-<id>/` instead, says so, and prints the `run.sh` path. From v0.1.1; v0.1.0 always uses `~/infraguard-workspace`.
 
 `init` works offline. It creates a private workspace with `host.yaml`, `exceptions.yaml`, the read-only collector and `run.sh`, and never overwrites a file. `run.sh` collects a fresh snapshot, audits it and prints the report paths. Exit status `5` means findings met the `fail_on` threshold, and `4` means something was not assessed.
+
+## Scan a web app for exposed files (experimental)
+
+Looks for an exposed `.git`, `.env`, `phpinfo`, debug endpoints and the like ([what it checks](#vulnerability-check-experimental)) on a web server. Only scan systems you are authorized to test. It runs on **linux/amd64 only**, speaks **HTTPS only**, has had **no independent security review**, and needs a release **newer than v0.1.0**.
+
+You need the address the name resolves to and your written approval as a file.
+
+```bash
+# 1. InfraGuard and the Nuclei it runs (checked against a pinned SHA-256; uses sudo).
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/install.sh | bash -s -- --with-nuclei
+
+# 2. A workspace for one host. Offline: nothing is contacted.
+infraguard init --scan-domain app.example.com --cidr ADDRESS/32 --provider-terms-acknowledged \
+  --approval-document ./approval.pdf --approved-by "Name, role" --reference TICKET --valid-days 7
+
+# 3. Scan.
+./infraguard-workspace/run.sh
+```
+
+**Before step 3, for a public address:** `init` prints a DNS TXT record to add, `_infraguard.app.example.com` with the value `infraguard-verify=<random token>`. The scan reads it first, as proof that you control the name, and does not run without it.
+
+- `--cidr` must cover every address the name resolves to; repeat it for more.
+- `--provider-terms-acknowledged` is your statement that whoever hosts the address (cloud, CDN, hosting provider) allows this testing.
+- On a private network, give the private address and leave that flag out; there is no DNS step.
+- Port 443 is scanned. `--scan-port` picks others, at most four, never 80 or 8080.
+- The approval lasts at most 7 days. After that, run `init` again in a new `--dir`.
 
 ## More targets
 
@@ -169,7 +195,7 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 
 It is **experimental**: it has had no independent security review, and it runs on **linux/amd64 only**. Read [its limits](docs/LIMITATIONS.md#vulnerability-check-experimental) before relying on a result.
 
-InfraGuard does not download Nuclei. Install the official v3.11.1 release, owned by root:
+The `infraguard` binary downloads nothing. `install.sh --with-nuclei` ([above](#scan-a-web-app-for-exposed-files-experimental)) installs the official v3.11.1 release; it never replaces a different `/usr/local/bin/nuclei`, and uninstalling leaves it in place. By hand, owned by root:
 
 ```bash
 curl -fsSLO https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip
@@ -181,7 +207,7 @@ infraguard doctor   # "ok   scanner nuclei 3.11.1: ok"
 
 It also needs unprivileged user namespaces and Linux 5.12+, and InfraGuard must not run as root. Any other Nuclei version or a modified file gives `SKIPPED binary_unavailable`.
 
-`init` does not write `active` configurations. Write two files (and keep them `chmod go-w`):
+`init --scan-domain` writes the two files below for one host. To change them, or to write your own (and keep them `chmod go-w`):
 
 ```yaml
 # active.yaml

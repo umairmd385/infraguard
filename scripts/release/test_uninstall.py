@@ -28,7 +28,8 @@ class Uninstall(unittest.TestCase):
         return p
 
     def uninstall(self, *args):
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home)}
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home),
+               "INFRAGUARD_NUCLEI_DIR": str(self.home / "system-bin")}
         got = subprocess.run(["bash", "-s", "--", *args], input=SCRIPT.read_bytes(), env=env,
                              cwd=self.home, capture_output=True, timeout=60)
         return got.returncode, got.stdout.decode() + got.stderr.decode()
@@ -66,6 +67,15 @@ class Uninstall(unittest.TestCase):
         code, out = self.uninstall()
         self.assertEqual(code, 0, out)
         self.assertIn("not found", out)
+
+    def test_mentions_nuclei_and_leaves_it(self):
+        code, out = self.uninstall()
+        self.assertNotIn("nuclei", out)
+        nuclei = self.put("system-bin/nuclei")
+        code, out = self.uninstall("--purge")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(nuclei.exists())
+        self.assertIn(f"kept {nuclei}", out)
 
     def test_unknown_option_removes_nothing(self):
         code, out = self.uninstall("--all")
