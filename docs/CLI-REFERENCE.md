@@ -211,7 +211,7 @@ infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef --verif
 
 ## `doctor`
 
-Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match.
+Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match; an optional one, such as nuclei, may be absent.
 
 - **Usage:** `infraguard doctor`
 - **Network:** None

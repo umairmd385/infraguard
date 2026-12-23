@@ -36,9 +36,28 @@ func TestDoctorVerifiesScannerBinaries(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("manifest platforms are linux only")
 	}
-	code, out, _ := run(env(nil), "doctor")
-	if code != ExitOK || !strings.Contains(out, "manifest is empty") {
+	// A host without the optional scanner of the embedded manifest is healthy.
+	absent := env(nil)
+	absent.ScannerDirs = []string{t.TempDir()}
+	want := "the manifest has no entry for this platform"
+	if runtime.GOARCH == "amd64" {
+		want = "off  scanner nuclei 3.11.1: missing (optional; not installed)"
+	}
+	if code, out, _ := run(absent, "doctor"); code != ExitOK || !strings.Contains(out, want) {
+		t.Fatalf("embedded manifest: code=%d out=%s", code, out)
+	}
+	empty := env(nil)
+	empty.Scanners = func() (sandbox.Manifest, error) { return sandbox.Manifest{Schema: 1}, nil }
+	if code, out, _ := run(empty, "doctor"); code != ExitOK || !strings.Contains(out, "manifest is empty") {
 		t.Fatalf("empty manifest: code=%d out=%s", code, out)
+	}
+	// An optional scanner that is there and is not the reviewed one still fails.
+	m, dir := doctorManifest(t, "changed", true)
+	m.Entries[0].Optional = true
+	wrong := env(nil)
+	wrong.Scanners, wrong.ScannerDirs = func() (sandbox.Manifest, error) { return m, nil }, []string{dir}
+	if code, out, _ := run(wrong, "doctor"); code != ExitUnmet || !strings.Contains(out, "FAIL scanner gitleaks 8.0.0: mismatch") {
+		t.Fatalf("optional mismatch: code=%d out=%s", code, out)
 	}
 	for name, c := range map[string]struct {
 		content string

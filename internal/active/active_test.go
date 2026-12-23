@@ -92,13 +92,6 @@ func TestParseNativeScannerOutputs(t *testing.T) {
 		t.Fatalf("expected Error for ungranted port 22, got %+v", bad.Check)
 	}
 
-	// Nuclei -jsonl fixture.
-	nucleiJSONL := []byte("{\"template-id\":\"exposed-ollama\",\"info\":{\"name\":\"Exposed Ollama API\",\"severity\":\"high\"}}\n")
-	nucOut := ParseOutput("active.vuln-check", "nuclei", "api.example.com", "domain", nucleiJSONL, time.Now())
-	if nucOut.Check.State != findings.Warning || len(nucOut.Findings) != 1 || nucOut.Findings[0].Key != "nuclei:exposed-ollama" || nucOut.Findings[0].Severity != "high" {
-		t.Fatalf("unexpected nuclei output: %+v %+v", nucOut.Check, nucOut.Findings)
-	}
-
 	// ZAP JSON fixture.
 	zapJSON := []byte(`{"site":[{"alerts":[{"pluginid":"10038","alert":"Content Security Policy Header Not Set","riskdesc":"Medium (High)"}]}]}`)
 	zapOut := ParseOutput("active.web-passive", "zap", "api.example.com", "domain", zapJSON, time.Now())

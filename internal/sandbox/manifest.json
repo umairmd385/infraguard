@@ -1,4 +1,20 @@
 {
   "schema": 1,
-  "entries": []
+  "entries": [
+    {
+      "name": "nuclei",
+      "version": "3.11.1",
+      "upstream_tag": "v3.11.1",
+      "class": "active",
+      "platform": "linux/amd64",
+      "sha256": "c49588140f357cbdddd5436dec11201953a4c5390faeec90777f9ee2cfd70251",
+      "source_url": "https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip",
+      "verification_method": "tls-download-only",
+      "license": "MIT",
+      "reviewer": "InfraGuard maintainers (experimental, no independent review)",
+      "reviewed_date": "2026-12-23",
+      "enabled": true,
+      "optional": true
+    }
+  ]
 }

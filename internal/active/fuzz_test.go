@@ -13,7 +13,6 @@ import (
 func FuzzParseScannerOutput(f *testing.F) {
 	for _, seed := range []string{
 		`<nmaprun><host><ports><port protocol="tcp" portid="22"><state state="open"/></port></ports></host></nmaprun>`,
-		`{"template-id":"x","info":{"severity":"high","name":"n"}}`,
 		`{"site":[{"alerts":[{"pluginid":"1","alert":"a","riskdesc":"High (Medium)"}]}]}`,
 		``, `{`, `<!DOCTYPE x>`, `null`,
 	} {

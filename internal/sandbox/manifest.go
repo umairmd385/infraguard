@@ -77,6 +77,9 @@ type Entry struct {
 	Reviewer           string `json:"reviewer"`
 	ReviewedDate       string `json:"reviewed_date"`
 	Enabled            bool   `json:"enabled,omitempty"`
+	// Optional marks a scanner the user installs for one check: its absence is
+	// no fault of the host. A file that differs still is.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // VerifyManifestSignature enforces Ed25519 authenticity over raw manifest JSON

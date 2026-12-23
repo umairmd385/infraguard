@@ -113,7 +113,7 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 				discovered = nil
 			}
 		case "active":
-			got = runActiveChecks(ctx, run, guard, plan, settings, exceptions)
+			got = runActiveChecks(ctx, run, guard, plan, env.ScannerDirs, settings, exceptions)
 		case "repository":
 			got = runRepoChecks(ctx, run, guard, plan, settings, exceptions)
 		case "cloud", "kubernetes", "host":

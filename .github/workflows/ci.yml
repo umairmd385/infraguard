@@ -51,3 +51,44 @@ jobs:
       - run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/config
       - run: go test -run '^$' -fuzz '^FuzzCanonical$' -fuzztime 30s ./internal/hostname
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+  # active.vuln-check against the real Nuclei release, in the real sandbox and
+  # through the real egress proxy. amd64 only: the manifest has no arm64 hash.
+  nuclei-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+      - name: Install the pinned Nuclei release, owned by root
+        env:
+          ZIP: nuclei_3.11.1_linux_amd64.zip
+          ZIP_SHA256: ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+        run: |
+          dir="$(mktemp -d)"
+          curl --fail --silent --show-error --location --proto '=https' --output "$dir/$ZIP" \
+            "https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/$ZIP"
+          echo "$ZIP_SHA256  $dir/$ZIP" | sha256sum --check --strict
+          unzip -q "$dir/$ZIP" nuclei -d "$dir"
+          sudo install -o root -g root -m 0755 "$dir/nuclei" /usr/local/bin/nuclei
+      - name: Enable unprivileged namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The destination policy never permits loopback, so the test servers get a
+      # private address of their own.
+      - name: Address for the test servers
+        run: sudo ip addr add 10.99.0.1/32 dev lo
+      - name: End-to-end scan
+        shell: bash # pipefail
+        env:
+          INFRAGUARD_E2E_NUCLEI: /usr/local/bin/nuclei
+          INFRAGUARD_E2E_ADDR: 10.99.0.1
+        run: |
+          mkdir -p -m 700 "$HOME/.cache/infraguard-tmp"
+          export TMPDIR="$HOME/.cache/infraguard-tmp"
+          go test -count=1 -run '^TestNucleiEndToEnd$' -v ./internal/cli | tee "$TMPDIR/e2e.log"
+          # A skipped test is not a passed one.
+          grep -q -- '^--- PASS: TestNucleiEndToEnd ' "$TMPDIR/e2e.log"

@@ -23,7 +23,6 @@ func TestChecksWithoutAReviewedInvocationNeverRun(t *testing.T) {
 	want := map[string]struct{ activity, reason string }{
 		"active.port-scan":         {"port-scan-tcp-connect", "proxy_path_unproven"},
 		"active.service-detection": {"service-detection", "proxy_path_unproven"},
-		"active.vuln-check":        {"vuln-check-reviewed", "templates_unreviewed"},
 		"active.web-passive":       {"web-passive-scan", "passive_mode_unavailable"},
 	}
 	for check, w := range want {
@@ -45,7 +44,7 @@ func TestChecksWithoutAReviewedInvocationNeverRun(t *testing.T) {
 		}
 	}
 	for _, c := range planner.ActiveCatalogue() {
-		if _, ok := want[c.ID]; !ok {
+		if _, ok := want[c.ID]; !ok && c.ID != "active.vuln-check" { // nuclei_test.go
 			t.Errorf("%s is not accounted for here", c.ID)
 		}
 	}

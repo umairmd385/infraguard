@@ -512,6 +512,8 @@ func doctorScanners(out *output.Sink, env Env) bool {
 		switch {
 		case !h.Entry.Enabled:
 			status, note = "off", " (disabled)"
+		case h.Entry.Optional && h.Status == "missing":
+			status, note = "off", " (optional; not installed)"
 		case h.Status != "ok":
 			status, passed = "FAIL", false
 		}

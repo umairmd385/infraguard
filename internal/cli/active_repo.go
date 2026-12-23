@@ -19,7 +19,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
-func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
+func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, scannerDirs []string, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
 	checks := make([]findings.Check, len(plan))
 	var (
 		mu        sync.Mutex
@@ -28,6 +28,8 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 	)
 
 	canary := &sandbox.Canary{}
+	// One Nuclei at a time: its rate limit is per process, and two would add up.
+	var oneScan sync.Mutex
 	// Verify live DNS control proof and CIDR pinning once per target before active scanning.
 	verifiedIPs := map[string][]string{}
 	verifiedTarget := map[string]bool{}
@@ -75,6 +77,11 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "cancelled"}
 				return
 			}
+			if pc.ID == "active.vuln-check" {
+				// Taken before the handle, whose deadline must not run while waiting.
+				oneScan.Lock()
+				defer oneScan.Unlock()
+			}
 			h, err := guard.Issue(pc.ID, pc.Target, "active:egress")
 			if err != nil {
 				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
@@ -86,7 +93,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 			if _, perr := netip.ParsePrefix(pc.Target); perr == nil {
 				kind = "cidr"
 			} else if ips := verifiedIPs[pc.Target]; len(ips) > 0 {
-				scanTarget = ips[0]
+				scanTarget = scanAddress(ips)
 				resolved = ips
 			}
 			defer guard.Release(h)
@@ -100,6 +107,9 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				GrantPorts:        run.GrantPorts(),
 				Runner:            scannerRunner(guard, canary),
 				Now:               time.Now().UTC(),
+				BinSearchDirs:     scannerDirs,
+				Rate:              scannerRate(settings.Assessment),
+				Timeout:           settings.Assessment.CheckTimeout,
 			}
 			// Preflight first: a check that cannot run needs no proxy.
 			if out, ready := active.Preflight(req); !ready {
@@ -137,6 +147,24 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		Internal: internal,
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
+}
+
+// scannerRate is the request rate a scanner is told. The guard does not see the
+// requests inside a tunnel, so the scanner has to keep the configured limit.
+func scannerRate(a config.Assessment) int { return min(a.HTTPPerSecond, a.PerTargetHTTPPerSecond) }
+
+// scanAddress is the one verified address of a name that a scanner is given:
+// the first IPv4 address, or else the first.
+func scanAddress(ips []string) string {
+	for _, ip := range ips {
+		if a, err := netip.ParseAddr(ip); err == nil && a.Is4() {
+			return ip
+		}
+	}
+	if len(ips) == 0 {
+		return ""
+	}
+	return ips[0]
 }
 
 // scannerRunner starts scanners only when the start is on record and the

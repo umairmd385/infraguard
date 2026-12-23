@@ -188,7 +188,7 @@ var commandDocs = []CommandDoc{
 	{
 		Name:      "doctor",
 		Synopsis:  "infraguard doctor",
-		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match.",
+		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match; an optional one, such as nuclei, may be absent.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Examples: []string{

@@ -2,7 +2,6 @@
 package active
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -72,6 +71,8 @@ type Request struct {
 	Runner            SandboxRunner
 	BinSearchDirs     []string
 	Now               time.Time
+	Rate              int           // requests per second a scanner may send
+	Timeout           time.Duration // the check's time limit
 }
 
 // Output summarizes one active check execution.
@@ -87,33 +88,37 @@ func GrantPermits(checkID string, grantedActivities []string) bool {
 	return ok && slices.Contains(grantedActivities, sp.activity)
 }
 
-// unreviewed checks have no invocation that meets S19: Nuclei needs a reviewed
-// template allowlist, and ZAP's quick scan attacks its target. Nmap does not
-// scan ports through a proxy: -sT ignores --proxies, so in the sandbox every
-// port would look closed and an exposed one would pass. They stay off, whatever
-// the manifest holds, until an invocation exists. Their parsers are kept.
+// unreviewed checks have no invocation that meets S19: ZAP's quick scan attacks
+// its target. Nmap does not scan ports through a proxy: -sT ignores --proxies,
+// so in the sandbox every port would look closed and an exposed one would pass.
+// They stay off, whatever the manifest holds, until an invocation exists. Their
+// parsers are kept.
 var unreviewed = map[string]string{
 	"active.port-scan":         "proxy_path_unproven",
 	"active.service-detection": "proxy_path_unproven",
-	"active.vuln-check":        "templates_unreviewed",
 	"active.web-passive":       "passive_mode_unavailable",
 }
 
 // commandLines holds the reviewed fixed flags of each check that may run, given
-// the granted ports. A check without one is refused.
-var commandLines = map[string]func(ports []uint16) []string{}
+// the name to present and the request rate. A check without one is refused.
+var commandLines = map[string]func(name string, rate int) []string{
+	"active.vuln-check": nucleiFlags,
+}
+
+// findBinary is replaced only by this package's tests.
+var findBinary = findVerifiedActiveBinary
 
 // Preflight reports whether the check could run: granted, reviewed, and with a
 // verified binary. If not, the output is its result. It starts nothing, so it
 // comes before the check's proxy.
 func Preflight(req Request) (Output, bool) {
-	_, out, ready := prepare(req)
+	_, _, out, ready := prepare(req)
 	return out, ready
 }
 
-func prepare(req Request) (spec sandbox.Spec, out Output, ready bool) {
-	no := func(out Output) (sandbox.Spec, Output, bool) { return sandbox.Spec{}, out, false }
-	skipped := func(reason string) (sandbox.Spec, Output, bool) {
+func prepare(req Request) (spec sandbox.Spec, plan scanPlan, out Output, ready bool) {
+	no := func(out Output) (sandbox.Spec, scanPlan, Output, bool) { return sandbox.Spec{}, scanPlan{}, out, false }
+	skipped := func(reason string) (sandbox.Spec, scanPlan, Output, bool) {
 		return no(Output{Check: findings.Check{ID: req.CheckID, Version: "1", Target: req.Target, State: findings.Skipped, Reason: reason}})
 	}
 	sp, ok := specByCheck[req.CheckID]
@@ -137,7 +142,14 @@ func prepare(req Request) (spec sandbox.Spec, out Output, ready bool) {
 	if flags == nil {
 		return no(errorOut(req.CheckID, req.Target, "refused"))
 	}
-	entry, hostPath, status := findVerifiedActiveBinary(sp.tool, req.BinSearchDirs)
+	plan, state, reason := planScan(req)
+	switch state {
+	case findings.Skipped:
+		return skipped(reason)
+	case findings.Error:
+		return no(errorOut(req.CheckID, req.Target, reason))
+	}
+	entry, hostPath, status := findBinary(sp.tool, req.BinSearchDirs)
 	if status != "enabled" {
 		return skipped(status)
 	}
@@ -145,41 +157,23 @@ func prepare(req Request) (spec sandbox.Spec, out Output, ready bool) {
 		CheckID:          req.CheckID,
 		Entry:            entry,
 		HostPath:         hostPath,
-		Flags:            flags(req.GrantPorts),
-		DataArgs:         []string{scanTarget},
+		Flags:            flags(plan.name, req.Rate),
 		EgressSocket:     req.EgressSocket,
 		EgressCapability: EgressCapabilityFor(req.CheckID),
-	}, Output{}, true
+	}, plan, Output{}, true
 }
 
 // Run enforces grant activity permission, verifies active binary manifest entry,
 // constructs closed arguments from Snapshot ports/targets, and parses bounded native output.
 func Run(ctx context.Context, req Request) Output {
-	spec, out, ready := prepare(req)
+	spec, plan, out, ready := prepare(req)
 	if !ready {
 		return out
 	}
 	if req.Runner == nil || req.EgressSocket == "" {
 		return errorOut(req.CheckID, req.Target, "refused")
 	}
-	tool := specByCheck[req.CheckID].tool
-	res, err := req.Runner.Run(ctx, spec)
-	if err != nil {
-		if errors.Is(err, sandbox.ErrCanary) {
-			return Output{Check: findings.Check{ID: req.CheckID, Version: "1", Target: req.Target, State: findings.Skipped, Reason: "sandbox_canary_failed"}}
-		}
-		if errors.Is(err, sandbox.ErrOutputLimit) {
-			return partialOut(req.CheckID, req.Target, req.AssetKind, tool, "scanner_limit_reached")
-		}
-		if ctx.Err() != nil {
-			return errorOut(req.CheckID, req.Target, "timeout")
-		}
-		return errorOut(req.CheckID, req.Target, "failed")
-	}
-	if res.ExitCode != 0 {
-		return errorOut(req.CheckID, req.Target, "failed")
-	}
-	return parseOutput(req.CheckID, tool, req.Target, req.AssetKind, req.ResolvedIPs, res.Stdout, req.GrantPorts)
+	return runNuclei(ctx, req, spec, plan) // the only check with a command line
 }
 
 func findVerifiedActiveBinary(tool string, searchDirs []string) (sandbox.Entry, string, string) {
@@ -218,8 +212,8 @@ func parseOutput(checkID, tool, target, assetKind string, resolvedIPs []string, 
 	switch checkID {
 	case "active.port-scan", "active.service-detection":
 		records, perr = parseNmapXML(checkID, trimmed, grantPorts)
-	case "active.vuln-check":
-		records, perr = parseNucleiJSONL(trimmed)
+	case "active.vuln-check": // needs the URL and the statistics: parseNucleiRun
+		return errorOut(checkID, target, "failed")
 	case "active.web-passive":
 		records, perr = parseZAPJSON(trimmed)
 	default:
@@ -314,43 +308,6 @@ func parseNmapXML(checkID string, raw []byte, grantPorts []uint16) ([]parsedReco
 			}
 			out = append(out, parsedRecord{Key: key, Severity: "info", Title: title})
 		}
-	}
-	return out, nil
-}
-
-func parseNucleiJSONL(raw []byte) ([]parsedRecord, error) {
-	sc := bufio.NewScanner(bytes.NewReader(raw))
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	var out []parsedRecord
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var item struct {
-			TemplateID string `json:"template-id"`
-			Matcher    string `json:"matcher-name,omitempty"`
-			Info       struct {
-				Name     string `json:"name"`
-				Severity string `json:"severity"`
-			} `json:"info"`
-		}
-		dec := json.NewDecoder(strings.NewReader(line))
-		if err := dec.Decode(&item); err != nil || item.TemplateID == "" || item.Info.Name == "" || dec.More() {
-			return nil, errors.New("malformed nuclei jsonl")
-		}
-		key := "nuclei:" + item.TemplateID
-		if item.Matcher != "" {
-			key += ":" + item.Matcher
-		}
-		out = append(out, parsedRecord{
-			Key:      key,
-			Severity: item.Info.Severity,
-			Title:    item.Info.Name,
-		})
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
 	}
 	return out, nil
 }

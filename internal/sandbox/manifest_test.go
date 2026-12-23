@@ -67,6 +67,17 @@ func TestEmbeddedManifestValid(t *testing.T) {
 	if m.Schema != 1 {
 		t.Fatalf("got schema %d, want 1", m.Schema)
 	}
+	// One scanner is reviewed: Nuclei, on the one platform whose binary was
+	// hashed. It is the user's to install. Nmap and ZAP stay out.
+	if len(m.Entries) != 1 {
+		t.Fatalf("entries: %+v", m.Entries)
+	}
+	e := m.Entries[0]
+	if e.Name != "nuclei" || e.Version != "3.11.1" || e.Platform != "linux/amd64" || e.Class != "active" ||
+		e.SHA256 != "c49588140f357cbdddd5436dec11201953a4c5390faeec90777f9ee2cfd70251" ||
+		e.License != "MIT" || e.VerificationMethod != "tls-download-only" || !e.Enabled || !e.Optional {
+		t.Fatalf("entry: %+v", e)
+	}
 }
 
 func TestParseManifestValidation(t *testing.T) {
