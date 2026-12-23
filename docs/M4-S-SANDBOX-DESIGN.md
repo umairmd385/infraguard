@@ -1,6 +1,6 @@
 # M4-S Active Network & Repository Sandbox Design
 
-**Status:** containment and M4 active/repository adapters are implemented and wired into `internal/cli`. `internal/sandbox/manifest.json` is empty, so external scanners return `SKIPPED binary_unavailable`. The "Qualification Evidence" column names tests in the code; no qualification run or independent review is recorded.
+**Status:** containment and M4 active/repository adapters are implemented and wired into `internal/cli`. `internal/sandbox/manifest.json` holds Nuclei for linux/amd64 only (experimental, shipped without the arm64 run and independent review this document requires); other external scanners return `SKIPPED binary_unavailable`. The "Qualification Evidence" column names tests in the code; no qualification run or independent review is recorded.
 
 ## 1. Chosen Active & Repository Containment Mechanism (ADR-0003)
 

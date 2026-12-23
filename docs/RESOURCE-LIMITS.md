@@ -51,6 +51,7 @@ or the check is ERROR and the run `incomplete`, with a reason code.
 | Minimum free disk at start | | 600 MiB fixed | Exit 6 |
 | Scanner stdout; stderr (M3+) | | 32 MiB; 1 MiB fixed | Kill, ERROR |
 | Scanner scratch; memory; processes (M3+) | 256 MiB; 512 MiB; 64 | 1 GiB; 2 GiB; 256 | Kill, ERROR |
+| Nuclei time budget per check: 127 requests at the configured rate + 3 s, per HTTPS port | | `check_timeout` | SKIPPED `rate_or_timeout_too_low`, nothing sent |
 | Provider response; pages; records (M3+) | | 8 MiB; 100; 10 000 fixed | Marked partial |
 
 A new externally influenced allocation must add a row here and a test.

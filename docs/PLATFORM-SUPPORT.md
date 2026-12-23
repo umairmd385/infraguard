@@ -8,7 +8,7 @@ are compile-only.
 
 | Platform | validate / plan | audit (native) | External adapters |
 |---|---|---|---|
-| Linux amd64, arm64, kernel 5.6+, ext2/3/4 report directory | Implemented | Implemented | Code present; none enabled (empty manifest) |
+| Linux amd64, arm64, kernel 5.6+, ext2/3/4 report directory | Implemented | Implemented | amd64: Nuclei for `vuln-check` (experimental). arm64 and every other scanner: none enabled |
 | Linux, other report filesystem | Implemented | Refused | Refused |
 | Linux kernel before 5.6 | Refused (exit 6) | Refused | Refused |
 | macOS, Windows | Refused (exit 6) | Refused (exit 6) | Refused |

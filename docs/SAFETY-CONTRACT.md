@@ -29,13 +29,20 @@ Limits: RESOURCE-LIMITS. Tests: REQUIREMENTS-TRACEABILITY.
 No silent fallback: if a control cannot be established, refuse.
 
 **Gaps closed on 2026-12-22.** G1-G8 are closed in code and their numbers are not reused.
-No external scanner can run while the manifest is empty, so none of the scanner controls has
-been exercised by a real scanner, and M1-Q and external review are still pending. Before any
-manifest entry is enabled, note:
+One scanner is enabled since 2026-12-23: Nuclei v3.11.1 on linux/amd64, for
+`active.vuln-check`, labelled **experimental**. No other scanner control has been exercised by
+a real scanner, and M1-Q, M4-S qualification on arm64 and external review are still pending.
+This is an owner decision against the M4-S wiring gate. Note:
 
-- All four `active.*` checks are switched off (`SKIPPED`): the nmap ones because nmap's port
-  scan does not go through the proxy, and the others until a reviewed template allowlist and a
-  passive-only ZAP invocation exist (S19).
+- `active.port-scan`, `active.service-detection` and `active.web-passive` are switched off
+  (`SKIPPED`): the nmap ones because nmap's port scan does not go through the proxy, ZAP until
+  a passive-only invocation exists (S19).
+- `active.vuln-check` runs only the hash-pinned `GET` templates in `internal/active/templates`,
+  and only with the grant activity `vuln-check-reviewed` and control proof. Its requests travel
+  inside TLS tunnels: S07's request rate is kept by the scanner itself, and S18 rests on the
+  template rules that `internal/active` tests.
+- The scanner's loopback bridge opens a connection to the egress proxy only once the scanner
+  sends a byte; a connection that sends none is closed and not recorded.
 - A sandboxed program that connects to the proxy socket directly may not also read a repository
   or input directory. A named pipe inside a scanned directory has not been tested.
 - The sandbox needs Linux 5.12 or later. The process limit is exact from 5.14; on older

@@ -1,6 +1,6 @@
 # Capability matrix
 Status: Accepted at M0 (2026-12-04). Implemented; not qualified (M1-Q). Closed lists: anything not listed is rejected.
-**No external scanner runs:** the embedded manifest is empty, so every check that needs one is SKIPPED.
+**One external scanner runs:** Nuclei on linux/amd64, for `vuln-check` (experimental, not independently reviewed). Every other check that needs a scanner is SKIPPED.
 
 ## Activity x network
 | Activity | network | Grant | Control proof | Sandbox | Since |
@@ -44,7 +44,7 @@ Adding a port or method requires a document change and review.
 | `private-baseline` | The four baseline modules against granted CIDRs | M2 |
 | `port-scan-tcp-connect` | TCP connect to the grant's `ports` | M4 |
 | `service-detection` | Non-intrusive service identification on those ports | M4 |
-| `vuln-check-reviewed` | Hash-allowlisted templates on those ports (allowlist not implemented: the check is switched off) | M4 |
+| `vuln-check-reviewed` | Hash-pinned Nuclei templates on the granted HTTPS ports (experimental, amd64) | M4 |
 | `web-passive-scan` | ZAP passive baseline (no passive-only invocation yet: the check is switched off) | M4 |
 | `aws-readonly-audit` | Read-only AWS snapshot evaluation (`aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail`) | M7 |
 | `k8s-readonly-audit` | Read-only Kubernetes snapshot evaluation (`k8s-workloads`, `k8s-rbac`, `k8s-network`) | M8 |

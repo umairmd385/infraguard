@@ -74,6 +74,8 @@ All seven activities can be authorized. A grant is required for private baseline
 cloud and Kubernetes; passive, repository and host rest on the declared scope. Control
 verification (TXT) runs once per target at the start of an active public audit, before any
 scanner; `validate` and `plan` do not perform it.
+Of the active activities only `vuln-check-reviewed` has a scanner (experimental, amd64; see
+README).
 
 **Lifecycle** (ADR-0013; replaces the earlier Snapshot and Guard pair).
 ```

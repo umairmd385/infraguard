@@ -1,11 +1,17 @@
 # Scanner adapter specification
 **Implementation status:** adapters exist (`internal/passive`, `internal/active`,
-`internal/repo`, `internal/sandbox`), but `internal/sandbox/manifest.json` is empty, so no
-external scanner runs. Native Shodan and Censys clients do not need a binary. No
-qualification run or independent review is recorded. **Not met in code**, to be fixed
-before any manifest entry is added:
-- Nuclei and ZAP are switched off (no template allowlist; ZAP's quick scan is not passive). Both
-  need those before they can be turned on.
+`internal/repo`, `internal/sandbox`). `internal/sandbox/manifest.json` holds one entry, Nuclei
+v3.11.1 for `linux/amd64` (TLS download only: the release's checksum file carries no signature
+that was verified), so `active.vuln-check` runs, **experimental and not independently
+reviewed**. Native Shodan and Censys clients do not need a binary. **Not met:** arm64, M4-S
+qualification and independent review. ZAP stays switched off (its quick scan is not passive).
+
+**Nuclei:** command line fixed in `internal/active/nuclei.go`; the proxy is passed with `-p`,
+because Nuclei ignores the proxy variables. Templates are copied unmodified from
+nuclei-templates v10.5.4 (MIT), pinned by SHA-256 in `internal/active/templates.go` and held to
+`GET`/`HEAD`, `http` only, inline paths, no redirects, credentials, out-of-band or code, by
+`templates_test.go`. Adding or updating one is a code review. `-dut` also requires each
+upstream signature.
 
 **Canary:** before the first scanner of a run starts, probes inside a sandbox must fail to write
 to the read-only trees and to reach a listener on the host's loopback; otherwise no scanner

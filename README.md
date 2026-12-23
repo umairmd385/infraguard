@@ -112,7 +112,7 @@ Run `infraguard help <command>` for flags, or see [docs/CLI-REFERENCE.md](docs/C
 | `history --dir DIR [--format text\|json]` | Inspect and list verified run directories chronologically |
 | `sbom` | Emit a verified CycloneDX 1.5 JSON SBOM and enforce the OSI license allowlist |
 | `anchor --dir DIR --run ID` | Export or `--verify` an external `ig-anchor-1` audit-ledger/report anchor receipt |
-| `doctor` | Check Linux kernel and platform readiness and the digests of manifest scanner binaries (none in this build) |
+| `doctor` | Check Linux kernel and platform readiness and the digests of manifest scanner binaries (Nuclei, optional, amd64) |
 | `discover-script` | Print the read-only discovery script that suggests an `init` command |
 | `uninstall` | Remove the binary; workspaces and configuration are kept |
 | `version` / `help` | Print build/schema metadata or command help |
@@ -140,7 +140,7 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 2. **Verify authorization before touching anything:** Build an immutable authorization snapshot (`infraguard plan`). Private, active, cloud, and Kubernetes assessments require time-bounded grants matching approval document SHA-256 digests (`active` public scopes also require live DNS TXT control proof at audit time).
 3. **Run within enforced boundaries (`infraguard audit`):**
    - Native edge checks (`dns`, `email`, `tls`, `http`) pass through `netguard` (pinned DNS, destination IP policy, rate budgets).
-   - External tools (`subfinder`, `amass`, `nmap`, `httpx`, `nuclei`, `zap`, `gitleaks`) are designed to run inside digest-verified Linux namespace sandboxes. **None runs in this build:** the scanner manifest is empty, so their checks are not run. `shodan` and `censys` are API calls through `netguard`, not external tools.
+   - External tools (`subfinder`, `amass`, `nmap`, `httpx`, `nuclei`, `zap`, `gitleaks`) are designed to run inside digest-verified Linux namespace sandboxes. Only `nuclei` can run in this build, as the [experimental vulnerability check](#vulnerability-check-experimental); the manifest holds no other scanner, so their checks are not run. `shodan` and `censys` are API calls through `netguard`, not external tools.
    - Cloud, Kubernetes, and host modules evaluate read-only JSON snapshots under published least-privilege IAM/RBAC/host profiles and optional `max_snapshot_age` freshness limits (`SKIPPED snapshot_stale` or `connector_unavailable` when there is no snapshot file). A snapshot that is incomplete or names another target does not pass.
 4. **Capture narrow, tamper-evident records:** Persist only allowlisted, secret-redacted evidence fields into `0700` `ext4` storage alongside `audit.jsonl`, schema-verified (schema 1.4) `report.json`, and optional `report.html`.
 5. **Triage & prioritize fixes (`report` & `correlate`):**
@@ -154,13 +154,72 @@ Every assessment follows a controlled, verifiable workflow from declaration to o
 |---|---|---|---|
 | **Baseline external & private posture** | `baseline` (`public`, `private`) | `dns` (`resolution`, `zone`, `caa`, `dnssec`), `email` (`mx`, `spf`, `dmarc`, `dkim`), `tls` (`certificate`, `protocols`), `http` (`response`) | Native Go via `netguard` |
 | **Passive asset discovery** | `passive` (`provider`) | `discovery` (`shodan`, `censys`; `subfinder` and `amass` **not yet usable**), persistent `inventory` | `netguard.ProviderGet` with an API key; special-use suffixes blocked |
-| **Active network & web exposure** (**not yet usable**) | `active` (`public`, `private`) | `port-scan`, `service-detection`, `vuln-check`, `web-passive` | Designed for a sandbox behind a constrained egress proxy with grant port list and DNS TXT control proof; no scanner is enabled |
+| **Known web exposures** (**experimental**, amd64) | `active` (`public`, `private`) | `vuln-check` | 13 reviewed Nuclei templates in a sandbox behind the egress proxy; HTTPS ports only ([setup](#vulnerability-check-experimental)) |
+| **Active network & web scanning** (**not yet usable**) | `active` | `port-scan`, `service-detection`, `web-passive` | No scanner is enabled |
 | **Repository secrets** (**not yet usable**) | `repository` (`offline`) | `repo-secrets` | Designed for a read-only offline sandbox; no scanner is enabled |
 | **AWS posture** | `cloud` (`provider`) | `aws-iam`, `aws-s3`, `aws-vpc`, `aws-cloudtrail` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published least-privilege IAM policy; detects root/wildcard/PassRole escalation, IMDSv1, open admin & AI/vector ports (`11434`, `8000`, `6333`, `8888`, etc.) |
 | **Kubernetes posture** | `kubernetes` (`cluster`) | `k8s-workloads`, `k8s-rbac`, `k8s-network` | Offline verified snapshot (`infra.snapshot_file` + `max_snapshot_age`) & published `get`/`list` ClusterRole; checks privileged pods, `hostPath`, SA tokens, writable rootfs, RBAC, NetworkPolicies, exposed AI ports, Pod Security Admission labels, IRSA roles, and external exposure (admin UIs, plain HTTP, open LoadBalancers) |
 | **Docker & host posture** | `host` (`local`) | `docker-daemon`, `host-sysctl`, `host-ssh` | Offline verified snapshot ([collectors](#snapshot-collectors)) + read-only host path allowlist & freshness enforcement |
 | **Correlation, reporting & history** | Offline | `report` (HTML playbooks), `correlate` (cross-layer attack chains & chokepoints), `diff`, `history` | Reads verified reports and immutable ledgers only; flags indirect prompt-injection strings |
 | **Supply chain & release** | Offline | `sbom` (CycloneDX 1.5 + OSI license policy), `anchor` (`ig-anchor-1`), Ed25519 detached signatures | Go stdlib cryptography only; zero bundled cloud SDKs |
+
+## Vulnerability check (experimental)
+
+`active.vuln-check` looks for known exposures on a web server you are authorized to test: an exposed `.git`, `.svn`, `.env`, `.DS_Store` or `.htpasswd`, `phpinfo`, debug and metrics endpoints, server status pages and published Swagger or OpenAPI files. It runs 13 templates from [nuclei-templates](https://github.com/projectdiscovery/nuclei-templates) v10.5.4 (MIT), all `GET`, about 127 requests per port. No fuzzing, login attempts or out-of-band tests.
+
+It is **experimental**: it has had no independent security review, and it runs on **linux/amd64 only**. Read [its limits](docs/LIMITATIONS.md#vulnerability-check-experimental) before relying on a result.
+
+InfraGuard does not download Nuclei. Install the official v3.11.1 release, owned by root:
+
+```bash
+curl -fsSLO https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip
+echo "ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6  nuclei_3.11.1_linux_amd64.zip" | sha256sum -c
+unzip nuclei_3.11.1_linux_amd64.zip nuclei
+sudo install -o root -g root -m 0755 nuclei /usr/local/bin/nuclei
+infraguard doctor   # "ok   scanner nuclei 3.11.1: ok"
+```
+
+It also needs unprivileged user namespaces and Linux 5.12+, and InfraGuard must not run as root. Any other Nuclei version or a modified file gives `SKIPPED binary_unavailable`.
+
+`init` does not write `active` configurations. Write two files (and keep them `chmod go-w`):
+
+```yaml
+# active.yaml
+version: 1
+project: {name: web, environment: production}
+scope: {domains: [app.example.com]}
+assessment:
+  activity: active
+  network: public
+  modules: [vuln-check]
+  http_per_second: 5            # the scan's request rate is the lower of these two
+  per_target_http_per_second: 5
+  check_timeout: 2m             # all of a target's ports must fit in it
+authorization: {grants_file: grants.yaml, grant_id: GR-WEB-1}
+```
+
+```yaml
+# grants.yaml
+version: 1
+grants:
+  - id: GR-WEB-1
+    activity: active
+    network: public
+    assets: [app.example.com]
+    cidrs: [93.184.216.34/32]   # every address the name resolves to must be inside
+    ports: [443]
+    activities: [vuln-check-reviewed]
+    verification_token: replace-with-a-long-random-token
+    not_before: 2026-12-23T00:00:00Z
+    not_after: 2026-12-29T00:00:00Z   # at most 7 days
+    approved_by: "security lead"
+    reference: "TICKET-1"
+    document: approval.pdf
+    document_sha256: <sha256sum of approval.pdf>
+    provider_terms_acknowledged: true
+```
+
+For a public name, publish the DNS TXT record `_infraguard.app.example.com` with the value `infraguard-verify=<verification_token>`, then run `infraguard validate --config active.yaml` and `infraguard audit --config active.yaml`.
 
 ## Snapshot collectors
 
@@ -187,7 +246,7 @@ flowchart TD
     B -->|missing or invalid| R[Refuse Execution]
     C --> D[Execution Supervisor]
     D --> E[Guarded Native Checks<br/>netguard: DNS / Email / TLS / HTTP]
-    D --> F[Provider APIs and Sandboxed Adapters<br/>Passive / Active / Repo<br/>no scanner enabled yet]
+    D --> F[Provider APIs and Sandboxed Adapters<br/>Passive / Active / Repo<br/>only Nuclei is enabled]
     D --> G[Offline Infra & Least-Privilege Evaluators<br/>AWS / Kubernetes / Host Snapshots]
     E --> H[(Hardened Run Store<br/>audit.jsonl + report.json + report.html)]
     F --> H
@@ -220,7 +279,7 @@ flowchart TD
 See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full technical list:
 
 - **Offline cloud/Kubernetes snapshots:** InfraGuard evaluates exported JSON posture snapshots without bundling live cloud/Kubernetes client SDKs (`connector_unavailable` is reported when no snapshot file is supplied).
-- **External scanners:** `subfinder`, `amass`, the active modules and `repo-secrets` are not yet usable; no scanner binary is enabled in this build.
+- **External scanners:** only `vuln-check` (Nuclei, experimental, amd64) can run. `subfinder`, `amass`, `port-scan`, `service-detection`, `web-passive` and `repo-secrets` are not yet usable.
 - **Host requirements:** Durable `audit` storage requires Linux 5.6+ on `ext2`/`ext3`/`ext4`.
 - **Independent review:** Full external security review and signed tag publication remain pending before a formal `v1.0` production release; assessment output reflects configured scope and coverage rather than certifying security.
 
