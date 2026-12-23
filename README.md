@@ -4,6 +4,10 @@
 
 InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accounts, Kubernetes clusters and Linux/Docker hosts that you are authorized to assess. It produces redacted evidence, a tamper-evident audit ledger and JSON/HTML reports, then helps you prioritize fixes and compare runs. It is not a WAF, SIEM, EDR, exploit tool or auto-remediation engine.
 
+<p align="center">
+  <a href="https://infraguard.corecloudops.com/media/infraguard-demo.mp4"><img src="docs/assets/demo-preview.jpg" alt="Watch the 70-second demo: a scan of a test app is refused without approval, finds two exposed files, and confirms they are fixed" width="720"></a>
+</p>
+
 **Contents:** [Install](#install) · [Uninstall](#uninstall) · [Quick start](#quick-start) · [Scan a web app](#scan-a-web-app-for-exposed-files-experimental) · [More targets](#more-targets) · [Results](#results) · [CLI commands](#cli-commands) · [How it works](#how-it-works) · [Capabilities](#capabilities) · [Security model](#architecture-and-security-model) · [Limitations](#limitations)
 
 ## Install
