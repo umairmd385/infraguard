@@ -51,6 +51,10 @@ func writePrivateBinary(t *testing.T, dir, name string, data []byte, perm os.Fil
 	if err := os.WriteFile(p, data, perm); err != nil {
 		t.Fatalf("write binary: %v", err)
 	}
+	// WriteFile's mode is filtered by the umask; the tests need it exact.
+	if err := os.Chmod(p, perm); err != nil {
+		t.Fatalf("chmod binary: %v", err)
+	}
 	sum := sha256.Sum256(data)
 	return p, hex.EncodeToString(sum[:])
 }
