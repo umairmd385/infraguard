@@ -115,7 +115,9 @@ func forbidden(t *testing.T, address string) *atomic.Int64 {
 func auditE2E(t *testing.T, binary string, addr netip.Addr, port uint16, byAddress bool) (findings.Report, string) {
 	t.Helper()
 	resolver, zone := startMockDNS(t)
+	zone.mu.Lock()
 	zone.recs[e2eName+". A"] = []dns.RR{mustRR(t, e2eName+". 60 IN A "+addr.String())}
+	zone.mu.Unlock()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -246,9 +248,11 @@ func TestNucleiEndToEnd(t *testing.T) {
 		if c.state == findings.Warning {
 			least = 30
 		}
+		c.target.mu.Lock()
 		if n := len(c.target.paths); n < least || len(c.target.strange) > 0 {
 			t.Errorf("%s: %d requests; unexpected %v", c.name, n, c.target.strange)
 		}
+		c.target.mu.Unlock()
 		// Every connection the guard made is to the one granted address and port.
 		granted, dialled, started := netip.AddrPortFrom(addr, c.target.port).String(), 0, false
 		for line := range strings.Lines(ledger) {
