@@ -73,6 +73,7 @@ bash scripts/fixture/run-fixture-tests.sh --race --timeout 40m ./internal/netgua
 python3 -I -m unittest discover -s scripts/qualification -p 'test_*.py'
 python3 -I -m unittest discover -s scripts/fixture -p 'test_*.py'
 python3 -I -B -m unittest discover -s scripts/infra -p 'test_*.py'
+python3 -I -B -m unittest discover -s scripts/release -p 'test_*.py'
 
 [ "$srs" -eq 0 ] || { echo "INCOMPLETE: unexpected skips or incomplete/corrupt test output (see above)"; exit 5; }
 echo "ALL TESTS PASSED"

@@ -1,0 +1,47 @@
+name: release
+
+# Pushing a version tag publishes a GitHub pre-release with static linux/amd64
+# and linux/arm64 binaries. It does not qualify the build: run qualify.yml for that.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+
+      - name: Installer tests and release boundary
+        run: |
+          python3 -I -B -m unittest discover -s scripts/release -p 'test_*.py'
+          bash scripts/release/verify-boundary.sh "$RUNNER_TEMP/boundary"
+
+      - name: Package
+        run: VERSION="$GITHUB_REF_NAME" bash scripts/release/package-release.sh "$RUNNER_TEMP/dist"
+
+      - name: Install what was just packaged
+        run: |
+          BINDIR="$RUNNER_TEMP/bin" INFRAGUARD_DOWNLOAD_BASE="file://$RUNNER_TEMP/dist" bash < scripts/install.sh
+          "$RUNNER_TEMP/bin/infraguard" version | grep -F "infraguard $GITHUB_REF_NAME "
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$GITHUB_REF_NAME" \
+            --notes "Pre-v1.0. No independent security review yet; see docs/LIMITATIONS.md."
