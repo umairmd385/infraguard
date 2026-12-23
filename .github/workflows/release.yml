@@ -5,11 +5,18 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # To publish a tag whose own run failed, without moving the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag, such as v0.1.0"
+        required: true
 permissions:
   contents: read
 env:
   GOTOOLCHAIN: local
   GOFLAGS: -mod=readonly
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -20,10 +27,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           check-latest: false
+
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which the
+      # zero-packet check needs; lifted on this disposable runner only.
+      - name: Enable unprivileged namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Installer tests and release boundary
         run: |
@@ -31,17 +44,17 @@ jobs:
           bash scripts/release/verify-boundary.sh "$RUNNER_TEMP/boundary"
 
       - name: Package
-        run: VERSION="$GITHUB_REF_NAME" bash scripts/release/package-release.sh "$RUNNER_TEMP/dist"
+        run: VERSION="$TAG" bash scripts/release/package-release.sh "$RUNNER_TEMP/dist"
 
       - name: Install what was just packaged
         run: |
           BINDIR="$RUNNER_TEMP/bin" INFRAGUARD_DOWNLOAD_BASE="file://$RUNNER_TEMP/dist" bash < scripts/install.sh
-          "$RUNNER_TEMP/bin/infraguard" version | grep -F "infraguard $GITHUB_REF_NAME "
+          "$RUNNER_TEMP/bin/infraguard" version | grep -F "infraguard $TAG "
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" "$RUNNER_TEMP"/dist/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG" \
             --notes "Pre-v1.0. No independent security review yet; see docs/LIMITATIONS.md."
