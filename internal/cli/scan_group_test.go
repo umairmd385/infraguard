@@ -30,10 +30,17 @@ func TestPlatformIsDecidedByNamespaceNotName(t *testing.T) {
 		// A user or group may be named like a ServiceAccount.
 		{"k8s-rbac-wildcard:crb/x:User:a:ServiceAccount:kube-system/x", false},
 		{"k8s-rbac-wildcard:crb/x:Group:a:ServiceAccount:kube-system/x", false},
+		// Redaction can take the :User: or :Group: of such a name with it.
+		{"k8s-rbac-wildcard:rb/shop/x-token:[REDACTED];:ServiceAccount:kube-system/y#aa1d000000000000", false},
+		{"k8s-rbac-wildcard:rb/shop/x-auth:[REDACTED],:ServiceAccount:kube-system/y#aa1d000000000000", false},
 		{"k8s-psa-missing:kube-system#0123456789abcdef", false},
 		{"k8s-irsa-role:arn:aws:iam::123456789012:role/r:kube-system/deployment/a", true},
-		{"k8s-exposed-admin-ui:ingress:shop/r:kube-system/grafana", true},
-		{"k8s-admin-ui-unknown-scheme:ingress:shop/r:kube-system/grafana", true},
+		// An object of the user's that exposes a system UI is theirs.
+		{"k8s-exposed-admin-ui:ingress:shop/r:kube-system/grafana", false},
+		{"k8s-exposed-admin-ui:httproute:shop/r:kube-system/grafana", false},
+		{"k8s-exposed-admin-ui:ingress:kube-system/r:kube-system/grafana", true},
+		{"k8s-admin-ui-unknown-scheme:ingress:shop/r:kube-system/grafana", false},
+		{"k8s-admin-ui-unknown-scheme:ingress:kube-system/r:kube-system/grafana", true},
 		// Cut after the route, whose namespace is not the service's.
 		{"k8s-exposed-admin-ui:ingress:kube-system/r#0123456789abcdef", false},
 		{"k8s-open-loadbalancer:kube-system/s", true},

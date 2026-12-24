@@ -137,8 +137,9 @@ func platformObject(rule, rest string) bool {
 	case "k8s-psa-missing", "k8s-psa-privileged", "k8s-default-allow-namespace":
 		namespace, found = rest, true
 	case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
-		// A user or group name may itself contain ":ServiceAccount:".
-		if strings.Contains(rest, ":User:") || strings.Contains(rest, ":Group:") {
+		// A user or group name may itself contain ":ServiceAccount:", and
+		// redaction may take the ":User:" or ":Group:" before it.
+		if strings.Contains(rest, ":User:") || strings.Contains(rest, ":Group:") || strings.Contains(rest, "[REDACTED]") {
 			return false
 		}
 		const account = ":ServiceAccount:"
@@ -147,10 +148,16 @@ func platformObject(rule, rest string) bool {
 		}
 	case "k8s-irsa-role", "k8s-exposed-admin-ui", "k8s-admin-ui-unknown-scheme":
 		parts := strings.Split(rest, ":")
-		// An admin UI key is kind:route:service; cut short, its last part is
-		// the route, whose namespace says nothing about the service.
-		if rule != "k8s-irsa-role" && len(parts) != 3 {
-			return false
+		// An admin UI key is kind:route:service. Cut short, its last part is
+		// not the service; and a route of the user's that exposes a system
+		// service is the user's object.
+		if rule != "k8s-irsa-role" {
+			if len(parts) != 3 {
+				return false
+			}
+			if route, _, _ := strings.Cut(parts[1], "/"); !systemNamespace(route) {
+				return false
+			}
 		}
 		namespace, _, found = strings.Cut(parts[len(parts)-1], "/")
 	}
