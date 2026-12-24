@@ -29,6 +29,24 @@ Other ways to install:
 
 ## 2. Your first check
 
+### Quick scan
+
+One command, with no configuration:
+
+```bash
+infraguard scan k8s                  # current kubectl context
+infraguard scan k8s --context NAME
+infraguard scan aws                  # current AWS credentials
+infraguard scan host                 # this machine (Linux only)
+infraguard scan k8s aws              # both, and attack paths across them
+```
+
+It needs `bash` and `python3`, plus `kubectl` or `aws`. It says what it is about to read, prints findings, most severe first, then what was not checked. Low and info findings are only counted unless you add `--all`. `--out DIR` saves JSON, HTML and SARIF reports.
+
+A quick scan records no approval and its result is not tamper-evident; see [what else it does not do](../reference/LIMITATIONS.md#quick-scan-scan). Scan only systems you are authorized to assess.
+
+### Audit
+
 This checks the machine you are on. It needs `python3`.
 
 ```bash

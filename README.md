@@ -12,11 +12,11 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 ## Why InfraGuard
 
-For when you have to show someone else what was assessed, with whose permission, and what was not seen.
+For when you have to show someone else what was assessed, with whose permission, and what was not seen. The scope, approval and record points below are about `audit`; the [quick scan](docs/reference/LIMITATIONS.md#quick-scan-scan) has none of them.
 
 - **It stays inside the scope you declare.** Nothing outside it is contacted.
-- **It asks for permission first.** Private, cloud, cluster and web-scan runs need a time-limited approval with its document.
-- **You can read what collects your data.** Cloud, cluster and host data comes from short read-only scripts; the program checks the saved file offline.
+- **It asks for permission first.** This applies to `audit`: private, cloud, cluster and web-scan runs need a time-limited approval with its document.
+- **You can read what collects your data.** Cloud, cluster and host data comes from short read-only scripts; the program checks the saved file offline. `infraguard scan --show-script k8s` (or `aws`, `host`) prints the one `scan` runs.
 - **A gap is not a pass.** Data that could not be read is reported as `UNKNOWN`.
 - **It leaves a record.** Each run keeps its reports and a log of what was authorized and done, and you can compare it with the last one. To [show a run was not altered](docs/guide/results.md#show-a-run-was-not-altered), keep an `anchor` receipt somewhere else.
 
@@ -32,7 +32,15 @@ Linux 5.6+ (`amd64` or `arm64`), with `ext4` for reports. No Go needed. On Windo
 
 ## Quick start
 
-Check the machine you are on (needs `python3`):
+Look at your current cluster, with no configuration (needs `bash`, `python3` and `kubectl`):
+
+```bash
+infraguard scan k8s              # also: scan aws, scan host (Linux), scan k8s aws
+```
+
+It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and writes no file unless you give `--out DIR`. `scan` is on `main`; an installed release may not have it yet.
+
+For an audit with an approval and a record, create a workspace. This one checks the machine you are on:
 
 ```bash
 mkdir -p ~/ig-first && cd ~/ig-first

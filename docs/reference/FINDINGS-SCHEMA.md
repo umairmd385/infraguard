@@ -81,7 +81,10 @@ grant, `config` digest or `audit_head`, `digests` holds `snapshot` alone, and ac
 network are `kubernetes`/`cluster`, `cloud`/`provider` or `host`/`local`. A report with
 `quick_scan` and a schema below 1.8 is refused. Every other report still needs what it did.
 
-**Schema 1.7** adds `snapshot_item` evidence.
+**Schema 1.7** adds the `snapshot_item` evidence type: what a snapshot says at `pointer`, which
+it must carry, with `input`, `value`, `count` and the named fields the infrastructure rules
+read. It does not show that the provider said it. No rule emits it yet, so cloud, Kubernetes
+and host findings still carry no `evidence`.
 
 **Schema 1.6** adds `checks[].regions_excluded`: the enabled regions a narrowed AWS collection did not read (`unlisted` when they could not be named).
 
