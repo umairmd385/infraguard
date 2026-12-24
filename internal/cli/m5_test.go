@@ -69,11 +69,11 @@ reporting: {output_directory: ./reports, formats: [json, html]}
 
 	// Standalone `infraguard report --input R --format html` renders report.json cleanly.
 	code, out, diag = run(e, "report", "--input", reportJSON, "--format", "html")
-	if code != ExitOK || !strings.Contains(out, "InfraGuard Assessment Report") || !strings.Contains(out, "repo.secrets") {
+	if code != engine.ExitIncomplete || !strings.Contains(out, "InfraGuard Assessment Report") || !strings.Contains(out, "repo.secrets") {
 		t.Fatalf("standalone report command failed: code=%d diag=%s", code, diag)
 	}
 	// Reversed --format=html --input=... flags also work cleanly.
-	if c, o, d := run(e, "report", "--format=html", "--input="+reportJSON); c != ExitOK || !strings.Contains(o, "InfraGuard Assessment Report") {
+	if c, o, d := run(e, "report", "--format=html", "--input="+reportJSON); c != engine.ExitIncomplete || !strings.Contains(o, "InfraGuard Assessment Report") {
 		t.Fatalf("report = flags failed: code=%d diag=%s", c, d)
 	}
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read-only host posture snapshot collector matching M9 HostSnapshot schema.
-# Reads Docker daemon settings, running containers, three sysctls and the
-# effective SSH settings. A section that cannot be read is left out, so the
+# Reads Docker daemon settings and its socket unit, containers (running and
+# stopped), three sysctls and the effective SSH settings. A section that cannot be read is left out, so the
 # evaluator reports it as unknown rather than secure.
 # Set INFRAGUARD_HOST to the name this host has in scope.hosts.
 set -euo pipefail
@@ -96,6 +96,35 @@ def dockerd_args():
             return args[1:]
     return []
 
+UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system",
+             "/usr/lib/systemd/system", "/lib/systemd/system")
+
+def socket_listeners():
+    """docker.socket's ListenStream values with drop-ins applied, or None when
+    there is no unit to read."""
+    main = next((d + "/docker.socket" for d in UNIT_DIRS if os.path.exists(path(d + "/docker.socket"))), None)
+    if main is None:
+        return None
+    dropins = {}
+    for d in UNIT_DIRS:
+        try:
+            names = os.listdir(path(d + "/docker.socket.d"))
+        except FileNotFoundError:
+            continue
+        for name in names:
+            if name.endswith(".conf"):
+                dropins.setdefault(name, d + "/docker.socket.d/" + name)
+    listeners = []
+    for unit in [main] + [dropins[n] for n in sorted(dropins)]:
+        for line in read(unit).splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "ListenStream":
+                listeners = listeners + [value.strip()] if value.strip() else []
+    return listeners
+
+# Sections that were read only in part.
+incomplete = []
+
 def docker_daemon():
     if not docker_installed():
         raise OSError("docker is not installed; deselect docker-daemon if that is expected")
@@ -110,6 +139,19 @@ def docker_daemon():
             hosts.append(args[i + 1])
         elif a.startswith(("--host=", "-H=")):
             hosts.append(a.split("=", 1)[1])
+    # With fd://, or a daemon not yet started by its socket, systemd holds the listeners.
+    activated = any(h.startswith("fd://") for h in hosts)
+    if activated or not args:
+        try:
+            listeners = socket_listeners()
+        except OSError as exc:
+            warn("docker.socket", exc)
+            listeners = None
+        if listeners is None and activated:
+            sys.stderr.write("WARNING: docker_daemon incomplete: dockerd uses fd:// and docker.socket was not read\n")
+            incomplete.append("docker_daemon")
+        # A path or abstract name is a unix socket; a port or address is TCP.
+        hosts += ["tcp://" + v for v in listeners or [] if not v.startswith(("/", "@", "%", "vsock:"))]
     tls = config.get("tlsverify") is True or any(a in ("--tlsverify", "--tlsverify=true") for a in args)
     return {
         "unencrypted_tcp": not tls and any(h.startswith("tcp://") for h in hosts),
@@ -118,10 +160,17 @@ def docker_daemon():
             or any(a in ("--no-new-privileges", "--no-new-privileges=true") for a in args),
     }
 
+MAX_CONTAINERS = 1000
+
 def containers():
     if not docker_installed():
         raise OSError("docker is not installed")
-    ids = run("docker", "ps", "-q").split()
+    # Running containers first, so the bound drops only stopped ones.
+    ids = list(dict.fromkeys(run("docker", "ps", "-q").split() + run("docker", "ps", "-aq").split()))
+    if len(ids) > MAX_CONTAINERS:
+        sys.stderr.write(f"WARNING: containers incomplete: reading {MAX_CONTAINERS} of {len(ids)}\n")
+        incomplete.append("containers")
+        ids = ids[:MAX_CONTAINERS]
     found = json.loads(run("docker", "inspect", *ids)) if ids else []
     def socket(mount):
         source = os.path.normpath(mount.get("Source") or ".")
@@ -140,6 +189,8 @@ for section, collect in (("docker_daemon", docker_daemon), ("containers", contai
         snap[section] = collect()
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         warn(section, exc)
+if incomplete:
+    snap["metadata"]["incomplete"] = incomplete
 
 with open(out_path, "w") as f:
     json.dump(snap, f, indent=2)

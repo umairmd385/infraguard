@@ -8,7 +8,7 @@ import (
 )
 
 // Cloud endpoints blocked on every network and as resolvers (SAFETY-CONTRACT,
-// ADR-0010, decision O-9). Sources: docs/M1-C-DESTINATIONS.md.
+// ADR-0010, decision O-9). Sources: docs/design/M1-C-DESTINATIONS.md.
 var blocked = func() map[netip.Addr]bool {
 	m := map[netip.Addr]bool{}
 	for _, s := range []string{

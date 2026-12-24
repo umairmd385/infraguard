@@ -50,6 +50,8 @@ type K8sSnapshot struct {
 	Gateways        []k8sGateway        `json:"gateways,omitempty"`
 	HTTPRoutes      []k8sHTTPRoute      `json:"http_routes,omitempty"`
 	Services        []k8sService        `json:"services,omitempty"`
+
+	unproven map[string]bool
 }
 
 // ParseK8sSnapshot strictly decodes an offline Kubernetes snapshot JSON blob.
@@ -66,18 +68,20 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 	if dec.More() {
 		return K8sSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
+	s.unproven = unprovenSections(raw, k8sRequired)
 	return s, nil
 }
 
-// broadSubject reports built-in subjects that stand for anyone, or for every
-// service account, and so are never an expected system grant.
+// broadSubject reports subjects that stand for anyone, or for service accounts
+// (all, one namespace's, or one in its user form), and so are never an expected
+// system grant although their names start with "system:".
 func broadSubject(subject string) bool {
 	_, name, _ := strings.Cut(subject, ":")
 	switch name {
 	case "system:anonymous", "system:unauthenticated", "system:authenticated", "system:serviceaccounts":
 		return true
 	}
-	return false
+	return strings.HasPrefix(name, "system:serviceaccounts:") || strings.HasPrefix(name, "system:serviceaccount:")
 }
 
 // EvaluateK8s produces deterministic findings for selected M8 Kubernetes modules.
@@ -88,7 +92,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 
 	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
 		sortBySeverity(modFinds)
-		checks = append(checks, moduleCheck(id, cluster, "snapshot:k8s", snap.Metadata, present, modFinds))
+		checks = append(checks, moduleCheck(id, cluster, "snapshot:k8s", snap.Metadata, without(present, snap.unproven), modFinds))
 		out = append(out, modFinds...)
 	}
 
@@ -181,8 +185,8 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-exposed-ai-service:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        tag + "Workload " + label + " exposes AI/ML inference or vector port without isolation",
-					Impact:       "Unauthenticated AI/vector ports inside or outside the cluster permit model/data extraction and abuse.",
+					Title:        tag + "Workload " + label + " declares a port commonly used by AI or vector services",
+					Impact:       "If an unauthenticated model or vector service listens there, data can be extracted or abused. Reachability, a listening service and network isolation were NOT verified.",
 					Verification: "Inspect Service/Ingress exposure and NetworkPolicies targeting " + ref + ".",
 					Remediation:  findings.Remediation{General: "Place AI services behind authenticated internal gateways and enforce namespace default-deny NetworkPolicies."},
 				}); err == nil {
@@ -231,7 +235,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.rbac", CheckVersion: "1", Key: "k8s-rbac-secrets-access:" + b.Name + ":" + b.Subject, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
-					Title:        "RBAC binding " + b.Name + " exposes Secrets to " + b.Subject,
+					Title:        "RBAC binding " + b.Name + " grants Secrets access to " + b.Subject,
 					Impact:       "Access to Kubernetes Secrets enables credential theft across workloads.",
 					Verification: "Verify whether " + b.Subject + " strictly requires Secret read access.",
 					Remediation:  findings.Remediation{General: "Restrict Secrets access to dedicated workloads via resourceNames or external secret stores."},

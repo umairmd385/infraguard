@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Fixed and configurable bounds from docs/RESOURCE-LIMITS.md (M3+).
+// Fixed and configurable bounds from docs/design/RESOURCE-LIMITS.md (M3+).
 const (
 	MaxStdoutBytes int64 = 32 << 20 // 32 MiB fixed
 	MaxStderrBytes int64 = 1 << 20  // 1 MiB fixed

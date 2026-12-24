@@ -76,13 +76,15 @@ func hasControlChar(s string) bool {
 }
 
 func splitTagValues(raw string) ([]string, bool) {
+	// RFC 9989 allows spaces and tabs around separators, and nothing else.
+	raw = strings.ReplaceAll(raw, "\t", " ")
 	if hasControlChar(raw) {
 		return nil, false
 	}
 	parts := strings.Split(raw, ";")
 	var out []string
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
+		p = strings.Trim(p, " ")
 		if p != "" {
 			out = append(out, p)
 		}

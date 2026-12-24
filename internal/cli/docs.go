@@ -18,6 +18,8 @@ type FlagDoc struct {
 // CommandDoc is the single source of truth for CLI help and generated CLI docs.
 type CommandDoc struct {
 	Name      string
+	Group     string // heading in the overview and the reference
+	Short     string // one plain sentence
 	Synopsis  string
 	Summary   string
 	Network   string
@@ -29,8 +31,10 @@ type CommandDoc struct {
 var commandDocs = []CommandDoc{
 	{
 		Name:      "init",
+		Group:     "Start here",
+		Short:     "Create a ready-to-run workspace for what you want to check.",
 		Synopsis:  "infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX]",
-		Summary:   "Create a private workspace offline: configuration, grants for your approval, read-only collectors and a run.sh that collects and audits. With no target it sets up a check of this machine. It never overwrites a file and contacts nothing.",
+		Summary:   "Writes a private folder with the configuration, a draft approval (grants.yaml) where one is needed, read-only collector scripts and run.sh. Then run that run.sh. With no target it checks this machine. It contacts nothing and never overwrites a file. Targets cannot be added later: run init again with a new --dir.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
@@ -62,35 +66,67 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "discover-script",
+		Group:     "Start here",
+		Short:     "Print a script that suggests your init command.",
+		Synopsis:  "infraguard discover-script",
+		Summary:   "Prints a read-only script; InfraGuard itself runs nothing. Piped to bash, it reads your current kubectl context, AWS identity and host names, resolves names, and prints an init command for you to review.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard discover-script > discover.sh",
+			"infraguard discover-script | bash",
+			"infraguard discover-script | bash -s -- --no-resolve",
+		},
+	},
+	{
+		Name:      "doctor",
+		Group:     "Start here",
+		Short:     "Check that this machine can run InfraGuard.",
+		Synopsis:  "infraguard doctor",
+		Summary:   "Run it after installing, or when a command says a prerequisite is unmet. It checks the Linux kernel and filesystem features and any external scanner, without running one. Exit status 6 means something needed is missing. An optional scanner, such as nuclei, may be absent.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64",
+		Examples: []string{
+			"infraguard doctor",
+		},
+	},
+	{
 		Name:      "validate",
+		Group:     "Run a check",
+		Short:     "Check that a configuration and its approval are accepted.",
 		Synopsis:  "infraguard validate --config FILE",
-		Summary:   "Parse and validate configuration, target scope, grants, and document digests offline without verification queries or target contact.",
+		Summary:   "Use it after editing a file. Reads the configuration, targets, grant and approval document and reports the first problem. Contacts nothing.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
 			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file (read safely without following symlinks)."},
 		},
 		Examples: []string{
-			"infraguard validate --config docs/examples/public-baseline.yaml",
+			"infraguard validate --config baseline.yaml      # inside a workspace made with --domain",
 		},
 	},
 	{
 		Name:      "plan",
+		Group:     "Run a check",
+		Short:     "Show exactly what an audit would check, without running it.",
 		Synopsis:  "infraguard plan --config FILE",
-		Summary:   "Compute effective settings, canonical targets, planned checks, mandatory coverage set, limits, and unresolved runtime blockers.",
+		Summary:   "Use it before an audit. Lists the targets, the checks, which of them must be conclusive, and the rate and time limits. Contacts nothing.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
 			{Name: "--config FILE", Required: true, Description: "Path to the YAML assessment configuration file."},
 		},
 		Examples: []string{
-			"infraguard plan --config docs/examples/public-baseline.yaml",
+			"infraguard plan --config host.yaml              # inside a workspace made by plain 'init'",
 		},
 	},
 	{
 		Name:      "audit",
+		Group:     "Run a check",
+		Short:     "Run the checks and write the report.",
 		Synopsis:  "infraguard audit --config FILE [--no-exceptions]",
-		Summary:   "Execute authorized checks under runtime guardrails, write an immutable audit ledger and report.json (plus report.html if configured), and exit according to policy.",
+		Summary:   "Contacts only the targets you declared (or their provider). Writes report.json, report.html if configured, and an audit log, then exits with a status you can use in CI. Cloud, Kubernetes and host audits read a snapshot file, so run the collector first; run.sh does both.",
 		Network:   "Authorized targets/providers/resolvers only (none for offline repository audits)",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
@@ -98,18 +134,20 @@ var commandDocs = []CommandDoc{
 			{Name: "--no-exceptions", Required: false, Description: "Apply no finding exceptions, so that every finding counts toward fail_on. The exceptions file is still validated."},
 		},
 		Examples: []string{
-			"infraguard audit --config docs/examples/public-baseline.yaml",
-			"infraguard audit --config docs/examples/public-baseline.yaml --no-exceptions",
+			"infraguard audit --config baseline.yaml",
+			"infraguard audit --config baseline.yaml --no-exceptions",
 		},
 	},
 	{
 		Name:      "report",
+		Group:     "Read the results",
+		Short:     "Turn a report.json into HTML or SARIF.",
 		Synopsis:  "infraguard report --input FILE --format html|sarif",
-		Summary:   "Read a verified JSON report offline, correlate findings per asset with dependency-ordered remediation steps, and render context-escaped HTML, or SARIF 2.1.0, to stdout. SARIF results are about assets, not files: each names its asset as a logical location and carries the placeholder file URI infraguard/<asset kind>/<asset> (escaped), because GitHub code scanning requires one. Accepted findings are marked suppressed; for an incomplete or aborted run the SARIF is still written and reports the run as unsuccessful, but a warning goes to stderr and the exit status is 4, because GitHub code scanning may treat results missing from it as fixed.",
+		Summary:   "Prints to standard output, so redirect it to a file. HTML adds related findings and the order to fix them. SARIF 2.1.0 is for code-scanning tools: results name assets, not files, under a placeholder path infraguard/<asset kind>/<asset>. Accepted findings are marked suppressed. For an incomplete run the output is still written, but a warning is printed and the exit status is 4, because a missing result may look fixed. A report in its run folder must match the run's audit log, or it is refused; any other copy is accepted and labelled as unverified input.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--input FILE", Required: true, Description: "Path to a published InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, or v1.4)."},
+			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, or v1.5)."},
 			{Name: "--format FORMAT", Required: true, Description: "Output format. html or sarif."},
 		},
 		Examples: []string{
@@ -118,24 +156,11 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
-		Name:      "correlate",
-		Synopsis:  "infraguard correlate --reports FILE[,FILE...] [--format text|json]",
-		Summary:   "Synthesize cross-layer attack chains, remediation chokepoints, and untrusted prompt-injection warnings across one or more verified JSON reports offline.",
-		Network:   "None",
-		Platforms: "linux/amd64, linux/arm64",
-		Flags: []FlagDoc{
-			{Name: "--reports LIST", Required: true, Description: "Comma-separated paths to verified report.json files."},
-			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
-		},
-		Examples: []string{
-			"infraguard correlate --reports aws/report.json,k8s/report.json,host/report.json",
-			"infraguard correlate --reports report1.json,report2.json --format json",
-		},
-	},
-	{
 		Name:      "diff",
+		Group:     "Read the results",
+		Short:     "Compare two runs: what is new, fixed or unknown.",
 		Synopsis:  "infraguard diff --previous FILE --current FILE [--format text|json|html]",
-		Summary:   "Compare two verified JSON reports offline. Refuses schema downgrades and never reports findings as fixed when the current run is incomplete, aborted, or omitted checks/findings.",
+		Summary:   "Use it after fixing something. A finding is called fixed only when the newer run really checked it again. If the run was incomplete, or read fewer AWS regions, it is shown as indeterminate. Exit status 5 means new or returned problems, 4 means the comparison is incomplete. A report in its run folder must match the run's audit log, or it is refused; any other copy is labelled as unverified input.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
@@ -150,8 +175,10 @@ var commandDocs = []CommandDoc{
 	},
 	{
 		Name:      "history",
+		Group:     "Read the results",
+		Short:     "List past runs in a reports folder.",
 		Synopsis:  "infraguard history --dir DIR [--format text|json]",
-		Summary:   "Verify and list run directories chronologically from a reports root using immutable ledger inspection.",
+		Summary:   "Verifies each run's audit log and lists the runs oldest first. Exit status 4 means at least one run is UNVERIFIED.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
@@ -164,19 +191,28 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
-		Name:      "sbom",
-		Synopsis:  "infraguard sbom",
-		Summary:   "Emit a verified CycloneDX 1.5 JSON software bill of materials and enforce the approved OSI license policy offline.",
+		Name:      "correlate",
+		Group:     "Read the results",
+		Short:     "Connect findings across several reports.",
+		Synopsis:  "infraguard correlate --reports FILE[,FILE...] [--format text|json]",
+		Summary:   "Give it the reports of different layers (cloud, cluster, host). It lists chains of findings that may combine into one attack, the fix that breaks the most chains, and text in findings that looks like instructions aimed at an AI assistant. A chain marked Possible has not been verified. If an input report is incomplete or has insufficient coverage, it is named in the output and the exit status is 4.",
 		Network:   "None",
-		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Platforms: "linux/amd64, linux/arm64",
+		Flags: []FlagDoc{
+			{Name: "--reports LIST", Required: true, Description: "Comma-separated paths to report.json files. One in its run folder must match the audit log; any other is labelled as unverified input."},
+			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
+		},
 		Examples: []string{
-			"infraguard sbom > infraguard.cdx.json",
+			"infraguard correlate --reports aws/report.json,k8s/report.json,host/report.json",
+			"infraguard correlate --reports report1.json,report2.json --format json",
 		},
 	},
 	{
 		Name:      "anchor",
+		Group:     "Prove and audit",
+		Short:     "Save a receipt that shows later whether a run was altered.",
 		Synopsis:  "infraguard anchor --dir DIR --run ID [--verify FILE]",
-		Summary:   "Create or verify an external cryptographic audit-ledger anchor receipt (ig-anchor-1) over a verified run directory.",
+		Summary:   "Prints a small receipt of a run's audit log. Keep it somewhere else. Later, --verify tells you whether the run folder was rewritten since.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
@@ -190,41 +226,37 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
-		Name:      "doctor",
-		Synopsis:  "infraguard doctor",
-		Summary:   "Check host kernel/filesystem/sandbox readiness and verify digests of declared scanner binaries without executing any of them; exit status 6 if an enabled scanner is missing or does not match; an optional one, such as nuclei, may be absent.",
-		Network:   "None",
-		Platforms: "linux/amd64, linux/arm64",
-		Examples: []string{
-			"infraguard doctor",
-		},
-	},
-	{
-		Name:      "version",
-		Synopsis:  "infraguard version",
-		Summary:   "Print InfraGuard version, commit/build info, target OS/architecture, and report schema version.",
+		Name:      "sbom",
+		Group:     "Prove and audit",
+		Short:     "List the software inside this binary.",
+		Synopsis:  "infraguard sbom",
+		Summary:   "Prints a CycloneDX 1.5 software bill of materials, after checking every licence against the allowed list.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
 		Examples: []string{
-			"infraguard version",
+			"infraguard sbom > infraguard.cdx.json",
 		},
 	},
 	{
-		Name:      "discover-script",
-		Synopsis:  "infraguard discover-script",
-		Summary:   "Print the read-only discovery script, which suggests an init command. InfraGuard runs nothing and writes no file; piped to bash, the script reads your kubectl context, AWS caller identity and host names, and resolves names.",
+		Name:      "completion",
+		Group:     "Maintain",
+		Short:     "Set up tab completion.",
+		Synopsis:  "infraguard completion bash|zsh|fish",
+		Summary:   "Prints a completion script for your shell and writes no file: redirect it where your shell loads completions, or source it.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
 		Examples: []string{
-			"infraguard discover-script > discover.sh",
-			"infraguard discover-script | bash",
-			"infraguard discover-script | bash -s -- --no-resolve",
+			"mkdir -p ~/.local/share/bash-completion/completions && infraguard completion bash > ~/.local/share/bash-completion/completions/infraguard",
+			"source <(infraguard completion zsh)      # add to ~/.zshrc after compinit",
+			"mkdir -p ~/.config/fish/completions && infraguard completion fish > ~/.config/fish/completions/infraguard.fish",
 		},
 	},
 	{
 		Name:      "uninstall",
+		Group:     "Maintain",
+		Short:     "Remove InfraGuard, keeping your reports.",
 		Synopsis:  "infraguard uninstall",
-		Summary:   "Remove the infraguard binary that is running. Workspaces, reports, audit logs and configuration are kept and listed.",
+		Summary:   "Removes the infraguard binary that is running. Workspaces, reports, audit logs and configuration are kept and listed.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Examples: []string{
@@ -232,9 +264,23 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "version",
+		Group:     "Maintain",
+		Short:     "Show the version.",
+		Synopsis:  "infraguard version",
+		Summary:   "Prints the version, build revision and platform.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Examples: []string{
+			"infraguard version",
+		},
+	},
+	{
 		Name:      "help",
+		Group:     "Maintain",
+		Short:     "Show this overview, or help for one command.",
 		Synopsis:  "infraguard help [COMMAND]",
-		Summary:   "Show command overview or detailed help for one command.",
+		Summary:   "Run infraguard help COMMAND, or add --help to a command.",
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
 		Examples: []string{
@@ -266,38 +312,34 @@ func findCommandDoc(name string) (CommandDoc, bool) {
 }
 
 func renderHelp(out *output.Sink, topic string) {
-	if topic == "" {
-		out.Line("%s", usage)
-		out.Line("")
-		out.Line("Commands:")
-		for _, c := range commandDocs {
-			out.Line("  %-10s %s", c.Name, c.Summary)
-		}
-		out.Line("")
-		out.Line("Run 'infraguard help <command>' or 'infraguard <command> --help' for command details.")
-		return
-	}
 	c, ok := findCommandDoc(topic)
 	if !ok {
-		out.Line("%s", usage)
+		out.Line("InfraGuard checks infrastructure you are authorized to assess. It changes nothing on your targets.")
+		out.Line("")
+		out.Line("Usage: infraguard COMMAND [flags]")
+		group := ""
+		for _, c := range commandDocs {
+			if c.Group != group {
+				group = c.Group
+				out.Line("")
+				out.Line("%s", group)
+			}
+			out.Line("  %-16s %s", c.Name, c.Short)
+		}
+		out.Line("")
+		out.Line("A first run, checking this machine:")
+		out.Line("  infraguard init")
+		out.Line("  ./infraguard-workspace/run.sh    # init prints the exact path")
+		out.Line("")
+		out.Line("Details for one command: infraguard help COMMAND")
+		out.Line("Guide: %s", guideURL)
 		return
 	}
+	out.Line("%s", c.Short)
+	out.Line("")
 	out.Line("Usage: %s", c.Synopsis)
 	out.Line("")
 	out.Line("%s", c.Summary)
-	out.Line("Network: %s", c.Network)
-	out.Line("Platforms: %s", c.Platforms)
-	if len(c.Flags) > 0 {
-		out.Line("")
-		out.Line("Flags:")
-		for _, f := range c.Flags {
-			req := "optional"
-			if f.Required {
-				req = "required"
-			}
-			out.Line("  %-16s (%s) %s", f.Name, req, f.Description)
-		}
-	}
 	if len(c.Examples) > 0 {
 		out.Line("")
 		out.Line("Examples:")
@@ -305,22 +347,39 @@ func renderHelp(out *output.Sink, topic string) {
 			out.Line("  %s", ex)
 		}
 	}
+	if len(c.Flags) > 0 {
+		out.Line("")
+		out.Line("Flags:")
+		for _, f := range c.Flags {
+			req := ""
+			if f.Required {
+				req = " (required)"
+			}
+			out.Line("  %s%s", f.Name, req)
+			out.Line("      %s", f.Description)
+		}
+	}
+	out.Line("")
+	out.Line("Network: %s", c.Network)
+	out.Line("Platforms: %s", c.Platforms)
 }
+
+const guideURL = "https://github.com/umairmd385/infraguard/tree/main/docs/guide"
 
 // RenderMarkdownDocs formats the CLI command reference as deterministic Markdown.
 func RenderMarkdownDocs() string {
 	var b strings.Builder
 	b.WriteString("# InfraGuard CLI Reference\n\n")
-	b.WriteString("Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/CLI-REFERENCE.md` after changing CLI commands or flags.\n\n")
-	b.WriteString("## Overview\n\n")
-	b.WriteString("| Command | Synopsis | Network | Platforms |\n")
-	b.WriteString("|---|---|---|---|\n")
+	b.WriteString("Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/reference/CLI-REFERENCE.md` after changing CLI commands or flags.\n\n")
+	b.WriteString("For a task-by-task introduction, start with the [user guide](../guide/getting-started.md).\n\n## Overview\n\n")
+	b.WriteString("| Command | What it does | Group |\n")
+	b.WriteString("|---|---|---|\n")
 	for _, c := range commandDocs {
-		fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", c.Name, c.Synopsis, c.Network, c.Platforms)
+		fmt.Fprintf(&b, "| [`%s`](#%s) | %s | %s |\n", c.Name, c.Name, c.Short, c.Group)
 	}
 	for _, c := range commandDocs {
 		fmt.Fprintf(&b, "\n## `%s`\n\n", c.Name)
-		fmt.Fprintf(&b, "%s\n\n", c.Summary)
+		fmt.Fprintf(&b, "**%s**\n\n%s\n\n", c.Short, strings.ReplaceAll(strings.ReplaceAll(c.Summary, "<", "&lt;"), ">", "&gt;"))
 		fmt.Fprintf(&b, "- **Usage:** `%s`\n", c.Synopsis)
 		fmt.Fprintf(&b, "- **Network:** %s\n", c.Network)
 		fmt.Fprintf(&b, "- **Platforms:** %s\n", c.Platforms)

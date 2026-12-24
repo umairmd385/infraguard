@@ -1,6 +1,6 @@
 // Package dns implements the M2-A native DNS assessment checks.
 // It uses only the guarded network interface and holds no raw socket or
-// filesystem capabilities (ADR-0002, docs/CHECK-BOUNDARY.md).
+// filesystem capabilities (ADR-0002, docs/design/CHECK-BOUNDARY.md).
 package dns
 
 import (

@@ -1,4 +1,4 @@
-// Command clidoc generates or verifies docs/CLI-REFERENCE.md directly from internal/cli command metadata.
+// Command clidoc generates or verifies docs/reference/CLI-REFERENCE.md directly from internal/cli command metadata.
 package main
 
 import (

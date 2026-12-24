@@ -59,6 +59,12 @@ type SnapshotMetadata struct {
 	// Incomplete names the sections the collector could not read in full.
 	Incomplete []string `json:"incomplete,omitempty"`
 	Regions    []string `json:"regions,omitempty"`
+	// TrailListRead says that, although cloud_trails is incomplete, some region
+	// listed its trails and every multi-region trail's status was read.
+	TrailListRead bool `json:"trail_list_read,omitempty"`
+	// WorldPortsComplete says that security_groups records every port open to
+	// the world. Older collectors recorded a fixed list.
+	WorldPortsComplete bool `json:"world_ports_complete,omitempty"`
 }
 
 // CheckTarget says why a snapshot may not be evaluated for target; "" means it
@@ -138,10 +144,12 @@ var allowedAWSActions = []string{
 	"iam:GetAccountAuthorizationDetails",
 	"s3:ListAllMyBuckets",
 	"s3:GetBucketPublicAccessBlock",
+	"s3:GetAccountPublicAccessBlock",
 	"s3:GetBucketPolicyStatus",
 	"ec2:DescribeRegions",
 	"ec2:DescribeInstances",
 	"ec2:DescribeSecurityGroups",
+	"ec2:DescribeNetworkInterfaces",
 	"ec2:DescribeVpcs",
 	"cloudtrail:DescribeTrails",
 	"cloudtrail:GetTrailStatus",
@@ -155,15 +163,17 @@ var accountWideAWSActions = []string{
 	"iam:ListUsers",
 	"iam:GetAccountAuthorizationDetails",
 	"s3:ListAllMyBuckets",
+	"s3:GetAccountPublicAccessBlock",
 	"ec2:DescribeRegions",
 	"ec2:DescribeInstances",
 	"ec2:DescribeSecurityGroups",
+	"ec2:DescribeNetworkInterfaces",
 	"ec2:DescribeVpcs",
 	"cloudtrail:DescribeTrails",
 }
 
 var allowedK8sResources = []string{
-	"namespaces", "pods", "networkpolicies", "services", "serviceaccounts",
+	"namespaces", "pods", "deployments", "statefulsets", "daemonsets", "cronjobs", "jobs", "networkpolicies", "services", "serviceaccounts",
 	"ingresses", "gateways", "httproutes",
 	"roles", "clusterroles", "rolebindings", "clusterrolebindings",
 }

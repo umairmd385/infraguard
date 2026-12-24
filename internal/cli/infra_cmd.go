@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"time"
@@ -16,7 +18,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
-func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) engine.Results {
+func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) (results engine.Results) {
 	if settings.Infra.SnapshotFile == "" {
 		return markAllInfra(plan, findings.Skipped, "connector_unavailable", false)
 	}
@@ -39,6 +41,10 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	if err != nil {
 		return markAllInfra(plan, findings.Error, "snapshot_unreadable", false)
 	}
+
+	// The digest of exactly the bytes read, on every result from here on.
+	sum := sha256.Sum256(raw)
+	defer func() { results.InputDigests = map[string]string{"snapshot": hex.EncodeToString(sum[:])} }()
 
 	var (
 		awsSnap  infra.AWSSnapshot
@@ -75,6 +81,8 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	checks := make([]findings.Check, len(plan))
 	collector := findings.Collector{Exceptions: exceptions}
 	internal := false
+	isolation, ctx := engine.NewIsolation(ctx)
+	defer isolation.Close()
 	for i, pc := range plan {
 		if ctx.Err() != nil {
 			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "cancelled"}
@@ -84,29 +92,32 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: reason}
 			continue
 		}
-		h, err := guard.Issue(pc.ID, pc.Target, "snapshot:offline")
-		if err != nil {
-			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
-			continue
-		}
-		var modChecks []findings.Check
 		var modFinds []findings.Finding
-		switch run.Activity() {
-		case "cloud":
-			modChecks, modFinds = infra.EvaluateAWS(pc.Target, []string{pc.Module}, awsSnap)
-		case "kubernetes":
-			modChecks, modFinds = infra.EvaluateK8s(pc.Target, []string{pc.Module}, k8sSnap)
-		case "host":
-			modChecks, modFinds = infra.EvaluateHost(pc.Target, []string{pc.Module}, hostSnap)
-		}
-		guard.Release(h)
-		// A module may hold several checks; this plan entry is one of them.
-		if n := slices.IndexFunc(modChecks, func(c findings.Check) bool { return c.ID == pc.ID }); n >= 0 {
-			checks[i] = modChecks[n]
-		} else {
-			checks[i] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "internal"}
-		}
-		modFinds = slices.DeleteFunc(modFinds, func(f findings.Finding) bool { return f.CheckID != pc.ID })
+		checks[i], modFinds = isolation.Check(pc.ID, pc.Target, func(held *engine.Held) (findings.Check, []findings.Finding) {
+			h, err := guard.Issue(pc.ID, pc.Target, "snapshot:offline")
+			if err != nil {
+				return findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}, nil
+			}
+			held.Defer(func() { guard.Release(h) })
+			held.Unfinished = h.Unfinished
+			inCheck(pc.ID)
+			var modChecks []findings.Check
+			var modFinds []findings.Finding
+			switch run.Activity() {
+			case "cloud":
+				modChecks, modFinds = infra.EvaluateAWS(pc.Target, []string{pc.Module}, awsSnap)
+			case "kubernetes":
+				modChecks, modFinds = infra.EvaluateK8s(pc.Target, []string{pc.Module}, k8sSnap)
+			case "host":
+				modChecks, modFinds = infra.EvaluateHost(pc.Target, []string{pc.Module}, hostSnap)
+			}
+			modFinds = slices.DeleteFunc(modFinds, func(f findings.Finding) bool { return f.CheckID != pc.ID })
+			// A module may hold several checks; this plan entry is one of them.
+			if n := slices.IndexFunc(modChecks, func(c findings.Check) bool { return c.ID == pc.ID }); n >= 0 {
+				return modChecks[n], modFinds
+			}
+			return findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "internal"}, modFinds
+		})
 		addCollectedFindings(&collector, &internal, modFinds)
 	}
 
@@ -114,7 +125,7 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 		Checks:   checks,
 		Findings: collector.Findings(),
 		Omitted:  collector.Omitted(),
-		Internal: internal,
+		Internal: internal || isolation.Panicked(),
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
 }

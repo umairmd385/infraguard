@@ -1,7 +1,7 @@
 package main
 
 // The capability boundary of native check packages (M2-0 P7, ADR-0002,
-// IG-M2P-R2-07; docs/CHECK-BOUNDARY.md). It is an allowlist: what is not named
+// IG-M2P-R2-07; docs/design/CHECK-BOUNDARY.md). It is an allowlist: what is not named
 // is refused. It is a development and release rule, not a sandbox.
 //
 // Every package under the check namespace, and every module package it reaches

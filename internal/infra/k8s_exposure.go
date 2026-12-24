@@ -140,20 +140,34 @@ func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 	var out []findings.Finding
 	for _, w := range snap.Workloads {
 		ref := w.Namespace + "/" + w.Name
+		// Replicas may use several service accounts, two of them with one role.
+		var arns []string
+		subjects := map[string][]string{}
 		for _, sa := range w.ServiceAccountNames {
 			arn := roles[w.Namespace+"/"+sa]
 			if arn == "" {
 				continue
 			}
+			if subjects[arn] == nil {
+				arns = append(arns, arn)
+			}
+			subjects[arn] = append(subjects[arn], "system:serviceaccount:"+w.Namespace+":"+sa)
+		}
+		for _, arn := range arns {
 			// The ARN comes first so that truncation of a long key cannot cut it.
+			n := len(out)
 			k8sFinding(&out, "k8s.identity", asset, findings.Input{
 				Key: "k8s-irsa-role:" + arn + ":" + ref, State: findings.Warning, Severity: "info", Confidence: "high",
-				Title:  systemTag(w.Namespace) + "Workload " + ref + " assumes IAM role " + arn[strings.LastIndex(arn, "/")+1:],
-				Impact: "Code running in the workload holds this role's AWS permissions.",
+				Title: systemTag(w.Namespace) + "Workload " + ref + " is annotated with IAM role " + arn[strings.LastIndex(arn, "/")+1:],
+				Impact: "If the role's trust policy allows this ServiceAccount, code running in the workload holds the role's AWS permissions. " +
+					"The trust policy is not read by this check.",
 				Verification: "Inspect the eks.amazonaws.com/role-arn annotation on the workload's ServiceAccount. " +
 					"EKS Pod Identity associations are not visible from the cluster API and are not listed.",
 				Remediation: findings.Remediation{General: "Keep the role's policies limited to what this workload needs."},
 			})
+			if len(out) > n {
+				out[n].ServiceAccounts = subjects[arn]
+			}
 		}
 	}
 	return out

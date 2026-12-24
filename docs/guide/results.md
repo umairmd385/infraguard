@@ -1,0 +1,75 @@
+# Read and use the results
+
+[Getting started](getting-started.md) · [Troubleshooting](troubleshooting.md)
+
+Each audit writes a folder `reports/<name>/<run_id>/` inside the workspace, where `<name>` is the config name (`host`, `baseline`, `aws`, ...):
+
+- `report.html`: open it in a browser. It is not verified against anything; regenerate it from `report.json` if in doubt.
+- `report.json`: the same results for tools.
+- `audit.jsonl`: the log of what was authorized and done.
+
+## What the states mean
+
+| State | Meaning |
+|---|---|
+| `PASS` | Checked, nothing found |
+| `FAIL` | A problem to fix |
+| `WARNING` | Worth a look |
+| `UNKNOWN` | Could not be decided, often because data was not read. **Not a pass.** |
+| `ERROR` | The check could not run |
+| `SKIPPED` / `NOT_APPLICABLE` | Not run here, with a reason |
+
+Also read the **coverage** line. A run can have no findings and still have checked too little.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Complete, and nothing at or above your `fail_on` level |
+| `1` | Internal error, or output could not be written |
+| `2` | Bad command, configuration or report file |
+| `3` | Refused: not authorized or out of scope |
+| `4` | Incomplete or stopped: something was not assessed |
+| `5` | Findings at or above `fail_on` |
+| `6` | This machine lacks something needed; run `infraguard doctor` |
+| `7` | Complete, but too few checks were conclusive |
+
+`fail_on` is set under `policy` in the config file.
+
+## Fix, then prove it
+
+```bash
+# fix the problem, run run.sh again, then:
+infraguard diff --previous reports/aws/<old>/report.json --current reports/aws/<new>/report.json
+infraguard history --dir reports/aws
+```
+
+`diff` calls a finding fixed only if the new run checked it again.
+
+## Share or combine
+
+`report`, `correlate` and `diff` check a report against its audit log when it is in its run folder, and refuse one that was changed. A copied file is accepted but labelled unverified. They exit `4` for an incomplete run.
+
+```bash
+infraguard report --input reports/aws/<run_id>/report.json --format html > report.html
+infraguard report --input reports/aws/<run_id>/report.json --format sarif > report.sarif
+infraguard correlate --reports <aws-report.json>,<k8s-report.json>
+```
+
+Reports name your real resources. Check them before sharing. SARIF output has not been validated against its schema or uploaded to GitHub code scanning.
+
+## Accept a finding
+
+A known finding can be accepted for up to 90 days, with a named approval, in the file named by `policy.exceptions_file` (`exceptions.yaml` in a workspace). It stays in the report, marked accepted. `audit --no-exceptions` ignores the file. See the [format](../reference/CONFIG-SPECIFICATION.md#finding-exceptions).
+
+## Show a run was not altered
+
+```bash
+infraguard anchor --dir reports/aws --run <run_id> > run-anchor.json && chmod go-w run-anchor.json
+```
+
+Keep the receipt on another machine. Later:
+
+```bash
+infraguard anchor --dir reports/aws --run <run_id> --verify run-anchor.json
+```

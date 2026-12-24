@@ -88,11 +88,15 @@ func TestPlanBlockers(t *testing.T) {
 	s := load(t, body)
 	all := strings.Join(Build(s).Blockers, "\n")
 	for _, want := range []string{
-		"10.0.0.0/30", "no checks are defined for address ranges", "resolver",
+		"10.0.0.0/30", "no checks are defined for address ranges",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("blockers lack %q:\n%s", want, all)
 		}
+	}
+	// The guard falls back to the system resolver, so nothing is blocked.
+	if strings.Contains(all, "resolver") {
+		t.Errorf("a missing resolver is not a blocker:\n%s", all)
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 // The resolution observation API and the guard's evidence (M2-0 P11,
-// docs/RESOLUTION-OBSERVATION.md). What a handle completed is recorded by the
+// docs/design/RESOLUTION-OBSERVATION.md). What a handle completed is recorded by the
 // guard, from operations that finished and were on record; a check's word is not
 // part of it.
 

@@ -146,11 +146,11 @@ func TestCertificateStates(t *testing.T) {
 		}
 	})
 
-	t.Run("root cause precedence expired beats name mismatch and untrusted", func(t *testing.T) {
+	t.Run("expiry and name mismatch are reported independently", func(t *testing.T) {
 		expiredWrong := genCert(t, "other.example", []string{"other.example"}, now.Add(-72*time.Hour), now.Add(-2*time.Hour), rootKey, root, 0, &leafKey.PublicKey, leafKey, false)
 		d := &fakeDialer{
 			res:        netguard.Resolution{Addresses: []netip.Addr{ip1}},
-			handshakes: map[netip.Addr]netguard.TLSInfo{ip1: {Chain: []*x509.Certificate{expiredWrong}, Verified: false, Problem: "expired"}},
+			handshakes: map[netip.Addr]netguard.TLSInfo{ip1: {Chain: []*x509.Certificate{expiredWrong}, Verified: false, Problem: "expired", ChainTrusted: true}},
 		}
 		chk := Certificate{d: d, now: func() time.Time { return now }}
 		res, err := chk.Run(context.Background(), netguard.Handle{}, target)
@@ -158,8 +158,16 @@ func TestCertificateStates(t *testing.T) {
 			t.Fatalf("expected FAIL, got %+v %v", res, err)
 		}
 		keys := findingKeys(res)
-		if !slices.Equal(keys, []string{"cert-expired"}) {
-			t.Fatalf("expected only cert-expired by root-cause precedence, got %v", keys)
+		if !slices.Equal(keys, []string{"cert-expired", "cert-name-mismatch"}) {
+			t.Fatalf("expected expiry and mismatch, got %v", keys)
+		}
+
+		info := d.handshakes[ip1]
+		info.ChainTrusted = false
+		d.handshakes[ip1] = info
+		res, err = chk.Run(context.Background(), netguard.Handle{}, target)
+		if err != nil || !slices.Equal(findingKeys(res), []string{"cert-expired", "cert-name-mismatch", "cert-verification-failed"}) {
+			t.Fatalf("expected the untrusted chain too, got %v %v", findingKeys(res), err)
 		}
 	})
 

@@ -72,7 +72,7 @@ func TestIRSAChainMatchesAnAdministratorRole(t *testing.T) {
 
 func TestIRSAChainSeesAnSSOReservedAdminRole(t *testing.T) {
 	const role = "AWSReservedSSO_AdministratorAccess_0123456789abcdef"
-	aws, err := infra.ParseAWSSnapshot([]byte(`{"iam_admin_roles":["` + role + `"]}`))
+	aws, err := infra.ParseAWSSnapshot([]byte(`{"iam_admin_roles":["` + role + `"]}`)) // trust not collected
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestIRSAChainSeesAnSSOReservedAdminRole(t *testing.T) {
 	_, kf := infra.EvaluateK8s("eks", []string{"k8s-workloads"}, k8s)
 	a := AnalyzeAttackPaths([]findings.Report{{Findings: kf}, {Checks: ac, Findings: af}})
 	for _, c := range a.Chains {
-		if c.ID == "chain.k8s-irsa-to-iam-escalation:123456789012:role/"+role && c.Title == "Kubernetes Workload Runs With an Administrator IAM Role" && len(c.EvidenceIDs) == 1 {
+		if c.ID == "chain.k8s-irsa-to-iam-escalation:123456789012:role/"+role && c.Title == "Possible: Kubernetes Workload Runs With an Administrator IAM Role" && len(c.EvidenceIDs) == 1 {
 			return
 		}
 	}

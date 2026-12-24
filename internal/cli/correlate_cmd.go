@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 
+	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
 	htmlreport "github.com/umairmd385/infraguard/internal/report"
@@ -45,27 +47,50 @@ func parseCorrelateFlags(args []string) (paths []string, format string, ok bool)
 
 func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.Sink) int {
 	reps := make([]findings.Report, 0, len(paths))
-	for _, p := range paths {
-		rep, code := readReportFile("correlate", p, diag)
+	var unverified, incomplete []string
+	for i, p := range paths {
+		rep, verified, code := readReportFile("correlate", p, diag)
 		if code != ExitOK {
 			return code
 		}
 		reps = append(reps, rep)
+		name := fmt.Sprintf("reports[%d] run %s", i+1, rep.RunID)
+		if !verified {
+			unverified = append(unverified, name)
+		}
+		if htmlreport.SARIFIncomplete(rep) {
+			incomplete = append(incomplete, fmt.Sprintf("%s: execution=%s coverage=%s", name, rep.Execution, rep.Coverage.Status))
+		}
+	}
+	exit := ExitOK
+	if len(incomplete) > 0 {
+		diag.Line("correlate: warning: %d input report(s) incomplete; a chain missing here is not a risk that is absent", len(incomplete))
+		exit = engine.ExitIncomplete
 	}
 	analysis := htmlreport.AnalyzeAttackPaths(reps)
 	if format == "json" {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(analysis); err != nil {
+		if err := enc.Encode(struct {
+			htmlreport.AttackPathAnalysis
+			UnverifiedInputs []string `json:"unverified_inputs,omitempty"`
+			IncompleteInputs []string `json:"incomplete_inputs,omitempty"`
+		}{analysis, unverified, incomplete}); err != nil {
 			diag.Line("internal error: output could not be written")
 			return ExitInternal
 		}
-		return ExitOK
+		return exit
 	}
 
 	out := output.New(stdout)
 	out.Line("reports: %d, findings: %d, attack_chains: %d, chokepoints: %d",
 		analysis.ReportsAnalyzed, analysis.FindingsAnalyzed, len(analysis.Chains), len(analysis.Chokepoints))
+	for _, name := range unverified {
+		out.Line("UNVERIFIED INPUT %s: not checked against an audit ledger", name)
+	}
+	for _, name := range incomplete {
+		out.Line("INCOMPLETE INPUT %s: a missing chain is not an absent risk", name)
+	}
 	for _, w := range analysis.InjectionWarnings {
 		out.Line("WARNING prompt_injection: %s", w)
 	}
@@ -88,5 +113,5 @@ func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.
 		diag.Line("internal error: output could not be written")
 		return ExitInternal
 	}
-	return ExitOK
+	return exit
 }

@@ -107,9 +107,10 @@ func (c Certificate) Run(ctx context.Context, h netguard.Handle, target string) 
 		scopeNote := fmt.Sprintf("Endpoint %s (%d of %d resolved addresses sampled); certificate lifetime control not evaluated because public-root provenance and verified issuance time cannot be established from TLSInfo alone.",
 			addr.String(), len(addrs), len(res.Addresses))
 
-		// Root-cause precedence on leaf validity/trust: expired -> not yet valid -> hostname mismatch -> chain/trust.
-		switch {
-		case now.After(leaf.NotAfter):
+		// Each problem is its own finding, so excepting one never hides another.
+		expired, early := now.After(leaf.NotAfter), now.Before(leaf.NotBefore)
+		misnamed := leaf.VerifyHostname(target) != nil
+		if expired {
 			if err := addFinding("cert-expired", findings.Fail, "high", "high",
 				"TLS leaf certificate has expired",
 				"Clients reject expired certificates, breaking HTTPS connectivity and trust.",
@@ -117,7 +118,8 @@ func (c Certificate) Run(ctx context.Context, h netguard.Handle, target string) 
 				"Renew and deploy a valid certificate covering "+target+".", ev); err != nil {
 				return engine.Result{}, err
 			}
-		case now.Before(leaf.NotBefore):
+		}
+		if early {
 			if err := addFinding("cert-not-yet-valid", findings.Fail, "high", "high",
 				"TLS leaf certificate is not yet valid",
 				"Clients reject certificates whose NotBefore timestamp is in the future.",
@@ -125,7 +127,8 @@ func (c Certificate) Run(ctx context.Context, h netguard.Handle, target string) 
 				"Deploy a certificate already within its validity window or check issuer/server clock sync.", ev); err != nil {
 				return engine.Result{}, err
 			}
-		case leaf.VerifyHostname(target) != nil:
+		}
+		if misnamed {
 			if err := addFinding("cert-name-mismatch", findings.Fail, "high", "high",
 				"TLS leaf certificate does not match target hostname",
 				"Clients fail TLS hostname verification when the certificate SAN/CN excludes the requested domain.",
@@ -133,7 +136,9 @@ func (c Certificate) Run(ctx context.Context, h netguard.Handle, target string) 
 				"Issue and deploy a certificate containing "+target+" in SubjectAlternativeName.", ev); err != nil {
 				return engine.Result{}, err
 			}
-		case !info.Verified:
+		}
+		// A failure fully explained by the findings above is not reported twice.
+		if !info.Verified && !(info.ChainTrusted && (expired || early || misnamed)) {
 			problem := info.Problem
 			if problem == "" {
 				problem = "chain or trust verification failed"

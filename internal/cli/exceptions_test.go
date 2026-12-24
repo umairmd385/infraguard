@@ -83,7 +83,7 @@ reporting: {output_directory: ./reports}
 	dir := filepath.Dir(plain)
 	if err := os.WriteFile(filepath.Join(dir, "host.json"), []byte(`{
   "containers": [],
-  "docker_daemon": {"unencrypted_tcp": true, "no_new_privileges": false},
+  "docker_daemon": {"unencrypted_tcp": true, "icc_enabled": false, "no_new_privileges": false},
   "sysctl": {"kptr_restrict": 0, "suid_dumpable": 0},
   "ssh": {"permit_root_login": true, "password_authentication": false}
 }`), 0o600); err != nil {

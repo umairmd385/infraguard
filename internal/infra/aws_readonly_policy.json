@@ -10,9 +10,11 @@
         "iam:ListUsers",
         "iam:GetAccountAuthorizationDetails",
         "s3:ListAllMyBuckets",
+        "s3:GetAccountPublicAccessBlock",
         "ec2:DescribeRegions",
         "ec2:DescribeInstances",
         "ec2:DescribeSecurityGroups",
+        "ec2:DescribeNetworkInterfaces",
         "ec2:DescribeVpcs",
         "cloudtrail:DescribeTrails"
       ],

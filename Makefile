@@ -23,7 +23,7 @@ install:
 	    esac ;; \
 	esac
 
-# The one test entrypoint, shared with CI. Prerequisites: docs/DEVELOPING.md.
+# The one test entrypoint, shared with CI. Prerequisites: docs/project/DEVELOPING.md.
 test:
 	bash scripts/test.sh
 

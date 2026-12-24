@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
@@ -15,6 +16,8 @@ func Assemble(run *authz.Run, r Results, toolVersion, platform string, start, en
 	policy := run.Settings().Policy
 	r.MinRatio = policy.MinConclusiveRatio
 	s := Summarise(r)
+	digests := run.Digests()
+	maps.Copy(digests, r.InputDigests)
 	return findings.Report{
 		SchemaVersion: findings.SchemaVersion,
 		ToolVersion:   toolVersion,
@@ -23,7 +26,7 @@ func Assemble(run *authz.Run, r Results, toolVersion, platform string, start, en
 		Network:       run.Network(),
 		Modules:       run.Modules(),
 		NotAssessed:   planner.Unselected(run),
-		Digests:       run.Digests(),
+		Digests:       digests,
 		Policy: findings.Policy{FailOn: policy.FailOn, FailOnMinConfidence: policy.FailOnMinConfidence,
 			MinConclusiveRatio: policy.MinConclusiveRatio},
 		Platform:  platform,

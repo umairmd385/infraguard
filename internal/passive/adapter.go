@@ -17,7 +17,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/sandbox"
 )
 
-// Fixed bounds from docs/RESOURCE-LIMITS.md (M3+).
+// Fixed bounds from docs/design/RESOURCE-LIMITS.md (M3+).
 const (
 	MaxResponseBytes = netguard.MaxProviderResponseBytes // 8 MiB fixed
 	MaxPages         = netguard.MaxProviderPages         // 100 pages fixed

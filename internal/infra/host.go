@@ -31,6 +31,8 @@ type HostSnapshot struct {
 		PermitRootLogin        bool `json:"permit_root_login"`
 		PasswordAuthentication bool `json:"password_authentication"`
 	} `json:"ssh"`
+
+	unproven map[string]bool
 }
 
 // ParseHostSnapshot strictly decodes an offline Docker/host snapshot JSON blob.
@@ -47,6 +49,7 @@ func ParseHostSnapshot(raw []byte) (HostSnapshot, error) {
 	if dec.More() {
 		return HostSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
+	s.unproven = unprovenSections(raw, hostRequired)
 	return s, nil
 }
 
@@ -58,7 +61,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 
 	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
 		sortBySeverity(modFinds)
-		checks = append(checks, moduleCheck(id, host, "snapshot:host", snap.Metadata, present, modFinds))
+		checks = append(checks, moduleCheck(id, host, "snapshot:host", snap.Metadata, without(present, snap.unproven), modFinds))
 		out = append(out, modFinds...)
 	}
 

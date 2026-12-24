@@ -50,7 +50,7 @@ type Supervisor struct {
 	active map[string]Check // the source in use for this run
 
 	// Registry holds the validated checks. It is the only way production code
-	// supplies any; Checks is for fixtures (docs/CHECK-REGISTRY.md).
+	// supplies any; Checks is for fixtures (docs/design/CHECK-REGISTRY.md).
 	Registry Registry
 
 	// Expect gives the scope of a planned check. Without it, or where it gives

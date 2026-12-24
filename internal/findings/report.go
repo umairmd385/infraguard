@@ -16,7 +16,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.4"
+	SchemaVersion = "1.5"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -66,7 +66,7 @@ type Observation struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Observation statuses and completeness (docs/RESULT-CONTRACT.md).
+// Observation statuses and completeness (docs/design/RESULT-CONTRACT.md).
 const (
 	Reported     = "reported" // the check's word only
 	Sampled      = "sampled"
@@ -96,7 +96,24 @@ type Check struct {
 	// What can be said about endpoints beyond those observed. A report never
 	// claims that all of them were covered.
 	EndpointCoverage string `json:"endpoint_coverage,omitempty"`
+	// Regions are the cloud regions a region-scoped check read (1.5).
+	Regions []string `json:"regions,omitempty"`
+	// RoleTrust is what aws.iam read of the trust policies of administrator and
+	// escalating roles (1.5).
+	RoleTrust []RoleTrust `json:"role_trust,omitempty"`
 }
+
+// RoleTrust names the sub claim patterns a role's trust policy allows.
+// Unevaluated means it may allow more than Subjects says.
+type RoleTrust struct {
+	Role        string   `json:"role"`
+	Subjects    []string `json:"subjects,omitempty"`
+	Unevaluated bool     `json:"unevaluated,omitempty"`
+}
+
+// RegionScoped reports whether a check's findings depend on which regions were
+// read.
+func RegionScoped(id string) bool { return id == "aws.vpc" || id == "aws.cloudtrail" }
 
 // Coverage is the conclusive share of applicable checks (ADR-0008).
 type Coverage struct {

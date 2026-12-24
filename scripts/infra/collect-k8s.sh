@@ -36,7 +36,8 @@ def optional(section, res, crd=False):
         if crd and "doesn't have a resource type" in err:
             return []
         sys.stderr.write(f"WARNING: {res} not read: {err}")
-        incomplete.append(section)
+        if section not in incomplete:
+            incomplete.append(section)
         return None
 
 namespaces = kget("namespaces", False)
@@ -80,11 +81,9 @@ def controller_owner(pod):
     return "Pod", meta.get("name", "unknown")
 
 grouped = {}
-for p in pods:
-    meta = p.get("metadata", {})
-    spec = p.get("spec", {})
-    ns = meta.get("namespace", "default")
-    okind, oname = controller_owner(p)
+
+def add(ns, okind, oname, spec, pods_seen):
+    """Merges one pod or pod template into its workload, keeping the riskier value."""
     containers = (spec.get("containers") or []) + (spec.get("initContainers") or [])
     pod_sc = spec.get("securityContext") or {}
 
@@ -122,7 +121,7 @@ for p in pods:
             "name": wname,
             "owner_kind": okind,
             "owner_name": oname,
-            "replicas": 1,
+            "replicas": pods_seen,
             "privileged": privileged,
             "host_namespace": host_ns,
             "run_as_non_root": run_as_non_root,
@@ -133,7 +132,7 @@ for p in pods:
             "service_account_names": [sa_name],
         }
     else:
-        cur["replicas"] += 1
+        cur["replicas"] += pods_seen
         cur["service_account_names"] = sorted(set(cur["service_account_names"]) | {sa_name})
         cur["privileged"] = cur["privileged"] or privileged
         cur["host_namespace"] = cur["host_namespace"] or host_ns
@@ -143,7 +142,12 @@ for p in pods:
         cur["writable_rootfs"] = cur["writable_rootfs"] or writable_rootfs
         cur["exposed_ai_port"] = cur["exposed_ai_port"] or exposed_ai
 
-workloads = [grouped[k] for k in sorted(grouped)]
+# Pods and controller templates, for the images each service selects.
+selectable = list(pods)
+for p in pods:
+    okind, oname = controller_owner(p)
+    add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), 1)
+
 
 def analyze_rules(rules):
     wildcard = False
@@ -227,6 +231,33 @@ SERVICE_ANNOTATIONS = ("service.beta.kubernetes.io/aws-load-balancer-scheme",
 
 extra = {}
 
+# A controller scaled to zero, or whose pods were cleaned up, still has its template.
+templates_unread = False
+for res, kind, path in (
+    ("deployments.apps", "Deployment", ("template",)),
+    ("statefulsets.apps", "StatefulSet", ("template",)),
+    ("daemonsets.apps", "DaemonSet", ("template",)),
+    ("cronjobs.batch", "CronJob", ("jobTemplate", "spec", "template")),
+    ("jobs.batch", "Job", ("template",)),
+):
+    items = optional("workloads", res)
+    if items is None:
+        templates_unread = True
+        continue
+    for obj in items:
+        template = obj.get("spec", {})
+        for field in path:
+            template = template.get(field) or {}
+        ns = obj.get("metadata", {}).get("namespace", "default")
+        okind, oname = kind, obj.get("metadata", {}).get("name", "")
+        if kind == "Job":
+            # Named like its pods are: a CronJob's Job belongs to the CronJob.
+            okind, oname = controller_owner({"metadata": {"ownerReferences": [{"kind": kind, "name": oname}]}})
+        add(ns, okind, oname, template.get("spec") or {}, 0)
+        selectable.append({"metadata": dict(template.get("metadata") or {}, namespace=ns), "spec": template.get("spec") or {}})
+
+workloads = [grouped[k] for k in sorted(grouped)]
+
 # Secrets are never read; a ServiceAccount's role annotation is all that is kept.
 items = optional("service_accounts", "serviceaccounts")
 if items is not None:
@@ -245,7 +276,7 @@ if items is not None:
         r = ref(svc)
         images = sorted({
             c["image"]
-            for p in pods
+            for p in selectable
             if selector and p.get("metadata", {}).get("namespace", "default") == r["namespace"]
             and selector.items() <= (p["metadata"].get("labels") or {}).items()
             for c in p.get("spec", {}).get("containers") or []
@@ -255,6 +286,10 @@ if items is not None:
             r, type=spec.get("type", "ClusterIP"), load_balancer_class=spec.get("loadBalancerClass", ""),
             source_ranges=spec.get("loadBalancerSourceRanges") or [],
             annotations=only(svc, lambda k: k in SERVICE_ANNOTATIONS), images=images))
+
+# A service's images may come only from a template that was not read.
+if templates_unread and "services" not in incomplete:
+    incomplete.append("services")
 
 items = optional("ingresses", "ingresses.networking.k8s.io")
 if items is not None:

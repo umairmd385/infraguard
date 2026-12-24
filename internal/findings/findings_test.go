@@ -639,20 +639,20 @@ func TestDecodeRefusesOtherSchemas(t *testing.T) { // N35
 		t.Fatal(err)
 	}
 	s := string(data)
-	newer := strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1.7","added_later":true`, 1)
+	newer := strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1.7","added_later":true`, 1)
 	if _, err := Decode([]byte(newer)); err != nil {
 		t.Errorf("newer minor refused: %v", err)
 	}
 	for name, doc := range map[string]string{
-		"newer major":  strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"2.0"`, 1),
-		"older major":  strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"0.9"`, 1),
-		"no version":   strings.Replace(s, `"schema_version":"1.4",`, "", 1),
-		"empty":        strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":""`, 1),
-		"non-numeric":  strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1.foo"`, 1),
-		"trailing dot": strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1."`, 1),
-		"three parts":  strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1.2.3"`, 1),
-		"negative":     strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1.-1"`, 1),
-		"plus sign":    strings.Replace(s, `"schema_version":"1.4"`, `"schema_version":"1.+2"`, 1),
+		"newer major":  strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"2.0"`, 1),
+		"older major":  strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"0.9"`, 1),
+		"no version":   strings.Replace(s, `"schema_version":"1.5",`, "", 1),
+		"empty":        strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":""`, 1),
+		"non-numeric":  strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1.foo"`, 1),
+		"trailing dot": strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1."`, 1),
+		"three parts":  strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1.2.3"`, 1),
+		"negative":     strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1.-1"`, 1),
+		"plus sign":    strings.Replace(s, `"schema_version":"1.5"`, `"schema_version":"1.+2"`, 1),
 		"garbage":      "{",
 		"two values":   s + s,
 		"too large":    s + strings.Repeat(" ", MaxReport),
@@ -693,8 +693,8 @@ func TestDecodeSchemaVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"1.2", "1.3", "1.4", "1.5"} {
-		doc := strings.Replace(string(current), `"schema_version":"1.4"`, `"schema_version":"`+v+`"`, 1)
+	for _, v := range []string{"1.2", "1.3", "1.4", "1.5", "1.6"} {
+		doc := strings.Replace(string(current), `"schema_version":"1.5"`, `"schema_version":"`+v+`"`, 1)
 		if got, err := Decode([]byte(doc)); err != nil || got.SchemaVersion != v {
 			t.Errorf("%s: got %q, %v", v, got.SchemaVersion, err)
 		}

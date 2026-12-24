@@ -1,4 +1,4 @@
-// Package cli implements the M1 commands of CLI-SPECIFICATION.
+// Package cli implements the infraguard commands (docs/reference/CLI-REFERENCE.md).
 package cli
 
 import (
@@ -57,12 +57,13 @@ type Env struct {
 	ScannerDirs []string
 }
 
-const usage = "usage: infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX] | version | validate --config FILE | plan --config FILE | audit --config FILE [--no-exceptions] | report --input FILE --format html|sarif | correlate --reports FILE[,FILE...] | diff --previous FILE --current FILE | history --dir DIR | sbom | anchor --dir DIR --run ID [--verify FILE] | doctor | discover-script | uninstall | help"
+const usage = "usage: infraguard COMMAND [flags]; for all commands run: infraguard help"
 
 // command is a parsed command line.
 type command struct {
 	name, config, input, format, topic, prev, curr, dir, runID, verify string
 	reports                                                            []string
+	shell                                                              string
 	noExceptions                                                       bool // audit only
 	init                                                               initFlags
 }
@@ -74,7 +75,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "uninstall":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -118,6 +119,11 @@ func parse(args []string) (command, bool) {
 		return c, ok
 	case "version", "doctor", "discover-script", "uninstall":
 		return c, len(args) == 1
+	case "completion":
+		if len(args) == 2 && slices.Contains(shells, args[1]) {
+			c.shell = args[1]
+			return c, true
+		}
 	case "help", "--help", "-h":
 		if len(args) == 1 {
 			return c, true
@@ -140,6 +146,10 @@ var during = func(string, *authz.Run) {}
 // during, so that tests can wait for a cancellation instead of sleeping.
 var duringAudit = func(string, context.Context) {}
 
+// inCheck is called where a check runs outside the supervisor, so that tests can
+// make one fail there.
+var inCheck = func(string) {}
+
 // Run executes one command and returns the process exit code. A result that
 // could not be delivered is never reported as success.
 func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
@@ -159,13 +169,17 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 	c, ok := parse(args)
 	if !ok {
 		diag.Line("invalid command or arguments")
-		if len(args) > 0 && args[0] == "init" {
-			diag.Line("for the init options run: infraguard help init")
-		}
 		if len(args) > 0 {
 			if near := suggest(args[0]); near != "" && near != args[0] {
 				diag.Line("did you mean: infraguard %s", near)
 				diag.Line("for all commands run: infraguard help")
+				return ExitInvalid
+			}
+		}
+		if len(args) > 0 {
+			if doc, known := findCommandDoc(args[0]); known {
+				diag.Line("usage: %s", doc.Synopsis)
+				diag.Line("for details run: infraguard help %s", doc.Name)
 				return ExitInvalid
 			}
 		}
@@ -243,6 +257,8 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		version(out)
 	case "discover-script":
 		return discoverScript(output.Document(stdout), diag)
+	case "completion":
+		return completion(c.shell, output.Document(stdout), diag)
 	case "doctor":
 		return doctor(out, env)
 	case "uninstall":
@@ -453,9 +469,20 @@ func discoverScript(stdout io.Writer, diag *output.Sink) int {
 	return ExitOK
 }
 
+// versionName is the release tag the build was given. "go install ...@vX.Y.Z"
+// gives none, so the module version stands in; a checkout stays "dev".
+func versionName(built, module string, fromCheckout bool) string {
+	if built == "dev" && !fromCheckout && module != "" && module != "(devel)" {
+		return module
+	}
+	return built
+}
+
 func version(out *output.Sink) {
-	revision, modified := "unknown", ""
+	revision, modified, name := "unknown", "", Version
 	if info, ok := debug.ReadBuildInfo(); ok {
+		fromCheckout := slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool { return s.Key == "vcs.revision" })
+		name = versionName(Version, info.Main.Version, fromCheckout)
 		for _, s := range info.Settings {
 			switch {
 			case s.Key == "vcs.revision":
@@ -465,7 +492,7 @@ func version(out *output.Sink) {
 			}
 		}
 	}
-	out.Line("infraguard %s revision=%s%s %s %s/%s", Version, revision, modified,
+	out.Line("infraguard %s revision=%s%s %s %s/%s", name, revision, modified,
 		runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 

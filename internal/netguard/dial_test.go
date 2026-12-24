@@ -154,7 +154,7 @@ func TestUnverifiedConnectionCarriesNoApplicationData(t *testing.T) {
 		g, _, h := reaching(t, s)
 		change(g)
 		seen, err := g.Handshake(context.Background(), h, loopback)
-		if err != nil || seen.Verified || seen.Problem == "" || len(seen.Chain) != 1 || seen.Version == "" {
+		if err != nil || seen.Verified || seen.ChainTrusted || seen.Problem == "" || len(seen.Chain) != 1 || seen.Version == "" {
 			t.Errorf("%s handshake: %+v %v", name, seen, err)
 		}
 		if _, err := get(g, h); !errors.Is(err, ErrUntrusted) {
@@ -184,7 +184,7 @@ func TestCertificateForAnotherNameIsNotVerified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen, err := g.Handshake(context.Background(), h, loopback); err != nil || seen.Verified {
+	if seen, err := g.Handshake(context.Background(), h, loopback); err != nil || seen.Verified || !seen.ChainTrusted {
 		t.Errorf("%+v %v", seen, err)
 	}
 	if _, err := get(g, h); !errors.Is(err, ErrUntrusted) {

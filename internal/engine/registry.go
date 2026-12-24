@@ -15,7 +15,7 @@ import (
 var ErrRegistration = errors.New("check registration refused")
 
 // checkNamespace is the import path under which check implementations live, so
-// that they are held to the capability boundary (docs/CHECK-BOUNDARY.md).
+// that they are held to the capability boundary (docs/design/CHECK-BOUNDARY.md).
 var checkNamespace = strings.TrimSuffix(reflect.TypeOf(Registry{}).PkgPath(), "/engine") + "/checks"
 
 // Registration offers an implementation of one catalogued check.

@@ -9,7 +9,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-// DNS coordination and accounting (M2-0 P10, docs/DNS-ACCOUNTING.md). Sharing
+// DNS coordination and accounting (M2-0 P10, docs/design/DNS-ACCOUNTING.md). Sharing
 // saves attempts and nothing else: every caller is authorised, cancelled,
 // recorded and graded under its own handle.
 

@@ -207,9 +207,6 @@ func Build(run *authz.Run) Plan {
 		if len(domains) > 0 && run.Network() == "public" {
 			p.Blockers = append(p.Blockers, "active public domains require live DNS TXT control verification before scanning")
 		}
-		if !run.Settings().Resolver.IsValid() {
-			p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
-		}
 		return p
 	}
 	if run.Activity() == "passive" {
@@ -228,9 +225,6 @@ func Build(run *authz.Run) Plan {
 		for _, r := range ranges {
 			p.Blockers = append(p.Blockers, "passive discovery does not scan address ranges: "+r.String())
 		}
-		if !run.Settings().Resolver.IsValid() {
-			p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
-		}
 		return p
 	}
 	for _, domain := range domains {
@@ -246,9 +240,6 @@ func Build(run *authz.Run) Plan {
 		if run.Network() == "public" && netaddr.SpecialUse(r) {
 			p.Blockers = append(p.Blockers, "private or special-use range on a public run would be blocked: "+r.String())
 		}
-	}
-	if !run.Settings().Resolver.IsValid() {
-		p.Blockers = append(p.Blockers, "no resolver is configured; the system resolver is examined from M1-C")
 	}
 	return p
 }

@@ -235,6 +235,17 @@ func (c Response) Run(ctx context.Context, h netguard.Handle, target string) (en
 		}
 	}
 
+	if lastReferrerPolicy(rpVals) == "unsafe-url" {
+		if err := addHeaderFinding("referrer-policy-unsafe", findings.Warning, "low", "high",
+			"Referrer-Policy sends full URLs to other sites",
+			"unsafe-url leaks paths and query strings to every origin, including over unencrypted HTTP.",
+			"The effective Referrer-Policy is unsafe-url.",
+			"Set Referrer-Policy to strict-origin-when-cross-origin or no-referrer.",
+			"Referrer-Policy", strings.Join(rpVals, ", ")); err != nil {
+			return engine.Result{}, err
+		}
+	}
+
 	// 5. HTML-only controls: CSP and framing protection (IG-M2P-R2-04).
 	if isHTML(headers["content-type"]) {
 		cspVals := headers["content-security-policy"]
@@ -416,7 +427,10 @@ func parseHSTS(vals []string) (maxAge int64, includeSub bool, ok bool) {
 			if !hasEq || seenMaxAge {
 				return 0, false, false
 			}
-			val = strings.Trim(strings.TrimSpace(val), `"`)
+			val = strings.TrimSpace(val)
+			if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+				val = val[1 : len(val)-1] // an unmatched quote fails the digit test
+			}
 			if val == "" {
 				return 0, false, false
 			}
@@ -485,6 +499,21 @@ func validReferrerPolicy(vals []string) bool {
 	}
 	return validAny
 }
+
+// lastReferrerPolicy is the policy browsers apply: the last one they recognise.
+func lastReferrerPolicy(vals []string) (last string) {
+	for _, v := range vals {
+		for _, tok := range strings.Split(v, ",") {
+			if tok = strings.ToLower(strings.TrimSpace(tok)); validReferrers[tok] {
+				last = tok
+			}
+		}
+	}
+	return last
+}
+
+// anyHostSource reports a source matching every host, such as https://* or *:*.
+var anyHostSource = regexp.MustCompile(`^(https?://)?\*(:(\*|[0-9]+))?(/.*)?$`)
 
 type cspPolicy map[string][]string
 
@@ -573,6 +602,11 @@ func inspectUnsafeCSP(policies []cspPolicy) []string {
 				if !nonceOrHash {
 					add(dirName + " 'unsafe-inline'")
 				}
+			default:
+				// 'strict-dynamic' makes browsers ignore host sources too.
+				if anyHostSource.MatchString(tok) && !slices.ContainsFunc(tokens, func(t string) bool { return strings.EqualFold(t, "'strict-dynamic'") }) {
+					add(dirName + " " + tok)
+				}
 			}
 		}
 	}
@@ -587,6 +621,10 @@ func inspectUnsafeCSP(policies []cspPolicy) []string {
 				case "'unsafe-inline'":
 					if !nonceOrHash {
 						add(dir + " 'unsafe-inline'")
+					}
+				default:
+					if anyHostSource.MatchString(tok) {
+						add(dir + " " + tok)
 					}
 				}
 			}
@@ -609,7 +647,7 @@ func hasFrameProtection(policies []cspPolicy, xfoVals []string) bool {
 		protective := true
 		for _, src := range anc {
 			low := strings.ToLower(src)
-			if low == "*" || low == "http:" || low == "https:" {
+			if low == "http:" || low == "https:" || anyHostSource.MatchString(low) {
 				protective = false
 				break
 			}

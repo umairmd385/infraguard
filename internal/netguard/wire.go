@@ -3,6 +3,7 @@ package netguard
 import (
 	"encoding/binary"
 	"net/netip"
+	"strconv"
 	"strings"
 
 	"github.com/miekg/dns"
@@ -83,9 +84,32 @@ func value(rr dns.RR) (string, bool) {
 	case *dns.AAAA:
 		return address(r.AAAA)
 	case *dns.TXT:
-		return strings.Join(r.Txt, ""), true
+		return unescape(strings.Join(r.Txt, "")), true
 	}
 	return strings.TrimPrefix(rr.String(), rr.Header().String()), true
+}
+
+// unescape undoes the library's presentation escapes (\X and \DDD), giving the
+// bytes the record holds. Joined strings stay valid: no escape spans two.
+func unescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			i++
+			c = s[i]
+			if i+2 < len(s) {
+				if n, err := strconv.ParseUint(s[i:i+3], 10, 8); err == nil {
+					c, i = byte(n), i+2
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	return string(out)
 }
 
 // rcodeOutcome names a resolver failure (ADR-0010), or is empty for a reply

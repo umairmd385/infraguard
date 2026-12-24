@@ -12,7 +12,15 @@ FAKE_AWS = r'''#!/usr/bin/env python3
 import json, os, sys
 a = [x for x in sys.argv[1:] if x not in ("--output", "json")]
 deny = os.environ.get("FAKE_DENY", "").split(",")
+if os.environ.get("FAKE_UNREACHABLE") and os.environ["FAKE_UNREACHABLE"] in a:
+    with open(os.environ["FAKE_CALLS"], "a") as log:
+        print(" ".join(a[:2]), file=log)
+    print('Connect timeout on endpoint URL: "https://unreachable.example/"', file=sys.stderr); sys.exit(255)
 op = a[1]
+if a[0] == "s3control":
+    op = "account-public-access-block"
+if "--region" in a and op + "@" + a[a.index("--region") + 1] in deny:
+    sys.stderr.write("An error occurred (AccessDenied)\n"); sys.exit(254)
 if op in deny:
     sys.stderr.write("An error occurred (AccessDenied)\n"); sys.exit(254)
 if "--max-items" in a:
@@ -44,15 +52,21 @@ out = {
  "describe-trails": {"trailList": [{"Name": "t", "TrailARN": "arn:t", "IsMultiRegionTrail": True, "LogFileValidationEnabled": True}]},
  "get-trail-status": {"IsLogging": True},
 }
+out.update(json.loads(os.environ.get("FAKE_OUT", "{}")))
+if op not in out:
+    sys.stderr.write("An error occurred (NoSuchPublicAccessBlockConfiguration)\n"); sys.exit(254)
 print(json.dumps(out[op]))
 '''
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 if sys.argv[1] == "ps":
     print("abc")
+    if any(x.startswith("-") and "a" in x for x in sys.argv[2:]) and os.environ.get("FAKE_STOPPED"):
+        print("\n".join("s%d" % i for i in range(int(os.environ["FAKE_STOPPED"]))))
 else:
-    print(json.dumps([{"Name": "/runner", "HostConfig": {"Privileged": False}, "Mounts": [{"Source": "/var/run/docker.sock"}]}]))
+    print(json.dumps([{"Name": "/runner" if i == "abc" else "/old-" + i, "HostConfig": {"Privileged": i != "abc"},
+                       "Mounts": [{"Source": "/var/run/docker.sock"}] if i == "abc" else []} for i in sys.argv[2:]]))
 '''
 
 FAKE_SSHD = "#!/bin/sh\nexit 1\n"
@@ -99,6 +113,79 @@ class Collectors(unittest.TestCase):
         self.assertEqual(sorted(s["metadata"]["incomplete"]),
                          ["cloud_trails", "ec2_instances", "iam_escalation_paths", "iam_users", "s3_buckets", "security_groups"])
         self.assertEqual(s["s3_buckets"], [])
+
+    def test_aws_records_every_world_open_port(self):
+        def perm(proto, lo=None, hi=None, v6=False):
+            p = {"IpProtocol": proto, "Ipv6Ranges": [{"CidrIpv6": "::/0"}]} if v6 else {"IpProtocol": proto, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+            if lo is not None:
+                p.update(FromPort=lo, ToPort=hi)
+            return p
+        def groups(*perms):
+            out = {"describe-security-groups": {"SecurityGroups": [{"GroupId": "sg-1", "VpcId": "v", "IpPermissions": list(perms)}]}}
+            return self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out), INFRAGUARD_AWS_REGIONS="eu-west-1")
+        s = groups(perm("tcp", 6379, 6379), perm("tcp", 9200, 9200, v6=True), perm("tcp", 27017, 27017),
+                   perm("tcp", 1000, 2000), perm("6", 1500, 2500), perm("udp", 53, 53), perm("17", 500, 600))
+        g = s["security_groups"][0]
+        self.assertEqual(g["ports"], [6379, 9200, 27017])
+        self.assertEqual(g.get("port_ranges"), [{"protocol": "tcp", "from": 1000, "to": 2500},
+                                                {"protocol": "udp", "from": 53, "to": 53},
+                                                {"protocol": "udp", "from": 500, "to": 600}])
+        self.assertIs(s["metadata"].get("world_ports_complete"), True)
+        self.assertTrue(groups(perm("-1"))["security_groups"][0]["all_ports"])
+        self.assertTrue(groups(perm("tcp", 1, 40000), perm("tcp", 40001, 65535))["security_groups"][0]["all_ports"])
+        udp = groups(perm("udp", 0, 65535))["security_groups"][0]
+        self.assertEqual((udp["all_ports"], udp["port_ranges"]), (False, [{"protocol": "udp", "from": 0, "to": 65535}]))
+
+    def test_aws_asks_an_unreachable_endpoint_only_once(self):
+        calls = os.path.join(self.tmp.name, "calls")
+        s = self.collect("collect-aws.sh", FAKE_UNREACHABLE="me-south-1", FAKE_CALLS=calls, INFRAGUARD_AWS_REGIONS="me-south-1,eu-west-1")
+        with open(calls) as f:
+            self.assertEqual(sorted(line.split()[0] for line in f), ["cloudtrail", "ec2"])
+        self.assertEqual(sorted(s["metadata"]["incomplete"]), ["cloud_trails", "ec2_instances", "security_groups"])
+
+    def test_aws_records_group_attachment(self):
+        out = {"describe-security-groups": {"SecurityGroups": [
+                   {"GroupId": g, "VpcId": "v", "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]}
+                   for g in ("sg-used", "sg-idle")]},
+               "describe-network-interfaces": {"NetworkInterfaces": [
+                   {"Groups": [{"GroupId": "sg-used"}], "Association": {"PublicIp": "203.0.113.1"}},
+                   {"Groups": [{"GroupId": "sg-used"}]}]}}
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out), INFRAGUARD_AWS_REGIONS="eu-west-1")
+        self.assertEqual({g["id"]: (g.get("interfaces"), g.get("public_interfaces")) for g in s["security_groups"]},
+                         {"sg-used": (2, 1), "sg-idle": (0, 0)})
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out), INFRAGUARD_AWS_REGIONS="eu-west-1", FAKE_DENY="describe-network-interfaces")
+        self.assertEqual([g.get("interfaces") for g in s["security_groups"]], [None, None])
+        self.assertNotIn("security_groups", s["metadata"].get("incomplete", []))
+
+    def test_aws_records_role_trust_subjects(self):
+        issuer = "oidc.eks.eu-west-1.amazonaws.com/id/ABC"
+        def stmt(cond=None, effect="Allow", action="sts:AssumeRoleWithWebIdentity", principal=None):
+            st = {"Effect": effect, "Action": action, "Principal": principal or {"Federated": "arn:aws:iam::123456789012:oidc-provider/" + issuer}}
+            if cond:
+                st["Condition"] = cond
+            return st
+        def role(name, *statements):
+            r = {"RoleName": name, "Path": "/", "RolePolicyList": [{"PolicyDocument": {"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}}]}
+            if statements:
+                r["AssumeRolePolicyDocument"] = {"Statement": list(statements)}
+            return r
+        sub = issuer + ":sub"
+        roles = [
+            role("exact", stmt({"StringEquals": {sub: "system:serviceaccount:a:api", issuer + ":aud": "sts.amazonaws.com"}})),
+            role("like", stmt({"StringLike": {sub: ["system:serviceaccount:a:*", "repo:o/r"]}})),
+            role("literal-star", stmt({"StringEquals": {sub: "system:serviceaccount:a:*"}})),
+            role("any-sa", stmt({"StringEquals": {issuer + ":aud": "sts.amazonaws.com"}})),
+            role("ec2", stmt(action="sts:AssumeRole", principal={"Service": "ec2.amazonaws.com"})),
+            role("deny", stmt(), stmt(effect="Deny")),
+            role("odd", stmt({"StringNotEquals": {sub: "x"}})),
+            role("nodoc"),
+        ]
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps({"get-account-authorization-details": {"RoleDetailList": roles}}))
+        got = {t["role"]: (t["subjects"], t["unevaluated"]) for t in s.get("iam_role_trust", [])}
+        self.assertEqual(got, {
+            "exact": (["system:serviceaccount:a:api"], False), "like": (["system:serviceaccount:a:*"], False),
+            "literal-star": ([], False), "any-sa": (["*"], False), "ec2": ([], False),
+            "deny": ([], True), "odd": ([], True), "nodoc": ([], True)})
 
     def test_k8s_workload_names_are_stable(self):
         def pod(name, kind, owner, ns="d", node="n1", **labels):
@@ -210,6 +297,125 @@ class Collectors(unittest.TestCase):
         self.assertEqual(s["ssh"], {"permit_root_login": False, "password_authentication": False})
         self.assertEqual(s["docker_daemon"], {"unencrypted_tcp": True, "icc_enabled": False, "no_new_privileges": True})
         self.assertEqual(s["metadata"]["target"], "node-1")
+
+    def test_aws_conditioned_allow_does_not_hide_an_unconditioned_one(self):
+        def allow(action, **extra):
+            return dict({"Effect": "Allow", "Action": action, "Resource": "*"}, **extra)
+        def user(name, *statements):
+            return {"UserName": name, "UserPolicyList": [{"PolicyDocument": {"Statement": list(statements)}}]}
+        cond = {"x": 1}
+        details = {"UserDetailList": [
+            user("role-then-open", allow("iam:PassRole", Condition=cond), allow("iam:PassRole")),
+            user("iam-then-open", allow("iam:*", Condition=cond), allow("iam:*"))]}
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps({"get-account-authorization-details": details}))
+        self.assertEqual(sorted((p["principal"], p["action"]) for p in s["iam_escalation_paths"]),
+                         [("user/iam-then-open", "iam:*"), ("user/role-then-open", "iam:PassRole")])
+
+    def test_aws_one_failed_region_keeps_what_was_read(self):
+        env = {"FAKE_DENY": "describe-trails@us-east-1,describe-vpcs@us-east-1",
+               "FAKE_OUT": json.dumps({"describe-trails": {"trailList": []}})}
+        out = os.path.join(self.tmp.name, "snap.json")
+        proc = subprocess.run(["bash", os.path.join(HERE, "collect-aws.sh"), out], capture_output=True, text=True, check=True,
+                              env=dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], **env))
+        with open(out) as f:
+            s = json.load(f)
+        self.assertEqual(sorted(s["metadata"]["incomplete"]), ["cloud_trails", "security_groups"])
+        self.assertTrue(s["metadata"]["trail_list_read"])
+        self.assertEqual([g["id"] for g in s["security_groups"]], ["sg-eu-west-1", "sg-us-east-1"])
+        summary = [l for l in proc.stderr.splitlines() if "INFRAGUARD_AWS_REGIONS" in l]
+        self.assertEqual(len(summary), 1)
+        self.assertIn("us-east-1", summary[0])
+        self.assertNotIn("eu-west-1", summary[0])
+
+    def test_aws_unread_trail_status(self):
+        trail = {"Name": "t", "TrailARN": "arn:t", "IsMultiRegionTrail": True, "LogFileValidationEnabled": False}
+        s = self.collect("collect-aws.sh", FAKE_DENY="get-trail-status",
+                         FAKE_OUT=json.dumps({"describe-trails": {"trailList": [trail]}}))
+        self.assertEqual(s["cloud_trails"], [{"name": "t", "multi_region": True, "log_file_validation": False}])
+        self.assertIn("cloud_trails", s["metadata"]["incomplete"])
+        self.assertNotIn("trail_list_read", s["metadata"])
+        s = self.collect("collect-aws.sh", FAKE_DENY="describe-trails")
+        self.assertNotIn("trail_list_read", s["metadata"])
+
+    def test_aws_account_public_access_block_combines_per_setting(self):
+        keys = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+        def pab(*on):
+            return {"PublicAccessBlockConfiguration": {k: k in on for k in keys}}
+        def protected(account=None, bucket=pab(*keys[:2]), **env):
+            out = {"get-public-access-block": bucket}
+            if account:
+                out["account-public-access-block"] = account
+            s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out), **env)
+            return s["s3_buckets"][0]["public_access_block"]
+        self.assertTrue(protected(pab(*keys[2:])))
+        self.assertFalse(protected(pab(*keys[:2])))
+        self.assertFalse(protected())
+        self.assertTrue(protected(bucket=pab(*keys)))
+        self.assertFalse(protected(pab(*keys), FAKE_DENY="account-public-access-block"))
+
+    def test_k8s_controller_templates_are_read(self):
+        def meta(name, **kw):
+            return dict({"name": name, "namespace": "a"}, **kw)
+        def template(**spec):
+            return {"metadata": {"labels": {"app": "db"}}, "spec": dict({"containers": [{"image": "dpage/pgadmin4:8"}]}, **spec)}
+        bad = template(hostNetwork=True)
+        items = {
+            "deployments": [{"metadata": meta("api"), "spec": {"replicas": 0, "template": bad}}],
+            "statefulsets": [{"metadata": meta("db"), "spec": {"template": bad}}],
+            "daemonsets": [{"metadata": meta("agent"), "spec": {"template": bad}}],
+            "cronjobs": [{"metadata": meta("backup"), "spec": {"jobTemplate": {"spec": {"template": bad}}}}],
+            "jobs": [{"metadata": meta("backup-28912345"), "spec": {"template": bad}},
+                     {"metadata": meta("migrate"), "spec": {"template": bad}}],
+            "services": [{"metadata": meta("db"), "spec": {"selector": {"app": "db"}}}],
+        }
+        self.fake_kubectl(items)
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual(s["metadata"].get("incomplete", []), [])
+        self.assertEqual(sorted((w["name"], w["replicas"], w["host_namespace"]) for w in s["workloads"]),
+                         [(n, 0, True) for n in ("cronjob/backup", "daemonset/agent", "deployment/api", "job/migrate", "statefulset/db")])
+        self.assertEqual(s["services"][0]["images"], ["dpage/pgadmin4:8"])
+        denied = "Error from server (Forbidden): forbidden\n"
+        self.fake_kubectl(items, {"deployments": denied, "cronjobs": denied})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual(sorted(s["metadata"]["incomplete"]), ["services", "workloads"])
+        self.assertIn("statefulset/db", [w["name"] for w in s["workloads"]])
+
+    def dockerd(self, *args):
+        write(os.path.join(self.root, "proc/7/cmdline"), "\0".join(("/usr/bin/dockerd",) + args) + "\0")
+
+    def test_host_tcp_through_docker_socket_unit(self):
+        self.host_files()
+        self.dockerd("-H", "fd://")
+        unit = os.path.join(self.root, "usr/lib/systemd/system/docker.socket")
+        write(unit, "[Socket]\nListenStream=/run/docker.sock\n")
+        s = self.collect("collect-snapshots.sh")
+        self.assertFalse(s["docker_daemon"]["unencrypted_tcp"])
+        self.assertNotIn("incomplete", s["metadata"])
+        dropin = os.path.join(self.root, "etc/systemd/system/docker.socket.d/tcp.conf")
+        write(dropin, "[Socket]\nListenStream=2375\n")
+        self.assertTrue(self.collect("collect-snapshots.sh")["docker_daemon"]["unencrypted_tcp"])
+        write(dropin, "[Socket]\nListenStream=\nListenStream=/run/docker.sock\n")
+        self.assertFalse(self.collect("collect-snapshots.sh")["docker_daemon"]["unencrypted_tcp"])
+        write(os.path.join(self.root, "etc/systemd/system/docker.socket"), "[Socket]\nListenStream=0.0.0.0:2375\n")
+        os.remove(dropin)
+        self.assertTrue(self.collect("collect-snapshots.sh")["docker_daemon"]["unencrypted_tcp"])
+
+    def test_host_unreadable_socket_unit_is_incomplete(self):
+        self.host_files(daemon='{"icc": false}')
+        self.dockerd("-H", "fd://")
+        s = self.collect("collect-snapshots.sh")
+        self.assertEqual(s["metadata"]["incomplete"], ["docker_daemon"])
+        self.assertFalse(s["docker_daemon"]["icc_enabled"])
+
+    def test_host_includes_stopped_containers_within_a_bound(self):
+        self.host_files()
+        s = self.collect("collect-snapshots.sh", FAKE_STOPPED="1")
+        self.assertEqual([(c["name"], c["privileged"]) for c in s["containers"]], [("runner", False), ("old-s0", True)])
+        self.assertNotIn("incomplete", s["metadata"])
+        s = self.collect("collect-snapshots.sh", FAKE_STOPPED="1500")
+        self.assertEqual(len(s["containers"]), 1000)
+        self.assertEqual(s["containers"][0]["name"], "runner")
+        self.assertEqual(s["metadata"]["incomplete"], ["containers"])
 
     def test_host_unreadable_sections_are_omitted(self):
         write(os.path.join(self.root, "etc/docker/daemon.json"), "{not json")

@@ -16,6 +16,9 @@ type Results struct {
 	MinRatio float64 // policy.min_conclusive_ratio
 	Aborted  bool    // cancelled, revoked, expired or an internal failure
 	Internal bool    // a check panicked: exit 1
+	// InputDigests are the SHA-256 of local inputs the run evaluated, added to
+	// the report's digests.
+	InputDigests map[string]string
 }
 
 // Summary is the three dimensions of ADR-0008.
@@ -76,7 +79,7 @@ func Summarise(r Results) Summary {
 	return s
 }
 
-// Exit codes decided after execution (CLI-SPECIFICATION).
+// Exit codes decided after execution (docs/reference/CLI-REFERENCE.md, Exit Codes).
 const (
 	ExitOK           = 0
 	ExitInternal     = 1

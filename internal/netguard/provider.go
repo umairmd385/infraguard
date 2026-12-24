@@ -15,7 +15,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-// Provider limits from docs/RESOURCE-LIMITS.md (M3+).
+// Provider limits from docs/design/RESOURCE-LIMITS.md (M3+).
 const (
 	MaxProviderResponseBytes = 8 << 20 // 8 MiB fixed
 	MaxProviderPages         = 100     // 100 pages fixed

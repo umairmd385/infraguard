@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// The observation contract (docs/RESULT-CONTRACT.md). Everything here is a
+// The observation contract (docs/design/RESULT-CONTRACT.md). Everything here is a
 // closed set or a bounded identifier: no remote text reaches a report through it.
 
 // MaxObservations bounds the scope of one check.

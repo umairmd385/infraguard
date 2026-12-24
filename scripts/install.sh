@@ -189,7 +189,7 @@ main() {
     if [ -z "$base" ]; then
       version="${INFRAGUARD_VERSION:-}"
       [ -n "$version" ] || version="$(newest_release)" ||
-        die "no release found. Build from a clone instead: git clone https://github.com/$REPO && bash infraguard/scripts/install.sh"
+        die "could not find the newest release (network, or GitHub rate limit). Set INFRAGUARD_VERSION=vX.Y.Z and run again, or build from a clone: git clone https://github.com/$REPO && bash infraguard/scripts/install.sh"
       base="https://github.com/$REPO/releases/download/$version"
     fi
     download "$base" "$arch" "$work/infraguard"

@@ -14,11 +14,12 @@ import (
 
 // RenderHTML validates rep and writes a self-contained, offline, context-escaped
 // HTML5 report protected against HTML, attribute, and URL injection (T10, F09).
-func RenderHTML(w io.Writer, rep findings.Report) error {
+func RenderHTML(w io.Writer, rep findings.Report, notices ...string) error {
 	if err := rep.ValidateReadable(); err != nil {
 		return err
 	}
 	v := buildView(rep)
+	v.Notices = notices
 	return htmlTmpl.Execute(w, v)
 }
 
@@ -42,6 +43,7 @@ type groupView struct {
 }
 
 type view struct {
+	Notices      []string
 	Report       findings.Report
 	Groups       []groupView
 	Accepted     []findingView
@@ -155,7 +157,8 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 </style>
 </head>
 <body>
-<header class="card">
+{{range .Notices}}<section class="card warn"><strong>{{.}}</strong></section>
+{{end}}<header class="card">
   <h1>InfraGuard Assessment Report</h1>
   <p class="muted">Run <code>{{.Report.RunID}}</code> &middot; Schema {{.Report.SchemaVersion}} &middot; Activity <strong>{{.Report.Activity}}</strong> ({{.Report.Network}}) &middot; Tool {{.Report.ToolVersion}}</p>
   <p><strong>Execution:</strong> {{.Report.Execution}} &middot; <strong>Outcome:</strong> {{.Report.Outcome}} &middot; <strong>Coverage:</strong> {{.Report.Coverage.Status}} ({{.Report.Coverage.Conclusive}}/{{.Report.Coverage.Applicable}})</p>

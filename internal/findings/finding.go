@@ -85,6 +85,9 @@ type Finding struct {
 	Remediation        Remediation `json:"remediation"`
 	Verification       string      `json:"verification"`
 	References         []string    `json:"references,omitempty"`
+	// ServiceAccounts are the subjects through which a k8s.identity workload
+	// would assume its role, for correlate to match against trust policies.
+	ServiceAccounts []string `json:"service_accounts,omitempty"`
 	// Acceptance is set only by an ExceptionSet; the finding stays in the report.
 	Acceptance *Acceptance `json:"acceptance,omitempty"`
 }

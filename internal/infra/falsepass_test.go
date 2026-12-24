@@ -194,3 +194,28 @@ func TestRBACKeysDoNotDependOnSubjectOrder(t *testing.T) {
 		t.Fatalf("fingerprints moved between subjects: %v %v %v", a, b, alone)
 	}
 }
+
+// A namespace's service accounts, or one in its user form, are not built-in
+// component subjects, although their names start with "system:".
+func TestServiceAccountSubjectsAreNotIgnored(t *testing.T) {
+	for _, subject := range []string{"Group:system:serviceaccounts:default", "User:system:serviceaccount:default:app"} {
+		k, err := ParseK8sSnapshot([]byte(`{"rbac_bindings":[{"name":"crb/x","subject":"` + subject + `","system_subject":true,"cluster_admin":true}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, finds := EvaluateK8s("c1", []string{"k8s-rbac"}, k); len(finds) != 1 {
+			t.Errorf("%s: got %v", subject, findingKeys(finds))
+		}
+	}
+}
+
+func TestIAMWithoutEscalationAnalysisIsNotAPass(t *testing.T) {
+	a, err := ParseAWSSnapshot([]byte(`{"root_mfa_enabled":true,"root_access_keys_active":false,"iam_users":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, _ := EvaluateAWS("123456789012", []string{"aws-iam"}, a)
+	if c := checkByID(t, checks, "aws.iam"); c.State != findings.Unknown {
+		t.Fatalf("got %s/%s", c.State, c.Completeness)
+	}
+}

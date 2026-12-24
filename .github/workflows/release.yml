@@ -20,7 +20,7 @@ env:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -37,6 +37,16 @@ jobs:
       # zero-packet check needs; lifted on this disposable runner only.
       - name: Enable unprivileged namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Qualified temporary directory
+        run: |
+          mkdir -p -m 700 "$HOME/.cache/infraguard-tmp"
+          test "$(findmnt -T "$HOME/.cache/infraguard-tmp" -n -o FSTYPE)" = ext4
+          echo "TMPDIR=$HOME/.cache/infraguard-tmp" >> "$GITHUB_ENV"
+
+      # A tag is published only if the whole suite passes on it.
+      - name: Tests
+        run: bash scripts/test.sh
 
       - name: Installer tests and release boundary
         run: |
@@ -57,4 +67,4 @@ jobs:
         run: |
           gh release create "$TAG" "$RUNNER_TEMP"/dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG" \
-            --notes "Pre-v1.0. No independent security review yet; see docs/LIMITATIONS.md."
+            --notes-file scripts/release/notes.txt

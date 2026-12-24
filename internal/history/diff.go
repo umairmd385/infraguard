@@ -84,6 +84,9 @@ type Comparison struct {
 	Fixed         []findings.Finding     `json:"fixed,omitempty"`
 	Indeterminate []IndeterminateFinding `json:"indeterminate,omitempty"`
 	CheckChanges  []CheckDelta           `json:"check_changes,omitempty"`
+	// Unverified names the inputs, previous or current, that no audit ledger
+	// was held against.
+	Unverified []string `json:"unverified_inputs,omitempty"`
 }
 
 var sevRank = map[string]int{
@@ -202,7 +205,12 @@ func Compare(prev, curr findings.Report) (Comparison, error) {
 		if _, stillPresent := currByFP[f.Fingerprint]; stillPresent {
 			continue
 		}
-		if reason := missingReason(curr, currChecks[ckKey{f.CheckID, f.Asset.Name}]); reason != "" {
+		key := ckKey{f.CheckID, f.Asset.Name}
+		reason := missingReason(curr, currChecks[key])
+		if reason == "" {
+			reason = regionGap(prevChecks[key], currChecks[key])
+		}
+		if reason != "" {
 			comp.Indeterminate = append(comp.Indeterminate, IndeterminateFinding{
 				Finding: f,
 				Reason:  reason,
@@ -303,6 +311,24 @@ func missingReason(curr findings.Report, matched findings.Check) string {
 	}
 }
 
+// regionGap explains why curr did not look everywhere prev did; "" means it
+// did, or the check does not depend on regions. Reports before 1.5 do not say
+// which regions were read.
+func regionGap(prev, curr findings.Check) string {
+	if !findings.RegionScoped(curr.ID) {
+		return ""
+	}
+	if len(prev.Regions) == 0 || len(curr.Regions) == 0 {
+		return "region_coverage_unknown"
+	}
+	for _, r := range prev.Regions {
+		if !slices.Contains(curr.Regions, r) {
+			return "region_coverage_reduced"
+		}
+	}
+	return ""
+}
+
 // RenderText writes a concise, terminal-safe plain-text comparison summary.
 func RenderText(w io.Writer, c Comparison) error {
 	clean := func(s string) string { return output.Clean(output.Redact(s)) }
@@ -313,6 +339,9 @@ func RenderText(w io.Writer, c Comparison) error {
 		c.Current.RunID, c.Current.Start.UTC().Format(time.RFC3339), clean(c.Current.Activity), clean(c.Current.Network), c.Current.SchemaVersion, c.Current.Execution, c.Current.Outcome)
 	fmt.Fprintf(&b, "summary: new=%d persistent=%d fixed=%d indeterminate=%d accepted=%d lapsed=%d regression=%t\n",
 		c.Summary.New, c.Summary.Persistent, c.Summary.Fixed, c.Summary.Indeterminate, c.Summary.Accepted, c.Summary.Lapsed, c.Summary.Regression)
+	for _, name := range c.Unverified {
+		fmt.Fprintf(&b, "UNVERIFIED INPUT %s: not checked against an audit ledger\n", name)
+	}
 	mark := func(f findings.Finding) string {
 		if f.Acceptance == nil {
 			return ""
@@ -379,7 +408,8 @@ var diffHTMLTmpl = template.Must(template.New("diff").Parse(`<!DOCTYPE html>
   <p><strong>Current:</strong> <code>{{.Current.RunID}}</code> ({{.Current.Execution}} / {{.Current.Outcome}} / schema {{.Current.SchemaVersion}})</p>
   <p><strong>Summary:</strong> New={{.Summary.New}} &middot; Persistent={{.Summary.Persistent}} &middot; Fixed={{.Summary.Fixed}} &middot; Indeterminate={{.Summary.Indeterminate}} &middot; Accepted={{.Summary.Accepted}} &middot; Lapsed={{.Summary.Lapsed}} &middot; Regression={{.Summary.Regression}}</p>
 </header>
-{{if ne .Current.Execution "complete"}}
+{{range .Unverified}}<section class="card warn"><strong>UNVERIFIED INPUT:</strong> the {{.}} report was not checked against an audit ledger and may have been edited.</section>
+{{end}}{{if ne .Current.Execution "complete"}}
 <section class="card warn"><strong>Incomplete Current Run:</strong> Missing findings cannot be claimed as fixed (execution={{.Current.Execution}}).</section>
 {{end}}
 <section class="card"><h2>New ({{.Summary.New}})</h2>

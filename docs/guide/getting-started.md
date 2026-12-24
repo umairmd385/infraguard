@@ -1,0 +1,89 @@
+# Getting started
+
+InfraGuard checks systems you are authorized to assess and tells you what to fix. It does not change them.
+
+**Guide:** Getting started · [Domains](domains.md) · [AWS](aws.md) · [Kubernetes](kubernetes.md) · [Hosts](hosts.md) · [Web scan](web-scan.md) · [Results](results.md) · [Troubleshooting](troubleshooting.md)
+
+This guide describes the `main` branch. An installed release may not have the newest commands; `infraguard help` shows what yours has.
+
+## 1. Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/install.sh | bash
+```
+
+This installs `infraguard` into `~/.local/bin`, after checking the download against the release's `SHA256SUMS`. Add that folder to your `PATH` if it is not there, then check the machine:
+
+```bash
+infraguard doctor
+```
+
+You need Linux 5.6+ on `amd64` or `arm64` (`arm64` is not runtime-qualified), and an `ext2`, `ext3` or `ext4` filesystem for reports. On Windows use WSL2; on macOS use Docker.
+
+Other ways to install:
+
+- **A chosen release:** put `INFRAGUARD_VERSION=v0.1.0` before `bash`. `BINDIR=DIR` changes where it goes.
+- **Read first:** download [the script](../../scripts/install.sh), or take the binary and `SHA256SUMS` from the [releases page](https://github.com/umairmd385/infraguard/releases). Releases are not signed yet, so the checksum catches a damaged download, not a tampered release.
+- **From source (Go 1.27.5):** `go install github.com/umairmd385/infraguard/cmd/infraguard@latest`, or `bash scripts/install.sh` in a clone.
+- **Docker:** `docker build -t infraguard .` then `docker run --rm infraguard doctor`. To audit in a container, mount an `ext4` volume for reports.
+
+## 2. Your first check
+
+This checks the machine you are on. It needs `python3`.
+
+```bash
+mkdir -p ~/ig-first && cd ~/ig-first
+infraguard init
+./infraguard-workspace/run.sh
+```
+
+- `init` creates a **workspace**: a folder with the configuration and a `run.sh`. It contacts nothing.
+- `run.sh` collects a fresh, read-only snapshot, audits it and prints where the report is. Open `report.html` in a browser.
+
+If `init` says the folder is not safe for a workspace, it uses one under `~/infraguard-workspaces/` and prints the path.
+
+## 3. Check something else
+
+One workspace holds the targets you name when you create it. To add a target, create a new one with `--dir`.
+
+| You want to check | Create the workspace with | Guide |
+|---|---|---|
+| This machine and Docker | `infraguard init` | [Hosts](hosts.md) |
+| A domain: DNS, email, TLS, HTTP | `--domain example.com` | [Domains](domains.md) |
+| An AWS account | `--account 123456789012` plus an approval | [AWS](aws.md) |
+| A Kubernetes cluster | `--cluster my-cluster` plus an approval | [Kubernetes](kubernetes.md) |
+| A web server for exposed files (experimental) | `--scan-domain app.example.com --cidr ADDRESS/32` plus an approval | [Web scan](web-scan.md) |
+
+Not sure what to name? `infraguard discover-script | bash` reads your kubectl context, AWS identity and host names and prints an `init` command for you to review.
+
+## Approvals
+
+Some targets need written permission, such as a ticket or an email saved as a file. You pass it to `init`:
+
+```bash
+--approval-document ./ticket.pdf --approved-by "Name, role" --reference CHG-1 --valid-days 30
+```
+
+InfraGuard records it in `grants.yaml` and refuses to run once it expires or the file changes. It cannot tell whether the approval is genuine, and it does not create one for you.
+
+## Tab completion
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions && infraguard completion bash > ~/.local/share/bash-completion/completions/infraguard
+```
+
+Bash needs the `bash-completion` package. Zsh: add `source <(infraguard completion zsh)` to `~/.zshrc`, after `compinit`. Fish: `infraguard completion fish > ~/.config/fish/completions/infraguard.fish`. Open a new shell afterwards.
+
+## Uninstall
+
+```bash
+infraguard uninstall
+```
+
+Your workspaces and reports are kept. To also delete those in your home folder, which cannot be undone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/uninstall.sh | bash -s -- --purge
+```
+
+Workspaces inside project folders are never deleted, and completion files stay; remove them yourself. If you installed into another directory, put `BINDIR=DIR` before `bash`.

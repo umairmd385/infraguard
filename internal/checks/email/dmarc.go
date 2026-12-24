@@ -205,10 +205,14 @@ func (c DMARC) inherited(ctx context.Context, h netguard.Handle, target string, 
 
 func isDMARC1(s string) bool {
 	s = strings.TrimSpace(s)
-	if len(s) < 8 || !strings.EqualFold(s[:2], "v=") {
+	if len(s) < 8 || !strings.EqualFold(s[:1], "v") {
 		return false
 	}
-	rest := strings.TrimLeft(s[2:], " \t")
+	rest, ok := strings.CutPrefix(strings.TrimLeft(s[1:], " \t"), "=")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimLeft(rest, " \t")
 	if !strings.HasPrefix(rest, "DMARC1") {
 		return false
 	}
@@ -233,8 +237,8 @@ func parseDMARC(raw string) (dmarcParsed, bool) {
 		if !hasEq {
 			return dmarcParsed{}, false
 		}
-		tag := strings.ToLower(strings.TrimSpace(k))
-		val := strings.TrimSpace(v)
+		tag := strings.ToLower(strings.Trim(k, " "))
+		val := strings.Trim(v, " ")
 		if tag == "" || val == "" || seen[tag] {
 			return dmarcParsed{}, false
 		}

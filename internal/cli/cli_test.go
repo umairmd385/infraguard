@@ -287,7 +287,7 @@ func TestPlanOutput(t *testing.T) {
 	for _, want := range []string{
 		"PLAN ONLY", "nothing was contacted", "target domain example.com",
 		"check dns.resolution example.com mandatory", "check tls.certificate example.com mandatory",
-		"limit run_timeout=15m0s", "policy fail_on=high", "digest config ", "blocker ",
+		"limit run_timeout=15m0s", "policy fail_on=high", "digest config ",
 		"authorization: no grant required",
 	} {
 		if !strings.Contains(out, want) {

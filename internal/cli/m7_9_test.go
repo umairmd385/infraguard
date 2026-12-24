@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,21 +69,22 @@ grants:
 `)
 
 	write("aws.json", `{
-  "root_mfa_enabled": false, "root_access_keys_active": false, "iam_users": [],
+  "metadata": {"world_ports_complete":true,"regions": ["eu-west-1"]},
+  "root_mfa_enabled": false, "root_access_keys_active": false, "iam_users": [], "iam_escalation_paths": [], "iam_admin_roles": [],
   "ec2_instances": [], "security_groups": [],
   "s3_buckets": [{"name": "pub-data", "public_access_block": false, "public_policy": true}],
   "cloud_trails": [{"name": "t1", "multi_region": true, "log_file_validation": true, "is_logging": true}]
 }`)
 	write("k8s.json", `{
-  "workloads": [{"namespace": "prod", "name": "api", "privileged": true, "run_as_non_root": false}],
-  "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true}],
+  "workloads": [{"namespace": "prod", "name": "api", "privileged": true, "run_as_non_root": false, "host_namespace": false, "host_path_mounts": false, "automount_sa_token": false, "writable_rootfs": false, "exposed_ai_port": false, "service_account_names": ["default"]}],
+  "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true, "system_subject": false, "wildcard_rules": false, "grants_secrets": false}],
   "network_policies": [{"namespace": "prod", "policy_count": 0}],
-  "namespaces": [{"name": "prod"}], "service_accounts": [], "ingresses": [], "gateways": [], "http_routes": [], "services": []
+  "namespaces": [{"name": "prod", "pod_security_enforce": ""}], "service_accounts": [], "ingresses": [], "gateways": [], "http_routes": [], "services": []
 }`)
 	write("k8s_old.json", `{"workloads": [], "rbac_bindings": [], "network_policies": []}`)
 	write("host_bad.json", `{
   "containers": [],
-  "docker_daemon": {"unencrypted_tcp": true, "no_new_privileges": false},
+  "docker_daemon": {"unencrypted_tcp": true, "icc_enabled": false, "no_new_privileges": false},
   "sysctl": {"kptr_restrict": 0, "suid_dumpable": 0},
   "ssh": {"permit_root_login": true, "password_authentication": false}
 }`)
@@ -168,6 +170,11 @@ assessment: {activity: cloud, network: provider, modules: [aws-iam]}
 			t.Fatalf("%s unexpected report summary: exec=%s outcome=%s findings=%d", name, rep.Execution, rep.Outcome, len(rep.Findings))
 		}
 		if name == "aws" {
+			for _, c := range rep.Checks {
+				if findings.RegionScoped(c.ID) && !slices.Equal(c.Regions, []string{"eu-west-1"}) {
+					t.Fatalf("%s: published regions %v", c.ID, c.Regions)
+				}
+			}
 			htmlPath := strings.TrimSuffix(repPath, "report.json") + "report.html"
 			if _, err := os.Stat(htmlPath); err != nil {
 				t.Fatalf("expected HTML report alongside JSON at %s: %v", htmlPath, err)
@@ -321,7 +328,8 @@ reporting: {output_directory: ./reports-host}
 	}
 
 	ccode, cout, cerr := run(env(nil), "correlate", "--reports", strings.Join(repPaths, ","), "--format", "json")
-	if ccode != 0 {
+	// The three inputs have gaps, so the analysis is written and exits 4.
+	if ccode != engine.ExitIncomplete || !strings.Contains(cout, `"incomplete_inputs"`) {
 		t.Fatalf("correlate failed: code=%d err=%s out=%s", ccode, cerr, cout)
 	}
 	var analysis htmlreport.AttackPathAnalysis

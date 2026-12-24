@@ -1,21 +1,25 @@
-# Security policy (draft)
+# Security policy
 
-InfraGuard is in development. There is no released or supported software.
+## Report a vulnerability
 
-**Reporting:** GitHub private vulnerability reporting will be enabled before publication
-(decision O-2). No channel exists yet. Do not report vulnerabilities in public issues. Do not include real
-third-party data or live secrets.
+Report it privately: [open a security advisory](https://github.com/umairmd385/infraguard/security/advisories/new). Do not open a public issue or pull request for a suspected vulnerability.
 
-**To include in a report:** version, platform, steps against local fixtures, impact.
+Include the version (`infraguard version`), platform, steps that reproduce it against local test fixtures, and the impact. Do not send live secrets or third-party data.
 
-**In scope once released:** scope or authorization bypass, destination-validation bypass,
-sandbox escape, command injection, secret leakage, report injection, false "complete" or
-"sufficient" results.
+InfraGuard is maintained by one person. There is no guaranteed response time.
 
-**Out of scope:** actions by an operator who deliberately modifies the tool or declares
-authorization they do not have.
+## Supported versions
 
-**Supported versions and response times:** to be set by the owner before first release.
+Pre-v1.0: only the newest release gets fixes. Releases are not signed, and there has been no independent security review.
 
-**Use:** assess only what you are authorised to assess. A completed run is not evidence
-that a system is secure. Known limits: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+## In scope
+
+Scope or authorization bypass, destination-check bypass, sandbox escape, command injection, secret leakage, report injection, and any result that says secure, complete or unchanged when that was not established.
+
+## Out of scope
+
+Actions by an operator who modifies the tool or declares authorization they do not have.
+
+## Using InfraGuard
+
+Assess only what you are authorized to assess. A completed run is not evidence that a system is secure. See the [known limits](docs/reference/LIMITATIONS.md).

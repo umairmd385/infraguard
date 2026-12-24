@@ -1,0 +1,338 @@
+# InfraGuard CLI Reference
+
+Generated from `internal/cli/docs.go`. Run `go run ./tools/clidoc -out docs/reference/CLI-REFERENCE.md` after changing CLI commands or flags.
+
+For a task-by-task introduction, start with the [user guide](../guide/getting-started.md).
+
+## Overview
+
+| Command | What it does | Group |
+|---|---|---|
+| [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
+| [`discover-script`](#discover-script) | Print a script that suggests your init command. | Start here |
+| [`doctor`](#doctor) | Check that this machine can run InfraGuard. | Start here |
+| [`validate`](#validate) | Check that a configuration and its approval are accepted. | Run a check |
+| [`plan`](#plan) | Show exactly what an audit would check, without running it. | Run a check |
+| [`audit`](#audit) | Run the checks and write the report. | Run a check |
+| [`report`](#report) | Turn a report.json into HTML or SARIF. | Read the results |
+| [`diff`](#diff) | Compare two runs: what is new, fixed or unknown. | Read the results |
+| [`history`](#history) | List past runs in a reports folder. | Read the results |
+| [`correlate`](#correlate) | Connect findings across several reports. | Read the results |
+| [`anchor`](#anchor) | Save a receipt that shows later whether a run was altered. | Prove and audit |
+| [`sbom`](#sbom) | List the software inside this binary. | Prove and audit |
+| [`completion`](#completion) | Set up tab completion. | Maintain |
+| [`uninstall`](#uninstall) | Remove InfraGuard, keeping your reports. | Maintain |
+| [`version`](#version) | Show the version. | Maintain |
+| [`help`](#help) | Show this overview, or help for one command. | Maintain |
+
+## `init`
+
+**Create a ready-to-run workspace for what you want to check.**
+
+Writes a private folder with the configuration, a draft approval (grants.yaml) where one is needed, read-only collector scripts and run.sh. Then run that run.sh. With no target it checks this machine. It contacts nothing and never overwrites a file. Targets cannot be added later: run init again with a new --dir.
+
+- **Usage:** `infraguard init [--dir DIR] [--domain NAME] [--cluster NAME] [--account ID] [--host NAME] [--scan-domain NAME --cidr PREFIX]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | No | Workspace directory. Default ./infraguard-workspace; where the current folder is not safe for one, a folder per project under $HOME/infraguard-workspaces. An existing directory must already be mode 0700. |
+| `--domain NAME` | No | Public host name to assess; repeat or separate with commas. No wildcards. |
+| `--web-domain NAME` | No | Public web or API host: DNS, TLS and HTTP checks without the email checks. |
+| `--private-domain NAME` | No | Host name on a private network. Needs --cidr and an approval. |
+| `--cidr PREFIX` | No | Range that --private-domain names resolve to (private), or the addresses of --scan-domain (all private or all public). |
+| `--scan-domain NAME` | No | Experimental, linux/amd64 only: scan one web server you may test for exposed files over HTTPS. Needs --cidr and an approval of at most 7 days. For public addresses init prints a DNS TXT record to add. Not with --private-domain. |
+| `--scan-port N` | No | HTTPS port for --scan-domain; repeat or separate with commas, at most 4. Default 443. Ports 80 and 8080 are refused. |
+| `--provider-terms-acknowledged` | No | Needed for a public scan: you state that the terms of whoever hosts the addresses allow this testing. |
+| `--cluster NAME` | No | Kubernetes cluster name, or an EKS cluster ARN. Needs an approval. |
+| `--account ID` | No | 12-digit AWS account ID. Needs an approval. |
+| `--host NAME` | No | Name for a check of this machine. |
+| `--this-host` | No | Check this machine, using its host name, along with the other targets. |
+| `--approval-document FILE` | No | Your existing approval. It is copied into the workspace unchanged and hashed. |
+| `--approved-by TEXT` | No | Who approved, for the grant. |
+| `--reference TEXT` | No | Ticket or change reference, for the grant. |
+| `--valid-days N` | No | How long the grant lasts, 1 to 90. |
+| `--dns-resolver ADDR` | No | Resolver for domain checks, IP or IP:port. |
+| `--project NAME` | No | Project name in the configuration. Default derived from the workspace directory name. |
+| `--environment NAME` | No | Environment name in the configuration. Default staging. |
+
+```sh
+infraguard init
+infraguard init --domain example.com,api.example.com
+infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30
+infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 7
+```
+
+## `discover-script`
+
+**Print a script that suggests your init command.**
+
+Prints a read-only script; InfraGuard itself runs nothing. Piped to bash, it reads your current kubectl context, AWS identity and host names, resolves names, and prints an init command for you to review.
+
+- **Usage:** `infraguard discover-script`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard discover-script > discover.sh
+infraguard discover-script | bash
+infraguard discover-script | bash -s -- --no-resolve
+```
+
+## `doctor`
+
+**Check that this machine can run InfraGuard.**
+
+Run it after installing, or when a command says a prerequisite is unmet. It checks the Linux kernel and filesystem features and any external scanner, without running one. Exit status 6 means something needed is missing. An optional scanner, such as nuclei, may be absent.
+
+- **Usage:** `infraguard doctor`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+```sh
+infraguard doctor
+```
+
+## `validate`
+
+**Check that a configuration and its approval are accepted.**
+
+Use it after editing a file. Reads the configuration, targets, grant and approval document and reports the first problem. Contacts nothing.
+
+- **Usage:** `infraguard validate --config FILE`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--config FILE` | Yes | Path to the YAML assessment configuration file (read safely without following symlinks). |
+
+```sh
+infraguard validate --config baseline.yaml      # inside a workspace made with --domain
+```
+
+## `plan`
+
+**Show exactly what an audit would check, without running it.**
+
+Use it before an audit. Lists the targets, the checks, which of them must be conclusive, and the rate and time limits. Contacts nothing.
+
+- **Usage:** `infraguard plan --config FILE`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--config FILE` | Yes | Path to the YAML assessment configuration file. |
+
+```sh
+infraguard plan --config host.yaml              # inside a workspace made by plain 'init'
+```
+
+## `audit`
+
+**Run the checks and write the report.**
+
+Contacts only the targets you declared (or their provider). Writes report.json, report.html if configured, and an audit log, then exits with a status you can use in CI. Cloud, Kubernetes and host audits read a snapshot file, so run the collector first; run.sh does both.
+
+- **Usage:** `infraguard audit --config FILE [--no-exceptions]`
+- **Network:** Authorized targets/providers/resolvers only (none for offline repository audits)
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--config FILE` | Yes | Path to the YAML assessment configuration file. |
+| `--no-exceptions` | No | Apply no finding exceptions, so that every finding counts toward fail_on. The exceptions file is still validated. |
+
+```sh
+infraguard audit --config baseline.yaml
+infraguard audit --config baseline.yaml --no-exceptions
+```
+
+## `report`
+
+**Turn a report.json into HTML or SARIF.**
+
+Prints to standard output, so redirect it to a file. HTML adds related findings and the order to fix them. SARIF 2.1.0 is for code-scanning tools: results name assets, not files, under a placeholder path infraguard/&lt;asset kind&gt;/&lt;asset&gt;. Accepted findings are marked suppressed. For an incomplete run the output is still written, but a warning is printed and the exit status is 4, because a missing result may look fixed. A report in its run folder must match the run's audit log, or it is refused; any other copy is accepted and labelled as unverified input.
+
+- **Usage:** `infraguard report --input FILE --format html|sarif`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, or v1.5). |
+| `--format FORMAT` | Yes | Output format. html or sarif. |
+
+```sh
+infraguard report --input reports/<run_id>/report.json --format html > report.html
+infraguard report --input reports/<run_id>/report.json --format sarif > report.sarif
+```
+
+## `diff`
+
+**Compare two runs: what is new, fixed or unknown.**
+
+Use it after fixing something. A finding is called fixed only when the newer run really checked it again. If the run was incomplete, or read fewer AWS regions, it is shown as indeterminate. Exit status 5 means new or returned problems, 4 means the comparison is incomplete. A report in its run folder must match the run's audit log, or it is refused; any other copy is labelled as unverified input.
+
+- **Usage:** `infraguard diff --previous FILE --current FILE [--format text|json|html]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--previous FILE` | Yes | Path to baseline/previous report.json file. |
+| `--current FILE` | Yes | Path to current report.json file (must not downgrade schema version). |
+| `--format FORMAT` | No | Output format: text (default), json, or html. |
+
+```sh
+infraguard diff --previous reports/<old>/report.json --current reports/<new>/report.json
+infraguard diff --previous old.json --current new.json --format html > diff.html
+```
+
+## `history`
+
+**List past runs in a reports folder.**
+
+Verifies each run's audit log and lists the runs oldest first. Exit status 4 means at least one run is UNVERIFIED.
+
+- **Usage:** `infraguard history --dir DIR [--format text|json]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | Yes | Path to the reports output directory holding run subdirectories. |
+| `--format FORMAT` | No | Output format: text (default) or json. |
+
+```sh
+infraguard history --dir ./reports
+infraguard history --dir ./reports --format json
+```
+
+## `correlate`
+
+**Connect findings across several reports.**
+
+Give it the reports of different layers (cloud, cluster, host). It lists chains of findings that may combine into one attack, the fix that breaks the most chains, and text in findings that looks like instructions aimed at an AI assistant. A chain marked Possible has not been verified. If an input report is incomplete or has insufficient coverage, it is named in the output and the exit status is 4.
+
+- **Usage:** `infraguard correlate --reports FILE[,FILE...] [--format text|json]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--reports LIST` | Yes | Comma-separated paths to report.json files. One in its run folder must match the audit log; any other is labelled as unverified input. |
+| `--format FORMAT` | No | Output format: text (default) or json. |
+
+```sh
+infraguard correlate --reports aws/report.json,k8s/report.json,host/report.json
+infraguard correlate --reports report1.json,report2.json --format json
+```
+
+## `anchor`
+
+**Save a receipt that shows later whether a run was altered.**
+
+Prints a small receipt of a run's audit log. Keep it somewhere else. Later, --verify tells you whether the run folder was rewritten since.
+
+- **Usage:** `infraguard anchor --dir DIR --run ID [--verify FILE]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--dir DIR` | Yes | Path to the reports output directory containing the run subdirectory. |
+| `--run ID` | Yes | 32-character hexadecimal run identifier. |
+| `--verify FILE` | No | Verify the run directory against an externally stored ig-anchor-1 JSON receipt. |
+
+```sh
+infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef > run-anchor.json
+infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef --verify run-anchor.json
+```
+
+## `sbom`
+
+**List the software inside this binary.**
+
+Prints a CycloneDX 1.5 software bill of materials, after checking every licence against the allowed list.
+
+- **Usage:** `infraguard sbom`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard sbom > infraguard.cdx.json
+```
+
+## `completion`
+
+**Set up tab completion.**
+
+Prints a completion script for your shell and writes no file: redirect it where your shell loads completions, or source it.
+
+- **Usage:** `infraguard completion bash|zsh|fish`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+mkdir -p ~/.local/share/bash-completion/completions && infraguard completion bash > ~/.local/share/bash-completion/completions/infraguard
+source <(infraguard completion zsh)      # add to ~/.zshrc after compinit
+mkdir -p ~/.config/fish/completions && infraguard completion fish > ~/.config/fish/completions/infraguard.fish
+```
+
+## `uninstall`
+
+**Remove InfraGuard, keeping your reports.**
+
+Removes the infraguard binary that is running. Workspaces, reports, audit logs and configuration are kept and listed.
+
+- **Usage:** `infraguard uninstall`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+```sh
+infraguard uninstall
+```
+
+## `version`
+
+**Show the version.**
+
+Prints the version, build revision and platform.
+
+- **Usage:** `infraguard version`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard version
+```
+
+## `help`
+
+**Show this overview, or help for one command.**
+
+Run infraguard help COMMAND, or add --help to a command.
+
+- **Usage:** `infraguard help [COMMAND]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+```sh
+infraguard help
+infraguard help report
+infraguard report --help
+```
+
+## Exit Codes
+
+- `0`: Complete, coverage sufficient, no unaccepted finding at or above `fail_on`.
+- `1`: Internal error or required report output could not be written.
+- `2`: Invalid CLI usage, configuration, or report input.
+- `3`: Authorization or scope refusal before execution.
+- `4`: Incomplete or aborted execution (cancellation, expiry, timeout, or runtime block).
+- `5`: One or more findings not covered by an exception met `fail_on` policy.
+- `6`: Host platform, environment, or storage prerequisite unmet before execution.
+- `7`: Complete execution, but coverage fell below `min_conclusive_ratio`.

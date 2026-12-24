@@ -108,9 +108,56 @@ func (c DKIM) Run(ctx context.Context, h netguard.Handle, target string) (engine
 		if !ok {
 			found = append(found, f)
 		}
+		restricted, err := dkimRestrictions(target, sel, qname, ans.Records)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		found = append(found, restricted...)
 	}
 
 	return finish(obs, found), nil
+}
+
+// dkimRestrictions reports tags that stop verifiers using a published key.
+// They are separate findings so that excepting a key problem does not hide them.
+func dkimRestrictions(target, sel, qname string, records []netguard.Record) ([]findings.Finding, error) {
+	if len(records) != 1 {
+		return nil, nil
+	}
+	tags, ok := parseDKIMTags(records[0].Value)
+	if !ok || tags["p"] == "" {
+		return nil, nil
+	}
+	var out []findings.Finding
+	for _, r := range []struct {
+		tag, key, title, impact, rem string
+		accepted                     []string
+	}{
+		{"h", "dkim-hash-unusable", "DKIM key does not allow SHA-256",
+			"Verifiers accept only the hashes listed in h=, and RFC 8301 forbids signing with SHA-1, so signatures under this key cannot pass.",
+			"Remove the h= tag or include sha256 in it.", []string{"sha256"}},
+		{"s", "dkim-service-mismatch", "DKIM key is not usable for email",
+			"Verifiers ignore a key whose s= tag lists neither email nor *.",
+			"Remove the s= tag or include email in it.", []string{"email", "*"}},
+	} {
+		list, present := tags[r.tag]
+		if !present || slices.ContainsFunc(strings.Split(list, ":"), func(v string) bool {
+			return slices.Contains(r.accepted, strings.Trim(v, " "))
+		}) {
+			continue
+		}
+		ev, err := dnsEvidence(qname, "TXT", r.tag+"="+list)
+		if err != nil {
+			return nil, err
+		}
+		f, err := makeFinding(dkimID, target, r.key+":"+sel, findings.Fail, "medium", "high", r.title, r.impact,
+			"Inspect the "+r.tag+"= tag at "+qname+".", r.rem, ev)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 func inspectDKIMRecord(target, sel, qname string, records []netguard.Record) (findings.Finding, bool, error) {
@@ -234,15 +281,8 @@ func inspectDKIMRecord(target, sel, qname string, records []netguard.Record) (fi
 		return findings.Finding{}, true, nil
 
 	case "ed25519":
-		valid := len(der) == ed25519.PublicKeySize
-		if !valid {
-			if pubAny, err := x509.ParsePKIXPublicKey(der); err == nil {
-				if edPub, ok := pubAny.(ed25519.PublicKey); ok && len(edPub) == ed25519.PublicKeySize {
-					valid = true
-				}
-			}
-		}
-		if !valid {
+		// The raw key only: a SubjectPublicKeyInfo wrapper is not verifiable.
+		if len(der) != ed25519.PublicKeySize {
 			ev, err := dnsEvidence(qname, "TXT", fmt.Sprintf("k=ed25519 invalid_len=%d", len(der)))
 			if err != nil {
 				return findings.Finding{}, false, err
@@ -272,13 +312,17 @@ func inspectDKIMRecord(target, sel, qname string, records []netguard.Record) (fi
 	}
 }
 
+// unfold turns the folding whitespace RFC 6376 allows into plain spaces.
+var unfold = strings.NewReplacer("\r\n ", " ", "\r\n\t", " ", "\t", " ")
+
 func parseDKIMTags(raw string) (map[string]string, bool) {
+	raw = unfold.Replace(raw)
 	if hasControlChar(raw) {
 		return nil, false
 	}
 	out := map[string]string{}
 	for _, part := range strings.Split(raw, ";") {
-		part = strings.TrimSpace(part)
+		part = strings.Trim(part, " ")
 		if part == "" {
 			continue
 		}
@@ -286,14 +330,14 @@ func parseDKIMTags(raw string) (map[string]string, bool) {
 		if !hasEq {
 			return nil, false
 		}
-		tag := strings.TrimSpace(k)
+		tag := strings.Trim(k, " ")
 		if tag == "" || !validTagName(tag) {
 			return nil, false
 		}
 		if _, dup := out[tag]; dup {
 			return nil, false
 		}
-		out[tag] = strings.TrimSpace(v)
+		out[tag] = strings.Trim(v, " ")
 	}
 	if v, hasV := out["v"]; hasV && v != "DKIM1" {
 		return nil, false

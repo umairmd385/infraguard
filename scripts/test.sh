@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fstype="$(findmnt -T "${TMPDIR:-/tmp}" -n -o FSTYPE)" || { echo "BLOCKED: cannot inspect TMPDIR" >&2; exit 3; }
 if [ "$fstype" != ext4 ]; then
-  echo "BLOCKED: TMPDIR (${TMPDIR:-/tmp}) is on $fstype, not ext4; the report-store tests would skip. See docs/DEVELOPING.md" >&2
+  echo "BLOCKED: TMPDIR (${TMPDIR:-/tmp}) is on $fstype, not ext4; the report-store tests would skip. See docs/project/DEVELOPING.md" >&2
   exit 3
 fi
 

@@ -70,7 +70,9 @@ func TestShippedAuditExecutesWiredChecksAndIgnoresFixtureEnv(t *testing.T) {
 	config, reports := configDir(t, auditable)
 	code, out := runBinary(t, []string{}, "audit", "--config", config)
 	needsStorage(t, out)
-	if code != 1 && code != 4 && code != 5 {
+	// 7: every check ran but too few were conclusive, as behind a resolver that
+	// answers without answering.
+	if code != 1 && code != 4 && code != 5 && code != 7 {
 		t.Fatalf("unexpected exit %d: %s", code, out)
 	}
 	for _, want := range []string{"report digest"} {

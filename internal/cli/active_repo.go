@@ -33,27 +33,32 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 	// Verify live DNS control proof and CIDR pinning once per target before active scanning.
 	verifiedIPs := map[string][]string{}
 	verifiedTarget := map[string]bool{}
+	isolation, ctx := engine.NewIsolation(ctx)
+	defer isolation.Close()
 	for _, c := range plan {
 		if _, done := verifiedTarget[c.Target]; done {
 			continue
 		}
-		h, herr := guard.Issue(c.ID, c.Target, "control:verify")
-		if herr != nil {
-			verifiedTarget[c.Target] = false
-			continue
-		}
-		cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
-		addrs, verr := guard.VerifyControl(cctx, h)
-		cancel()
-		guard.Release(h)
-		verifiedTarget[c.Target] = verr == nil
-		if verr == nil && len(addrs) > 0 {
-			ips := make([]string, 0, len(addrs))
-			for _, a := range addrs {
-				ips = append(ips, a.String())
+		verifiedTarget[c.Target] = false
+		isolation.Check(c.ID, c.Target, func(held *engine.Held) (findings.Check, []findings.Finding) {
+			h, herr := guard.Issue(c.ID, c.Target, "control:verify")
+			if herr != nil {
+				return findings.Check{}, nil
 			}
-			verifiedIPs[c.Target] = ips
-		}
+			held.Defer(func() { guard.Release(h) })
+			cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
+			held.Defer(cancel)
+			addrs, verr := guard.VerifyControl(cctx, h)
+			verifiedTarget[c.Target] = verr == nil
+			if verr == nil && len(addrs) > 0 {
+				ips := make([]string, 0, len(addrs))
+				for _, a := range addrs {
+					ips = append(ips, a.String())
+				}
+				verifiedIPs[c.Target] = ips
+			}
+			return findings.Check{}, nil
+		})
 	}
 
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
@@ -77,63 +82,64 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "cancelled"}
 				return
 			}
-			if pc.ID == "active.vuln-check" {
-				// Taken before the handle, whose deadline must not run while waiting.
-				oneScan.Lock()
-				defer oneScan.Unlock()
-			}
-			h, err := guard.Issue(pc.ID, pc.Target, "active:egress")
-			if err != nil {
-				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
-				return
-			}
-			kind := "domain"
-			scanTarget := ""
-			var resolved []string
-			if _, perr := netip.ParsePrefix(pc.Target); perr == nil {
-				kind = "cidr"
-			} else if ips := verifiedIPs[pc.Target]; len(ips) > 0 {
-				scanTarget = scanAddress(ips)
-				resolved = ips
-			}
-			defer guard.Release(h)
-			req := active.Request{
-				CheckID:           pc.ID,
-				Target:            pc.Target,
-				ScanTarget:        scanTarget,
-				AssetKind:         kind,
-				ResolvedIPs:       resolved,
-				GrantedActivities: run.Activities(),
-				GrantPorts:        run.GrantPorts(),
-				Runner:            scannerRunner(guard, canary),
-				Now:               time.Now().UTC(),
-				BinSearchDirs:     scannerDirs,
-				Rate:              scannerRate(settings.Assessment),
-				Timeout:           settings.Assessment.CheckTimeout,
-			}
-			// Preflight first: a check that cannot run needs no proxy.
-			if out, ready := active.Preflight(req); !ready {
-				checks[idx] = out.Check
-				return
-			}
-			proxy, err := openEgress(func(dir string) (*netguard.Egress, error) {
-				return guard.StartActiveEgress(ctx, h, dir)
+			var found []findings.Finding
+			checks[idx], found = isolation.Check(pc.ID, pc.Target, func(held *engine.Held) (findings.Check, []findings.Finding) {
+				inCheck(pc.ID)
+				refused := findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
+				if pc.ID == "active.vuln-check" {
+					// Taken before the handle, whose deadline must not run while waiting.
+					oneScan.Lock()
+					held.Defer(oneScan.Unlock)
+				}
+				h, err := guard.Issue(pc.ID, pc.Target, "active:egress")
+				if err != nil {
+					return refused, nil
+				}
+				held.Defer(func() { guard.Release(h) })
+				kind := "domain"
+				scanTarget := ""
+				var resolved []string
+				if _, perr := netip.ParsePrefix(pc.Target); perr == nil {
+					kind = "cidr"
+				} else if ips := verifiedIPs[pc.Target]; len(ips) > 0 {
+					scanTarget = scanAddress(ips)
+					resolved = ips
+				}
+				req := active.Request{
+					CheckID:           pc.ID,
+					Target:            pc.Target,
+					ScanTarget:        scanTarget,
+					AssetKind:         kind,
+					ResolvedIPs:       resolved,
+					GrantedActivities: run.Activities(),
+					GrantPorts:        run.GrantPorts(),
+					Runner:            scannerRunner(guard, canary),
+					Now:               time.Now().UTC(),
+					BinSearchDirs:     scannerDirs,
+					Rate:              scannerRate(settings.Assessment),
+					Timeout:           settings.Assessment.CheckTimeout,
+				}
+				// Preflight first: a check that cannot run needs no proxy.
+				if out, ready := active.Preflight(req); !ready {
+					return out.Check, nil
+				}
+				proxy, err := openEgress(func(dir string) (*netguard.Egress, error) {
+					return guard.StartActiveEgress(ctx, h, dir)
+				})
+				if err != nil {
+					return refused, nil
+				}
+				held.Defer(proxy.Close)
+				// The scanner ends with its proxy: what it says without one is not evidence.
+				cctx, cancel := context.WithTimeout(proxy.Context(), settings.Assessment.CheckTimeout)
+				req.EgressSocket = proxy.SocketPath
+				out := active.Run(cctx, req)
+				cancel()
+				return judge(out.Check, h.Unfinished, proxy), out.Findings
 			})
-			if err != nil {
-				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
-				return
-			}
-			defer proxy.Close()
-			// The scanner ends with its proxy: what it says without one is not evidence.
-			cctx, cancel := context.WithTimeout(proxy.Context(), settings.Assessment.CheckTimeout)
-			req.EgressSocket = proxy.SocketPath
-			out := active.Run(cctx, req)
-			cancel()
-
-			checks[idx] = judge(out.Check, h.Unfinished, proxy)
-			if len(out.Findings) > 0 {
+			if len(found) > 0 {
 				mu.Lock()
-				addCollectedFindings(&collector, &internal, out.Findings)
+				addCollectedFindings(&collector, &internal, found)
 				mu.Unlock()
 			}
 		}(i, c)
@@ -144,7 +150,7 @@ func runActiveChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard,
 		Checks:   checks,
 		Findings: collector.Findings(),
 		Omitted:  collector.Omitted(),
-		Internal: internal,
+		Internal: internal || isolation.Panicked(),
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
 }
@@ -247,6 +253,8 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 	canary := &sandbox.Canary{}
 	sem := make(chan struct{}, max(1, settings.Assessment.Concurrency))
 	var wg sync.WaitGroup
+	isolation, ctx := engine.NewIsolation(ctx)
+	defer isolation.Close()
 	for i, c := range plan {
 		wg.Add(1)
 		go func(idx int, pc planner.Check) {
@@ -258,24 +266,28 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "cancelled"}
 				return
 			}
-			h, err := guard.Issue(pc.ID, pc.Target, "sandbox:offline")
-			if err != nil {
-				checks[idx] = findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}
-				return
-			}
-			cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
-			out := repo.Run(cctx, repo.Request{
-				RepoDir: pc.Target,
-				Runner:  scannerRunner(guard, canary),
-				Now:     time.Now().UTC(),
+			var found []findings.Finding
+			checks[idx], found = isolation.Check(pc.ID, pc.Target, func(held *engine.Held) (findings.Check, []findings.Finding) {
+				inCheck(pc.ID)
+				h, err := guard.Issue(pc.ID, pc.Target, "sandbox:offline")
+				if err != nil {
+					return findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "refused"}, nil
+				}
+				held.Defer(func() { guard.Release(h) })
+				held.Unfinished = h.Unfinished
+				cctx, cancel := context.WithTimeout(ctx, settings.Assessment.CheckTimeout)
+				held.Defer(cancel)
+				held.Context = cctx
+				out := repo.Run(cctx, repo.Request{
+					RepoDir: pc.Target,
+					Runner:  scannerRunner(guard, canary),
+					Now:     time.Now().UTC(),
+				})
+				return out.Check, out.Findings
 			})
-			cancel()
-			guard.Release(h)
-
-			checks[idx] = out.Check
-			if len(out.Findings) > 0 {
+			if len(found) > 0 {
 				mu.Lock()
-				addCollectedFindings(&collector, &internal, out.Findings)
+				addCollectedFindings(&collector, &internal, found)
 				mu.Unlock()
 			}
 		}(i, c)
@@ -286,7 +298,7 @@ func runRepoChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, p
 		Checks:   checks,
 		Findings: collector.Findings(),
 		Omitted:  collector.Omitted(),
-		Internal: internal,
+		Internal: internal || isolation.Panicked(),
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 // RESOURCE-LIMITS.
@@ -42,6 +43,9 @@ type TLSInfo struct {
 	Chain                []*x509.Certificate
 	Verified             bool
 	Problem              string // why not verified
+	// ChainTrusted reports that the chain leads to a trusted root once the
+	// leaf's name and validity dates, judged separately, are set aside.
+	ChainTrusted bool
 }
 
 // Response is the status line and headers of one GET /. The body is not read.
@@ -97,6 +101,7 @@ func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSIn
 			} else {
 				info.Verified = true
 			}
+			info.ChainTrusted = info.Verified || chainTrusted(state.PeerCertificates[0], opts)
 			return info.Verified
 		})
 		if err != nil {
@@ -113,6 +118,25 @@ func (g *Guard) Handshake(ctx context.Context, h Handle, addr netip.Addr) (TLSIn
 		h.complete("tls:"+addr.String(), outcome)
 	}
 	return info, err
+}
+
+// chainTrusted verifies the chain without the name, at the nearest time the
+// leaf is valid. Every issuer must also be current now, so that an expired
+// intermediate is not put down to an expired leaf. It admits no connection.
+func chainTrusted(leaf *x509.Certificate, opts x509.VerifyOptions) bool {
+	now := time.Now()
+	opts.DNSName, opts.CurrentTime = "", now
+	if now.Before(leaf.NotBefore) {
+		opts.CurrentTime = leaf.NotBefore
+	} else if now.After(leaf.NotAfter) {
+		opts.CurrentTime = leaf.NotAfter
+	}
+	chains, err := leaf.Verify(opts)
+	return err == nil && slices.ContainsFunc(chains, func(chain []*x509.Certificate) bool {
+		return !slices.ContainsFunc(chain[1:], func(c *x509.Certificate) bool {
+			return now.Before(c.NotBefore) || now.After(c.NotAfter)
+		})
+	})
 }
 
 // Get makes one GET / over a verified connection of its own. No proxy, no

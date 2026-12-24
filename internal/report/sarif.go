@@ -150,14 +150,14 @@ func assetURI(kind, asset string) string {
 }
 
 // RenderSARIF validates rep as RenderHTML does and writes it as SARIF 2.1.0.
-func RenderSARIF(w io.Writer, rep findings.Report) error {
+func RenderSARIF(w io.Writer, rep findings.Report, notices ...string) error {
 	if err := rep.ValidateReadable(); err != nil {
 		return err
 	}
-	return writeSARIF(w, rep)
+	return writeSARIF(w, rep, notices...)
 }
 
-func writeSARIF(w io.Writer, rep findings.Report) error {
+func writeSARIF(w io.Writer, rep findings.Report, notices ...string) error {
 	rules := []sarifRule{}
 	ruleIndex := map[string]int{}
 	results := []sarifResult{}
@@ -228,6 +228,9 @@ func writeSARIF(w io.Writer, rep findings.Report) error {
 	}
 
 	ok, notes := sarifNotes(rep)
+	for _, n := range notices {
+		notes = append(notes, sarifNotification{"warning", sarifText{n}})
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(sarifLog{Schema: sarifSchema, Version: "2.1.0", Runs: []sarifRun{{

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/hostname"
 	"github.com/umairmd385/infraguard/internal/netaddr"
 	"github.com/umairmd385/infraguard/internal/safefile"
@@ -491,10 +492,16 @@ func (c *Config) dkim(d *decoder, scope object) {
 			d.fail(field, o.m[key], "contains a duplicate")
 		}
 		list := d.list(field, o.m[key])
+		distinct := map[string]bool{}
 		for _, s := range list {
 			if !selector.MatchString(s) {
 				d.fail(field, o.m[key], "contains an invalid selector")
 			}
+			distinct[strings.ToLower(s)] = true
+		}
+		// The check asks no more than this, so the rest would pass unexamined.
+		if len(distinct) > findings.MaxObservations {
+			d.fail(field, o.m[key], "has more selectors for one domain than a run can check (16)")
 		}
 		c.Scope.DKIMSelectors[name] = list
 	}

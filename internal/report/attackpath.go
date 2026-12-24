@@ -101,7 +101,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		switch {
 		case it.layer == "external" && (it.f.CheckID == "http.response" || strings.HasPrefix(it.f.CheckID, "active.") || strings.HasPrefix(it.f.CheckID, "tls.")):
 			extExp = append(extExp, it.f)
-		case strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:"):
+		case (strings.HasPrefix(k, "vpc-open-ai-port:") || strings.HasPrefix(k, "k8s-exposed-ai-service:")) && it.f.Severity != "low": // low: a group attached to nothing
 			aiExp = append(aiExp, it.f)
 		case strings.HasPrefix(k, "aws-ec2-imdsv1-enabled:") || strings.HasPrefix(k, "iam-escalation-path:") || strings.HasPrefix(k, "iam-wildcard-admin:") || k == "root-access-keys-present":
 			imdsOrIAM = append(imdsOrIAM, it.f)
@@ -162,11 +162,11 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		slices.Sort(layers)
 		chains = append(chains, AttackChain{
 			ID:          "chain.shadow-ai-abuse",
-			Title:       "Port Commonly Used by AI or Vector Services Is Exposed",
+			Title:       "Port Commonly Used by AI or Vector Services Is Open or Declared",
 			Severity:    sev,
 			Layers:      layers,
 			EvidenceIDs: collectIDs(aiExp),
-			Summary:     "A port that AI inference, notebook and vector database software commonly uses is exposed. Other software uses these ports too: InfraGuard did not check what is listening or whether it asks for authentication.",
+			Summary:     "A security group permits internet traffic to, or a workload declares, a port that AI inference, notebook and vector database software commonly uses. Other software uses these ports too: InfraGuard did not check what is listening, whether it can be reached or whether it asks for authentication.",
 			Remediation: "Find what listens there. Restrict who can reach it, and require authentication if it serves a model or data.",
 		})
 	}
@@ -224,7 +224,8 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		found[it.f.ID] = it.f
 	}
 	// The chains so far rest on findings occurring together, which is not proof
-	// of a path between them. The IRSA chains below match an actual role.
+	// of a path between them. The IRSA chains below match an actual role, and say
+	// themselves whether its trust policy was checked.
 	for i := range chains {
 		if chains[i].ID == "chain.shadow-ai-abuse" {
 			continue
@@ -232,7 +233,7 @@ func AnalyzeAttackPaths(reports []findings.Report) AttackPathAnalysis {
 		chains[i].Title = "Possible: " + chains[i].Title
 		chains[i].Summary += " InfraGuard has not checked that these findings are connected."
 	}
-	chains = append(chains, irsaChains(found, ssoAdminRoles(reports))...)
+	chains = append(chains, irsaChains(found, ssoAdminRoles(reports), roleTrust(reports))...)
 
 	chainCount := map[string]int{}
 	for i, c := range chains {

@@ -27,7 +27,16 @@ type AWSSnapshot struct {
 	// IAMAdminRoles names roles with administrator access, service-linked
 	// ones excepted. Older snapshots lack it.
 	IAMAdminRoles []string `json:"iam_admin_roles,omitempty"`
-	EC2Instances  []struct {
+	// IAMRoleTrust says which Kubernetes service accounts the trust policy of
+	// an administrator or escalating role allows. Older snapshots lack it.
+	IAMRoleTrust []struct {
+		Role string `json:"role"`
+		// Subjects are sub claim patterns of the web identity statements.
+		Subjects []string `json:"subjects"`
+		// Unevaluated means part of the policy could not be judged.
+		Unevaluated *bool `json:"unevaluated"`
+	} `json:"iam_role_trust,omitempty"`
+	EC2Instances []struct {
 		ID            string `json:"id"`
 		IMDSv1Enabled bool   `json:"imdsv1_enabled"`
 		PublicIP      bool   `json:"public_ip,omitempty"`
@@ -41,8 +50,14 @@ type AWSSnapshot struct {
 		ID           string `json:"id"`
 		DefaultVPC   bool   `json:"default_vpc"`
 		IngressWorld bool   `json:"ingress_world"`
-		Ports        []int  `json:"ports"`
-		AllPorts     bool   `json:"all_ports,omitempty"`
+		// Ports are single TCP ports open to the world; PortRanges holds TCP
+		// ranges and everything UDP.
+		Ports      []int       `json:"ports"`
+		PortRanges []PortRange `json:"port_ranges,omitempty"`
+		AllPorts   bool        `json:"all_ports,omitempty"`
+		// Network interfaces using the group; nil when they could not be read.
+		Interfaces       *int `json:"interfaces,omitempty"`
+		PublicInterfaces int  `json:"public_interfaces,omitempty"`
 	} `json:"security_groups"`
 	CloudTrails []struct {
 		Name              string `json:"name"`
@@ -50,6 +65,8 @@ type AWSSnapshot struct {
 		LogFileValidation bool   `json:"log_file_validation"`
 		IsLogging         bool   `json:"is_logging"`
 	} `json:"cloud_trails"`
+
+	unproven map[string]bool
 }
 
 // ParseAWSSnapshot strictly decodes an offline AWS snapshot JSON blob.
@@ -66,6 +83,7 @@ func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
 	if dec.More() {
 		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
+	s.unproven = unprovenSections(raw, awsRequired)
 	return s, nil
 }
 
@@ -95,9 +113,18 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "aws_account", Name: accountID}
 
+	var regions []string
+	if snap.Metadata != nil {
+		regions = slices.Sorted(slices.Values(snap.Metadata.Regions))
+	}
+
 	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
 		sortBySeverity(modFinds)
-		checks = append(checks, moduleCheck(id, accountID, "snapshot:aws", snap.Metadata, present, modFinds))
+		c := moduleCheck(id, accountID, "snapshot:aws", snap.Metadata, without(present, snap.unproven), modFinds)
+		if findings.RegionScoped(id) {
+			c.Regions = regions
+		}
+		checks = append(checks, c)
 		out = append(out, modFinds...)
 	}
 
@@ -178,9 +205,16 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		}
 		addCheck("aws.iam", map[string]bool{
 			"root_mfa_enabled": snap.RootMFAEnabled != nil, "root_access_keys_active": snap.RootAccessKeysActive != nil,
-			"iam_users": snap.IAMUsers != nil, "iam_escalation_paths": true,
+			"iam_users": snap.IAMUsers != nil, "iam_escalation_paths": snap.IAMEscalationPaths != nil,
+			"iam_admin_roles": snap.IAMAdminRoles != nil,
 		}, mf)
 		observeSSOAdmins(&checks[len(checks)-1], snap.IAMAdminRoles)
+		for _, t := range snap.IAMRoleTrust {
+			checks[len(checks)-1].RoleTrust = append(checks[len(checks)-1].RoleTrust, findings.RoleTrust{
+				Role: t.Role, Subjects: t.Subjects,
+				Unevaluated: t.Unevaluated == nil || *t.Unevaluated || t.Subjects == nil,
+			})
+		}
 	}
 
 	if slices.Contains(modules, "aws-s3") {
@@ -216,68 +250,45 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 
 	if slices.Contains(modules, "aws-vpc") {
 		var mf []findings.Finding
-		adminPorts := []int{22, 3389, 5432, 3306, 2375, 6443}
-		aiPorts := []int{11434, 8000, 8265, 8888, 5000, 6333, 19530, 7860}
+		unproven := snap.unproven["security_groups"]
 		for _, sg := range snap.SecurityGroups {
 			if sg.IngressWorld {
-				ports := sg.Ports
+				first := len(mf)
 				if sg.AllPorts {
-					ports = nil // one finding covers every port
 					if f, err := findings.New(findings.Input{
 						CheckID: "aws.vpc", CheckVersion: "1", Key: "vpc-open-all-ports:" + sg.ID, Asset: asset,
 						State: findings.Fail, Severity: "critical", Confidence: "high",
-						Title:        "Security group " + sg.ID + " exposes every port to 0.0.0.0/0",
-						Impact:       "Every service on attached workloads, including administration and data stores, is reachable from the Internet.",
+						Title:        "Security group " + sg.ID + " permits inbound traffic from the internet on every port",
+						Impact:       openIngress + " It covers every TCP port or all protocols, including administration and data store ports.",
 						Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
 						Remediation:  findings.Remediation{General: "Replace the all-traffic rule with rules for the specific ports and sources required."},
 					}); err == nil {
 						mf = append(mf, f)
 					}
 				}
-				for _, p := range ports {
-					switch {
-					case slices.Contains(adminPorts, p):
-						if f, err := findings.New(findings.Input{
-							CheckID: "aws.vpc", CheckVersion: "1", Key: fmt.Sprintf("vpc-open-admin-port:%s:%d", sg.ID, p), Asset: asset,
-							State: findings.Fail, Severity: "high", Confidence: "high",
-							Title:        fmt.Sprintf("Security group %s exposes admin port %d to 0.0.0.0/0", sg.ID, p),
-							Impact:       "Publicly reachable administration or database ports expose internal services to brute-force and exploit traffic.",
-							Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
-							Remediation: findings.Remediation{
-								General:          "Restrict ingress CIDRs to trusted corporate/VPN ranges or SSM Session Manager.",
-								PlatformSpecific: command(fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p), sg.ID),
-							},
-						}); err == nil {
-							mf = append(mf, f)
-						}
-					case slices.Contains(aiPorts, p):
-						if f, err := findings.New(findings.Input{
-							CheckID: "aws.vpc", CheckVersion: "1", Key: fmt.Sprintf("vpc-open-ai-port:%s:%d", sg.ID, p), Asset: asset,
-							State: findings.Fail, Severity: "high", Confidence: "high",
-							Title:        fmt.Sprintf("Security group %s exposes AI/ML/vector port %d to 0.0.0.0/0", sg.ID, p),
-							Impact:       "Unauthenticated LLM, notebook, ML orchestration, or vector DB ports permit prompt/data theft and RCE.",
-							Verification: "Verify DescribeSecurityGroups ingress rules and service authentication on " + sg.ID + ".",
-							Remediation: findings.Remediation{
-								General:          "Move AI inference, notebook, and vector DB ports to private subnets behind authenticated TLS gateways.",
-								PlatformSpecific: command(fmt.Sprintf("aws ec2 revoke-security-group-ingress --group-id %s --protocol tcp --port %d --cidr 0.0.0.0/0", sg.ID, p), sg.ID),
-							},
-						}); err == nil {
-							mf = append(mf, f)
-						}
+				var spans []PortRange
+				for _, p := range sg.Ports {
+					if !sg.AllPorts {
+						spans = append(spans, PortRange{Protocol: "tcp", From: p, To: p})
 					}
 				}
+				spans = append(spans, sg.PortRanges...)
+				finds, ok := portFindings(asset, sg.ID, sg.Ports, spans)
+				mf = append(mf, finds...)
+				unproven = unproven || !ok
 				if sg.DefaultVPC {
 					if f, err := findings.New(findings.Input{
 						CheckID: "aws.vpc", CheckVersion: "1", Key: "vpc-default-open:" + sg.ID, Asset: asset,
 						State: findings.Warning, Severity: "medium", Confidence: "medium",
-						Title:        "Default VPC security group " + sg.ID + " permits 0.0.0.0/0 ingress",
-						Impact:       "Workloads launched in the default VPC inherit wide ingress exposure.",
+						Title:        "Default VPC security group " + sg.ID + " permits inbound traffic from the internet",
+						Impact:       openIngress + " Workloads launched in the default VPC inherit this rule.",
 						Verification: "Review default VPC usage and security group rules.",
 						Remediation:  findings.Remediation{General: "Retire unused default VPC ingress rules and deploy workloads into custom private subnets."},
 					}); err == nil {
 						mf = append(mf, f)
 					}
 				}
+				noteAttachment(mf[first:], sg.Interfaces, sg.PublicInterfaces)
 			}
 		}
 		for _, inst := range snap.EC2Instances {
@@ -302,7 +313,12 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				}
 			}
 		}
-		addCheck("aws.vpc", map[string]bool{"security_groups": snap.SecurityGroups != nil, "ec2_instances": snap.EC2Instances != nil}, mf)
+		// A snapshot from a collector that recorded only selected ports says
+		// nothing about the others.
+		addCheck("aws.vpc", map[string]bool{
+			"security_groups": snap.SecurityGroups != nil && !unproven, "ec2_instances": snap.EC2Instances != nil,
+			"world_ports": snap.Metadata != nil && snap.Metadata.WorldPortsComplete,
+		}, mf)
 	}
 
 	if slices.Contains(modules, "aws-cloudtrail") {
@@ -326,7 +342,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 			}
 		}
 		// An unread trail list says nothing about whether a trail is logging.
-		if !hasMultiRegionLogging && snap.CloudTrails != nil && (snap.Metadata == nil || !slices.Contains(snap.Metadata.Incomplete, "cloud_trails")) {
+		if !hasMultiRegionLogging && snap.CloudTrails != nil && (snap.Metadata == nil || !slices.Contains(snap.Metadata.Incomplete, "cloud_trails") || snap.Metadata.TrailListRead) {
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.cloudtrail", CheckVersion: "1", Key: "cloudtrail-not-multiregion", Asset: asset,
 				State: findings.Fail, Severity: "high", Confidence: "high",

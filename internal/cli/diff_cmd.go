@@ -66,11 +66,11 @@ func parseHistoryFlags(args []string) (dir, format string, ok bool) {
 }
 
 func runDiff(prevPath, currPath, format string, stdout io.Writer, diag *output.Sink) int {
-	prev, code := readReportFile("diff (previous)", prevPath, diag)
+	prev, prevVerified, code := readReportFile("diff (previous)", prevPath, diag)
 	if code != ExitOK {
 		return code
 	}
-	curr, code := readReportFile("diff (current)", currPath, diag)
+	curr, currVerified, code := readReportFile("diff (current)", currPath, diag)
 	if code != ExitOK {
 		return code
 	}
@@ -79,6 +79,13 @@ func runDiff(prevPath, currPath, format string, stdout io.Writer, diag *output.S
 	if err != nil {
 		diag.Line("diff: %s", err)
 		return ExitInvalid
+	}
+
+	if !prevVerified {
+		comp.Unverified = append(comp.Unverified, "previous")
+	}
+	if !currVerified {
+		comp.Unverified = append(comp.Unverified, "current")
 	}
 
 	var buf bytes.Buffer
@@ -132,6 +139,12 @@ func runHistory(dir, format string, stdout io.Writer, diag *output.Sink) int {
 	if werr != nil || n != buf.Len() {
 		diag.Line("internal error: output could not be written")
 		return ExitInternal
+	}
+	for _, r := range records {
+		if !r.Published {
+			diag.Line("history: warning: at least one run is UNVERIFIED: do not rely on it")
+			return engine.ExitIncomplete
+		}
 	}
 	return ExitOK
 }

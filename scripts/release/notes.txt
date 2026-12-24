@@ -1,0 +1,9 @@
+Fixes several results that reported a pass without grounds. Upgrade, then collect your snapshots again:
+
+- Every port open to the internet is now recorded; database ports such as 6379, 9200 and 27017 passed before.
+- Old snapshots show as incomplete, and runs that passed may now report findings.
+- AWS: add ec2:DescribeNetworkInterfaces and s3:GetAccountPublicAccessBlock to the read-only policy.
+- Kubernetes: apply the read-only ClusterRole again.
+- Reports are schema 1.5.
+
+Pre-v1.0. Binaries are not signed and there has been no independent security review; see docs/reference/LIMITATIONS.md.

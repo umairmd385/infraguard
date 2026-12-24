@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/umairmd385/infraguard/internal/engine"
@@ -133,7 +135,7 @@ func (c SPF) Run(ctx context.Context, h netguard.Handle, target string) (engine.
 	if parsed.broad != "" && parsed.allQual != "+" {
 		if err := add("spf-broad-range", findings.Fail, "high", "high",
 			"SPF policy authorizes most of the Internet",
-			"A passing ip4/ip6 range this wide lets almost any sender pass SPF for this domain.",
+			"A passing address range this wide lets almost any sender pass SPF for this domain.",
 			"Replace the range with the specific addresses that send mail for this domain."); err != nil {
 			return engine.Result{}, err
 		}
@@ -166,6 +168,12 @@ func (c SPF) Run(ctx context.Context, h netguard.Handle, target string) (engine.
 		}, nil
 	}
 
+	// RFC 7208 separates terms with spaces only, and receivers differ on a tab:
+	// report what a lenient one would allow, but never pass such a record.
+	if len(found) == 0 && strings.ContainsRune(spfRecords[0], '\t') {
+		return engine.Result{State: findings.Unknown, Reason: "unparseable_spf", Observations: obs}, nil
+	}
+
 	return finish(obs, found), nil
 }
 
@@ -185,7 +193,8 @@ type spfParsed struct {
 }
 
 func parseSPF(raw string) (spfParsed, bool) {
-	if hasControlChar(raw) {
+	// SPF is ASCII; a Unicode space must not be read as a term separator.
+	if hasControlChar(strings.ReplaceAll(raw, "\t", " ")) || strings.ContainsFunc(raw, func(r rune) bool { return r > 0x7f }) {
 		return spfParsed{}, false
 	}
 	fields := strings.Fields(raw)
@@ -220,6 +229,13 @@ func parseSPF(raw string) (spfParsed, bool) {
 		if body == "" {
 			return spfParsed{}, false
 		}
+		// a and mx may end in "/ip4-length", "//ip6-length" or both.
+		var len4, len6 string
+		if m := dualCIDR.FindStringSubmatch(body); m != nil {
+			if name, _, _ := strings.Cut(m[1], ":"); strings.EqualFold(name, "a") || strings.EqualFold(name, "mx") {
+				body, len4, len6 = m[1], m[2], m[3]
+			}
+		}
 		mech, arg, hasColon := strings.Cut(body, ":")
 		mech, cidrPart, hasSlash := strings.Cut(mech, "/")
 		mech = strings.ToLower(mech)
@@ -241,7 +257,15 @@ func parseSPF(raw string) (spfParsed, bool) {
 			}
 			out.lookups++
 		case "a", "mx":
+			bits4, ok4 := cidrLength(len4, 32)
+			bits6, ok6 := cidrLength(len6, 128)
+			if hasSlash || !ok4 || !ok6 {
+				return spfParsed{}, false
+			}
 			out.lookups++
+			if qual == "+" && !seenAll && (bits4 < minBits4 || bits6 < minBits6) {
+				out.broad = term
+			}
 		case "ptr":
 			if hasSlash {
 				return spfParsed{}, false
@@ -273,6 +297,20 @@ func parseSPF(raw string) (spfParsed, bool) {
 	return out, true
 }
 
+var dualCIDR = regexp.MustCompile(`^(.*?)(?:/([0-9]+))?(?://([0-9]+))?$`)
+
+// cidrLength reads an optional prefix length; an absent one means one address.
+func cidrLength(s string, size int) (int, bool) {
+	if s == "" {
+		return size, true
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n <= size && s == strconv.Itoa(n)
+}
+
+// Shorter prefixes than these authorize most of the Internet.
+const minBits4, minBits6 = 8, 16
+
 // broadRange reports a prefix so short that no sender list could mean it.
 func broadRange(arg string) bool {
 	p, err := netip.ParsePrefix(arg)
@@ -280,9 +318,9 @@ func broadRange(arg string) bool {
 		return false
 	}
 	if p.Addr().Is4() {
-		return p.Bits() < 8
+		return p.Bits() < minBits4
 	}
-	return p.Bits() < 16
+	return p.Bits() < minBits6
 }
 
 func validSPFIP(arg string, wantV6 bool) bool {

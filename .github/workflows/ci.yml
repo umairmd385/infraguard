@@ -31,7 +31,7 @@ jobs:
       - run: go mod tidy -diff
       - run: go vet ./...
       - run: go build ./...
-      # Prerequisites of the test entrypoint (docs/DEVELOPING.md), before it runs.
+      # Prerequisites of the test entrypoint (docs/project/DEVELOPING.md), before it runs.
       # Ubuntu 24.04 restricts unprivileged user namespaces; lifted on this
       # disposable runner only. If that fails the harness reports BLOCKED.
       - name: Enable unprivileged namespaces

@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// The destination table (SAFETY-CONTRACT; sources in docs/M1-C-DESTINATIONS.md).
+// The destination table (SAFETY-CONTRACT; sources in docs/design/M1-C-DESTINATIONS.md).
 var (
 	globalUnicast6 = netip.MustParsePrefix("2000::/3")
 	notPublic      = prefixList(
