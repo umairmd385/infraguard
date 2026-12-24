@@ -69,10 +69,10 @@ func targetContext(t target, cgo bool, tag string) build.Context {
 // resolveExternalDirs maps external module paths to their on-disk directories
 // when go.mod declares external requirements or replacements. It reads go.mod
 // and the module cache; it starts no process, because this repository's own
-// rule (ADR-0002) keeps os/exec out of every package but netguard. A module that
-// is required and not in the cache, or a malformed go.mod, is an error: the
-// inventory is then incomplete and that is never a pass. vendor directories and
-// go.work are not read.
+// rule (ADR-0002, ADR-0015) keeps os/exec out of every package but netguard and
+// internal/collect. A module that is required and not in the cache, or a
+// malformed go.mod, is an error: the inventory is then incomplete and that is
+// never a pass. vendor directories and go.work are not read.
 func resolveExternalDirs(root, mod string) (map[string]string, error) {
 	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {

@@ -13,7 +13,7 @@ Limits: RESOURCE-LIMITS.
 | S06 | Redirect validation | Not followed; `follow_redirects: true` is refused in this build. If ever enabled: each hop is authorized again; same port and https only; max 3 | M2 |
 | S07 | Global and per-target rate limits | Separate DNS, TCP and HTTP budgets | M1-C |
 | S08 | Timeouts, cancellation | `context` everywhere; sockets closed on cancel | M1-D |
-| S09 | No shell execution | argv arrays; verified absolute path; import and lint checks | M1-A |
+| S09 | No shell execution, except the embedded collector scripts that `scan` runs with bash (ADR-0015) | argv arrays; verified absolute path; import and lint checks | M1-A |
 | S10 | Scanner isolation | ADR-0003 qualification before any execution | M3-S |
 | S11 | Redaction | Allowlist capture, then redaction, on every output path | M1-A |
 | S12 | Secure report storage | ADR-0007 | M1-E |
