@@ -196,6 +196,7 @@ func TestEnvironmentIsFiltered(t *testing.T) {
 	removed := []string{
 		"BASH_ENV=" + startup, "ENV=" + startup, "SHELLOPTS=xtrace", "BASHOPTS=extdebug",
 		"BASH_FUNC_python3%%=() { : >" + marker + "; }",
+		"__BASH_FUNC<python3>()=() { : >" + marker + "; }",
 		"PYTHONPATH=" + f.o.Dir, "PYTHONHOME=/nonexistent", "PYTHONSTARTUP=" + startup,
 		"INFRAGUARD_HOST_ROOT=/nonexistent", "INFRAGUARD_ACCOUNT=1", "INFRAGUARD_API_KEY=k",
 		"INFRAGUARD_KUBE_CONTEXT=planted", "INFRAGUARD_CLUSTER=planted",
@@ -279,13 +280,91 @@ wait
 	case <-time.After(2 * time.Second):
 		t.Fatal("Snapshot did not return within 2 s of cancel")
 	}
-	// The orphan stays visible until init reaps it.
+	f.gone("pid")
+	f.noTempDir()
+}
+
+// A relative PATH entry would be resolved by the child against its temporary
+// directory, where "../bin" is a sibling anyone sharing TMPDIR could create.
+func TestRelativePathEntriesDoNotReachTheChild(t *testing.T) {
+	f := newFixture(t)
+	f.kubectl()
+	planted := filepath.Join(f.tmpdir, "bin")
+	if err := os.Mkdir(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write("tmp/bin/kubectl", "#!/bin/sh\n: >"+strconv.Quote(filepath.Join(f.root, "marker"))+"\necho '{\"items\": []}'\n")
+	sep := string(os.PathListSeparator)
+	f.o.Environ = append(f.o.Environ, "PATH="+strings.Join([]string{"../bin", "", ".", f.bin, "bin"}, sep))
+	f.snapshot(scan.K8s)
+	f.noMarker()
+	if got := f.childEnv()["PATH"]; got != f.bin {
+		t.Errorf("PATH=%q, want %q", got, f.bin)
+	}
+}
+
+// gone waits for the process named in pidfile to disappear.
+func (f *fixture) gone(pidfile string) {
+	f.t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(f.read(pidfile)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	// An orphan stays visible until init reaps it.
 	for deadline := time.Now().Add(2 * time.Second); !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("sleep %d is still running", pid)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			f.t.Fatalf("process %d is still running", pid)
 		}
 	}
-	f.noTempDir()
+}
+
+func TestNoProcessOutlivesTheScript(t *testing.T) {
+	for name, end := range map[string]string{"success": `echo '{"items": []}'`, "failure": "exit 1"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			// The stray holds no pipe, so nothing else makes Snapshot wait for it.
+			f.write("bin/kubectl", `#!/bin/sh
+sleep 30 >/dev/null 2>&1 &
+echo $! >`+strconv.Quote(filepath.Join(f.root, "pid"))+`
+`+end+`
+`)
+			_, err := Snapshot(context.Background(), scan.K8s, f.o)
+			if (err != nil) != (name == "failure") {
+				t.Fatalf("%v\n%s", err, f.stderr.String())
+			}
+			f.gone("pid")
+		})
+	}
+}
+
+func TestUnremovableTempDirIsReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	f := newFixture(t)
+	f.write("bin/kubectl", `#!/usr/bin/env python3
+import os
+if not os.path.exists("locked"):
+    os.mkdir("locked")
+    open("locked/file", "w").close()
+    os.chmod("locked", 0o500)
+print('{"items": []}')
+`)
+	t.Cleanup(func() {
+		left, _ := filepath.Glob(filepath.Join(f.tmpdir, "*", "locked"))
+		for _, d := range left {
+			_ = os.Chmod(d, 0o700)
+		}
+	})
+	f.snapshot(scan.K8s)
+	left, err := filepath.Glob(filepath.Join(f.tmpdir, "infraguard-scan-*"))
+	if err != nil || len(left) != 1 {
+		t.Fatalf("setup: %v %v", left, err)
+	}
+	if got := f.stderr.String(); !strings.Contains(got, "WARNING") || !strings.Contains(got, left[0]) {
+		t.Errorf("stderr does not name %s: %q", left[0], got)
+	}
 }
 
 func TestMissingTools(t *testing.T) {

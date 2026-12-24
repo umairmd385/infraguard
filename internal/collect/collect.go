@@ -107,10 +107,17 @@ func environ(o Options) []string {
 	for _, kv := range o.Environ {
 		name, value, ok := strings.Cut(kv, "=")
 		switch {
-		case !ok, slices.Contains(codeLoading, name), strings.HasPrefix(name, "BASH_FUNC_"),
+		case !ok, slices.Contains(codeLoading, name),
+			// Exported functions; the second spelling is macOS's bash 3.2.
+			strings.HasPrefix(name, "BASH_FUNC_"), strings.HasPrefix(name, "__BASH_FUNC<"),
 			// The collectors' own switches are set by this package only.
 			strings.HasPrefix(name, "INFRAGUARD_") && name != "INFRAGUARD_AWS_REGIONS":
 			continue
+		case name == "PATH":
+			// The child would resolve a relative or empty entry against its
+			// temporary directory, whose siblings others may be able to create.
+			entries := slices.DeleteFunc(filepath.SplitList(value), func(p string) bool { return !filepath.IsAbs(p) })
+			value = strings.Join(entries, string(filepath.ListSeparator))
 		case name == "KUBECONFIG":
 			paths := filepath.SplitList(value)
 			for i, p := range paths {

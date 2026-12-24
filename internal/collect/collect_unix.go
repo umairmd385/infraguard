@@ -49,7 +49,7 @@ func run(ctx context.Context, o Options, script []byte, tools, set []string, std
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
-	defer os.RemoveAll(dir)
+	defer remove(dir, o.Stderr)
 	if err := os.WriteFile(filepath.Join(dir, "collector.sh"), script, 0o600); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
@@ -79,10 +79,12 @@ func run(ctx context.Context, o Options, script []byte, tools, set []string, std
 	if warnings != nil {
 		warnings.flush()
 	}
+	// However the script ended, nothing it started may stay behind. An error
+	// here is ESRCH (nothing left) or a process that can no longer be signalled.
+	if cmd.Process != nil {
+		_ = kill()
+	}
 	if ctx.Err() != nil {
-		if cmd.Process != nil {
-			_ = kill() // bash may have gone first and left children
-		}
 		return nil, fmt.Errorf("%w: %w", ErrFailed, ctx.Err())
 	}
 	// ErrWaitDelay alone means the script succeeded.
@@ -105,13 +107,22 @@ func run(ctx context.Context, o Options, script []byte, tools, set []string, std
 	return raw, nil
 }
 
-// lookPath searches the given PATH, not this process's. Relative entries are
-// skipped: the collectors do not run where they were meant.
+// remove deletes the temporary directory, which may hold a snapshot. A process
+// that is still dying can make the first try fail.
+func remove(dir string, warnings io.Writer) {
+	err := os.RemoveAll(dir)
+	for try := 0; err != nil && try < 3; try++ {
+		time.Sleep(100 * time.Millisecond)
+		err = os.RemoveAll(dir)
+	}
+	if err != nil && warnings != nil {
+		fmt.Fprintln(warnings, output.Clean(fmt.Sprintf("WARNING: temporary directory %s not removed, delete it yourself: %v", dir, err)))
+	}
+}
+
+// lookPath searches the given PATH, not this process's.
 func lookPath(search, name string) (string, error) {
 	for _, dir := range filepath.SplitList(search) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
 		p := filepath.Join(dir, name)
 		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
 			return p, nil
