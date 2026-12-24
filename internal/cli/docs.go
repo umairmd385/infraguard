@@ -172,7 +172,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, or v1.8)."},
+			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9)."},
 			{Name: "--format FORMAT", Required: true, Description: "Output format. html or sarif."},
 		},
 		Examples: []string{

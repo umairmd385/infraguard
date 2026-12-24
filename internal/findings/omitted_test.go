@@ -7,8 +7,8 @@ import (
 )
 
 func TestOmittedFindingsAreCountedBySeverity(t *testing.T) {
-	if MaxFindingsPerCheck != 200 {
-		t.Fatalf("per-check limit = %d, want 200", MaxFindingsPerCheck)
+	if MaxFindingsPerCheck != 2000 {
+		t.Fatalf("per-check limit = %d, want 2000", MaxFindingsPerCheck)
 	}
 	var c Collector
 	add := func(i int, sev string) {
@@ -25,9 +25,9 @@ func TestOmittedFindingsAreCountedBySeverity(t *testing.T) {
 	for i := range MaxFindingsPerCheck {
 		add(i, "critical")
 	}
-	add(1000, "low")
-	add(1001, "high")
-	add(1002, "low")
+	add(MaxFindingsPerCheck, "low")
+	add(MaxFindingsPerCheck+1, "high")
+	add(MaxFindingsPerCheck+2, "low")
 	want := []OmittedCount{{CheckID: "k8s.rbac", Severity: "high", Count: 1}, {CheckID: "k8s.rbac", Severity: "low", Count: 2}}
 	got := c.Omitted()
 	if got.Findings != 3 || !slices.Equal(got.ByCheck, want) {

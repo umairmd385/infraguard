@@ -34,7 +34,7 @@ const FingerprintVersion = "ig-fp-1"
 
 // Limits of RESOURCE-LIMITS.
 const (
-	MaxFindingsPerCheck = 200
+	MaxFindingsPerCheck = MaxFindings // one check may hold the whole run limit
 	MaxFindings         = 2000
 	maxShort            = 256
 	maxText             = 4 << 10

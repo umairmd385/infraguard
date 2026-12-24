@@ -191,7 +191,7 @@ Prints to standard output, so redirect it to a file. HTML adds related findings 
 
 | Flag | Required | Description |
 |---|---|---|
-| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, or v1.8). |
+| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9). |
 | `--format FORMAT` | Yes | Output format. html or sarif. |
 
 ```sh

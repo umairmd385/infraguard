@@ -1,5 +1,5 @@
 # Results, findings, evidence and storage
-Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.8.
+Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.9.
 
 ## Check states
 | State | Meaning |
@@ -75,7 +75,11 @@ reports are still read; they do not say which regions were read.
 
 1.5 also adds `checks[].role_trust` (`role`, `subjects`, `unevaluated`) for IAM role trust policies and `findings[].service_accounts` for the ServiceAccounts a Kubernetes identity finding concerns.
 
-**Schema 1.8**, the version written now, adds `quick_scan`, set on the reports of
+**Schema 1.9**, the version written now, raises the per-check and asset limit from 200 to
+2 000, the per-run limit. It adds no field. 1.0-1.8 reports are still read; older builds
+refuse a report with more than 200 findings for one check.
+
+**Schema 1.8** adds `quick_scan`, set on the reports of
 `scan`. Nobody approved such a run and no audit ledger records it: it has no `trust_store`,
 grant, `config` digest or `audit_head`, `digests` holds `snapshot` alone, and activity and
 network are `kubernetes`/`cluster`, `cloud`/`provider` or `host`/`local`. A report with
@@ -100,7 +104,7 @@ gains `acceptance`: `exception_id`, `not_after` (RFC 3339), `approved_by` and `r
 It carries no `evidence`. `digests.exceptions` is the SHA-256 of the exceptions file; it is
 present whenever a file is configured, even if nothing was accepted or
 `--no-exceptions` was used. `outcome` is still `findings` when every finding is accepted.
-The limits of 200 per check and asset and 2 000 per run count unaccepted findings only; a
+The limits per check and asset (200 until 1.9, now 2 000) and of 2 000 per run count unaccepted findings only; a
 report holds at most 200 accepted ones besides. Validation refuses an `acceptance` with a
 malformed `exception_id` or `not_after`, or without `digests.exceptions`. Each exception
 that accepted a finding is written to the audit ledger before the report is published, as
@@ -223,7 +227,7 @@ errors, skips or omissions; `no_findings` without sufficient coverage; coverage 
 do not match the checks).
 
 **Limits** enforced: observation 8 KiB (longest values shortened and marked), evidence
-32 MiB per run, in files and embedded; 200 unaccepted findings per check and asset, 2 000
+32 MiB per run, in files and embedded; 2 000 unaccepted findings per check and asset, 2 000
 per run, plus 200 accepted per run;
 report 64 MiB (otherwise a summary marked incomplete); audit 64 MiB with space kept for
 final records; record 16 KiB; 600 MiB free at start. The 512 MiB disk budget cannot be

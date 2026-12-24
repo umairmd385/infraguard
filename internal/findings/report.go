@@ -16,7 +16,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.8"
+	SchemaVersion = "1.9"
 	// quickScanMinor is the first schema minor with quick-scan reports.
 	quickScanMinor = "8"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
