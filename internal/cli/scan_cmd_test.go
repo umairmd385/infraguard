@@ -4,12 +4,14 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
@@ -184,7 +186,7 @@ func TestScanOutputIsShort(t *testing.T) {
 		"Fix first: 1 medium problem in your workloads\n",
 		"\nYOUR WORKLOADS\n\n",
 		"MEDIUM    Workload may run as root                             500\n",
-		"          shop/w0000 (runAsNonRoot disabled)\n",
+		"          shop/w0000\n",
 		"          +495 more\n          Fix: ",
 		"\nEvery object: --all · Full report: --out DIR\n",
 	} {
@@ -192,7 +194,7 @@ func TestScanOutputIsShort(t *testing.T) {
 			t.Errorf("missing %q in %s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"left out", "PLATFORM", "shop/w0005"} {
+	for _, unwanted := range []string{"left out", "PLATFORM", "shop/w0005", "runAsNonRoot disabled)"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("unexpected %q in %s", unwanted, out)
 		}
@@ -257,7 +259,7 @@ func TestScanCleansObjectNames(t *testing.T) {
 	p := k8sFile(t, `{"namespace":"a\u001b[31m\u202eb","name":"w"}`)
 	for _, args := range [][]string{{"scan", "k8s", "--snapshot", p}, {"scan", "k8s", "--snapshot", p, "--all"}} {
 		_, out, errs := run(env(nil), args...)
-		if !strings.Contains(out, "Workload may run as root") || strings.ContainsAny(out+errs, "\x1b\u202e") {
+		if !strings.Contains(out, "Workload may run as root") || !strings.Contains(out, "          a [31m b/w#") || strings.ContainsAny(out+errs, "\x1b\u202e") {
 			t.Fatalf("%q %q", out, errs)
 		}
 	}
@@ -266,13 +268,15 @@ func TestScanCleansObjectNames(t *testing.T) {
 func TestScanCountsOmittedAsNotChecked(t *testing.T) {
 	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", k8sFile(t, rootWorkloads(2005)...))
 	for _, want := range []string{
-		"NOT CHECKED  k8s.workloads: 5 findings left out by a limit\n",
-		"5 findings were left out: there were too many\n",
-		"2000 medium · 1 area not checked\n",
+		"NOT CHECKED  k8s.workloads: 5 medium findings left out by a limit\n",
+		"Findings, platform included: 2000 medium · 1 area not checked\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s %s", want, out, errs)
 		}
+	}
+	if strings.Contains(out, "were left out") {
+		t.Errorf("the total is repeated, or urgent findings are said to be left out: %s", out)
 	}
 }
 
@@ -295,10 +299,10 @@ func TestScanKeepsTitleDetail(t *testing.T) {
 		"Fix first: 1 critical, 2 high, 1 medium problems\n",
 		"CRITICAL  Root user has no MFA                                   1\n          Fix: fix it\n",
 		"          sg-1:22 (attached to 3 network interfaces, 1 with a public IP)\n",
-		"          shop/deployment/a (x4 pods) (runAsNonRoot disabled)\n",
+		"          shop/deployment/a (x4 pods)\n",
 		"          crb/x → User:u\n",
 		"  (2375)\n",
-		"1 critical, 2 high, 1 medium, 2 low · 0 areas not checked\n",
+		"Findings, platform included: 1 critical, 2 high, 1 medium, 2 low · 0 areas not checked\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
@@ -321,5 +325,173 @@ func TestScanEveryProblemLineKeepsItsCount(t *testing.T) {
 				t.Errorf("%s: %q", rule, b.String())
 			}
 		}
+	}
+}
+
+// crowdedSnapshot has more k8s.workloads findings than a run holds, one info
+// finding of a later check and one critical RBAC binding after that.
+func crowdedSnapshot(exportedAt string) string {
+	workloads := append(rootWorkloads(2005), `{"namespace":"shop","name":"irsa","run_as_non_root":true,"service_account_names":["s"]}`)
+	return `{"metadata":{"target":"c1","exported_at":"` + exportedAt + `"},"workloads":[` + strings.Join(workloads, ",") + `],` +
+		`"rbac_bindings":[{"name":"crb/all","subject":"User:eve","wildcard_rules":true}],` +
+		`"service_accounts":[{"namespace":"shop","name":"s","role_arn":"arn:aws:iam::123456789012:role/r"}],` +
+		`"network_policies":[],"namespaces":[],"services":[],"ingresses":[],"gateways":[],"http_routes":[]}`
+}
+
+// keptAcrossChecks asserts that the crowded check left room for the others.
+func keptAcrossChecks(t *testing.T, list []findings.Finding) {
+	t.Helper()
+	keys := map[string]bool{}
+	for _, f := range list {
+		rule, _, _ := strings.Cut(f.Key, ":")
+		keys[rule] = true
+	}
+	if len(list) != findings.MaxFindings || !keys["k8s-rbac-wildcard"] || !keys["k8s-irsa-role"] {
+		t.Fatalf("%d findings of %v", len(list), keys)
+	}
+}
+
+func TestScanOneCheckCannotCrowdOutTheOthers(t *testing.T) {
+	body := crowdedSnapshot("2026-01-02T03:04:05Z")
+	code, out, errs := run(env(nil), "scan", "k8s", "--snapshot", scanFile(t, body))
+	if code != engine.ExitFindings {
+		t.Fatalf("exit %d: %s %s", code, out, errs)
+	}
+	r, err := scan.Judge(scan.K8s, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptAcrossChecks(t, r.Findings)
+}
+
+func TestAuditOneCheckCannotCrowdOutTheOthers(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	const doc = "approved\n"
+	for name, body := range map[string]string{
+		"k8s.json":     crowdedSnapshot(now.Format(time.RFC3339)),
+		"approval.txt": doc,
+		"grants.yaml": fmt.Sprintf(`version: 1
+grants:
+  - {id: G-K8S, activity: kubernetes, network: cluster, assets: [c1], activities: [k8s-readonly-audit],
+     not_before: "%s", not_after: "%s", approved_by: secops, reference: CHG-1,
+     document: approval.txt, document_sha256: "%x"}
+`, now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), sha256.Sum256([]byte(doc))),
+		"k8s.yaml": `version: 1
+project: {name: crowd, environment: production}
+scope: {clusters: [c1]}
+assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac]}
+infra: {snapshot_file: k8s.json, max_snapshot_age: 1h}
+authorization: {grants_file: grants.yaml, grant_id: G-K8S}
+reporting: {output_directory: ./reports, formats: [json]}
+`} {
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errs := run(env(nil), "audit", "--config", filepath.Join(d, "k8s.yaml"))
+	m, err := filepath.Glob(filepath.Join(d, "reports", "*", "report.json"))
+	if err != nil || len(m) != 1 || code != engine.ExitFindings {
+		t.Fatalf("exit %d, %v: %s %s", code, err, out, errs)
+	}
+	rep := gateDecode(t, m[0])
+	keptAcrossChecks(t, rep.Findings)
+	left := 0
+	for _, o := range rep.Omitted.ByCheck {
+		if o.CheckID != "k8s.workloads" || o.Severity != "medium" {
+			t.Errorf("left out: %+v", o)
+		}
+		left += o.Count
+	}
+	if left == 0 || left != rep.Omitted.Findings {
+		t.Fatalf("omitted %+v", rep.Omitted)
+	}
+}
+
+// Redaction eats what follows "auth:" or "secret:" in a key; the title still
+// names the objects.
+func TestScanNamesObjectsOfRedactedKeys(t *testing.T) {
+	p := scanFile(t, `{"metadata":{"target":"c1"},"workloads":[{"namespace":"shop","name":"web","run_as_non_root":true,"service_account_names":["s"]}],`+
+		`"rbac_bindings":[],"network_policies":[],"namespaces":[],`+
+		`"service_accounts":[{"namespace":"shop","name":"s","role_arn":"arn:aws:iam::123456789012:role/app-secret"}],`+
+		`"services":[],"ingresses":[{"namespace":"shop","name":"auth","tls":true,"backends":["grafana"]}],"gateways":[],"http_routes":[]}`)
+	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", p, "--all")
+	for _, want := range []string{
+		"          Admin or database UI shop/grafana is routed externally by ingress shop/auth\n",
+		"          Workload shop/web is annotated with IAM role app-secret\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s %s", want, out, errs)
+		}
+	}
+}
+
+func TestScanSaysUrgentFindingsWereLeftOut(t *testing.T) {
+	r := scan.Result{Kind: scan.K8s, Target: "c1",
+		Checks:   []findings.Check{{ID: "k8s.rbac", State: findings.Fail}},
+		Findings: []findings.Finding{{Key: "k8s-root-container:shop/a", Severity: "medium"}},
+		Omitted: findings.Omitted{Findings: 145, ByCheck: []findings.OmittedCount{
+			{CheckID: "k8s.rbac", Severity: "critical", Count: 15}, {CheckID: "k8s.rbac", Severity: "high", Count: 129},
+		}},
+	}
+	render := func() string {
+		var b bytes.Buffer
+		renderScan(output.New(&b), r, engine.Summary{}, false)
+		return b.String()
+	}
+	out := render()
+	for _, want := range []string{
+		"Fix first: 1 medium problem in your workloads · critical or high findings were left out (see NOT CHECKED)\n",
+		"NOT CHECKED  k8s.rbac: 15 critical, 129 high findings left out by a limit\n",
+		// One the checks do not account for still has its count.
+		"1 other finding left out by a limit\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	r.Findings = nil // nothing to fix first
+	if out := render(); !strings.Contains(out, "Critical or high findings were left out (see NOT CHECKED)\n") {
+		t.Errorf("no notice: %s", out)
+	}
+}
+
+func TestScanListsOpenSubjectsAndPublicGroupsFirst(t *testing.T) {
+	var list []findings.Finding
+	add := func(key, title string) {
+		list = append(list, findings.Finding{Key: key, Severity: "high", Title: title, Remediation: findings.Remediation{General: "fix"}})
+	}
+	for _, s := range []string{"a:User:u", "b:User:system:serviceaccountant", "w:Group:system:unauthenticated", "x:User:system:anonymous",
+		"y:Group:system:authenticated", "z:Group:system:serviceaccounts:shop"} {
+		add("k8s-rbac-wildcard:crb/"+s, "t")
+	}
+	add("vpc-open-admin-port:sg-1:22", "Security group sg-1 permits SSH (attached to 1 network interface, 0 with a public IP)")
+	add("vpc-open-admin-port:sg-2:22", "Security group sg-2 permits SSH (attached to 1 network interface, 1 with a public IP)")
+	for _, p := range groupFindings(list) {
+		got := strings.Join(p.objects, "|")
+		var want string
+		switch p.rule {
+		case "k8s-rbac-wildcard":
+			want = "crb/w → Group:system:unauthenticated|crb/x → User:system:anonymous|crb/y → Group:system:authenticated|" +
+				"crb/z → Group:system:serviceaccounts:shop|crb/a → User:u|crb/b → User:system:serviceaccountant"
+		default:
+			want = "sg-2:22 (attached to 1 network interface, 1 with a public IP)|sg-1:22 (attached to 1 network interface, 0 with a public IP)"
+		}
+		if got != want {
+			t.Errorf("%s: %s", p.rule, got)
+		}
+	}
+}
+
+func TestScanShowsAdminRouteAndService(t *testing.T) {
+	got := groupFindings([]findings.Finding{{Key: "k8s-exposed-admin-ui:ingress:shop/r:shop/grafana", Severity: "high"}})
+	if want := []string{"ingress:shop/r → shop/grafana"}; !slices.Equal(got[0].objects, want) {
+		t.Fatalf("%q", got[0].objects)
 	}
 }

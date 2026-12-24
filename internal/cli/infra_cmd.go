@@ -80,7 +80,9 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 
 	checks := make([]findings.Check, len(plan))
 	collector := findings.Collector{Exceptions: exceptions}
-	internal := false
+	// Added once everything is found: what the limits keep is chosen from the
+	// whole run.
+	var found []findings.Finding
 	isolation, ctx := engine.NewIsolation(ctx)
 	defer isolation.Close()
 	for i, pc := range plan {
@@ -118,8 +120,9 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			}
 			return findings.Check{ID: pc.ID, Version: "1", Target: pc.Target, State: findings.Error, Reason: "internal"}, modFinds
 		})
-		addCollectedFindings(&collector, &internal, modFinds)
+		found = append(found, modFinds...)
 	}
+	internal := collector.AddRun(found)
 
 	return engine.Results{
 		Checks:   checks,

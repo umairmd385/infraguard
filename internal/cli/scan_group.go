@@ -76,8 +76,11 @@ func groupFindings(list []findings.Finding) []problem {
 		platform            bool
 		severity, rule, fix string
 	}
+	// named is one object and what its title adds to the name.
+	type named struct{ name, detail string }
 	at := map[identity]int{}
 	var out []problem
+	var objects [][]named // of each problem
 	for _, f := range list {
 		rule, rest, _ := strings.Cut(f.Key, ":")
 		id := identity{platformObject(rule, rest), f.Severity, rule, f.Remediation.General}
@@ -86,19 +89,51 @@ func groupFindings(list []findings.Finding) []problem {
 			i, at[id] = len(out), len(out)
 			out = append(out, problem{rule: rule, title: cmp.Or(ruleTitles[rule], f.Title),
 				severity: f.Severity, fix: id.fix, platform: id.platform})
+			objects = append(objects, nil)
 		}
 		out[i].count++
 		out[i].unnamed = rest == ""
-		var name string
-		if rest != "" {
-			name = objectName(rule, rest)
+		var o named
+		switch {
+		case strings.Contains(rest, "[REDACTED]"):
+			// What redaction ate is what tells the objects apart; the title,
+			// which is redacted on its own, still names them.
+			o.name = f.Title
+		case rest != "":
+			o.name = objectName(rule, rest)
+			o.detail = titleDetail(f.Title, o.name)
+			if pods := podCount.FindString(f.Title); pods != "" {
+				o.name += pods
+				o.detail = strings.TrimSpace(strings.TrimPrefix(o.detail, strings.TrimSpace(pods)))
+			}
+		default:
+			o.detail = titleDetail(f.Title, "")
 		}
-		if name = strings.TrimSpace(name + " " + titleDetail(f.Title, name)); name != "" {
-			out[i].objects = append(out[i].objects, name)
+		if o != (named{}) {
+			objects[i] = append(objects[i], o)
 		}
 	}
-	for _, p := range out {
-		slices.Sort(p.objects)
+	for i := range out {
+		list := objects[i]
+		// A detail every object shares says nothing about any of them. Where a
+		// security group is attached is what an operator ranks by, so it stays.
+		same := len(list) > 0 && !out[i].unnamed && !strings.HasPrefix(list[0].detail, "(attached ") &&
+			!slices.ContainsFunc(list, func(o named) bool { return o.detail != list[0].detail })
+		for _, o := range list {
+			if same {
+				o.detail = ""
+			}
+			out[i].objects = append(out[i].objects, strings.TrimSpace(o.name+" "+o.detail))
+		}
+		slices.SortFunc(out[i].objects, func(a, b string) int {
+			if x := openToAnyone.MatchString(a); x != openToAnyone.MatchString(b) {
+				if x {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(a, b)
+		})
 	}
 	rank := func(p problem) int { return slices.Index(scanSeverities, p.severity) }
 	slices.SortFunc(out, func(a, b problem) int {
@@ -131,6 +166,12 @@ func titleDetail(title, object string) string {
 	return strings.TrimSpace(pods + " " + last)
 }
 
+// openToAnyone matches the objects listed before the others, so that "+N more"
+// does not hide them: a binding of a subject that stands for anyone or for
+// service accounts, and a security group in use on a public IP.
+var openToAnyone = regexp.MustCompile(`\b(?:User|Group):system:(?:unauthenticated|anonymous|authenticated|serviceaccounts)\b` +
+	`|, [1-9][0-9]* with a public IP\)`)
+
 var subjectStart = regexp.MustCompile(`:(ServiceAccount|User|Group):`)
 
 func bindingRule(rule string) bool {
@@ -145,6 +186,11 @@ func bindingRule(rule string) bool {
 func objectName(rule, rest string) string {
 	if at := subjectStart.FindStringIndex(rest); at != nil && bindingRule(rule) {
 		return rest[:at[0]] + " → " + rest[at[0]+1:]
+	}
+	// kind:route:service; a key cut short is left as it is.
+	if parts := strings.Split(rest, ":"); len(parts) == 3 &&
+		(rule == "k8s-exposed-admin-ui" || rule == "k8s-admin-ui-unknown-scheme") {
+		return parts[0] + ":" + parts[1] + " → " + parts[2]
 	}
 	return rest
 }

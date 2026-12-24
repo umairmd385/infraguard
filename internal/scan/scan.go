@@ -112,12 +112,7 @@ func Judge(k Kind, raw []byte) (Result, error) {
 
 	checks, finds := evaluate(target)
 	var collector findings.Collector
-	internal := false
-	for _, f := range finds {
-		if err := collector.Add(f); err != nil && !errors.Is(err, findings.ErrOmitted) && !errors.Is(err, findings.ErrDuplicate) {
-			internal = true
-		}
-	}
+	internal := collector.AddRun(finds)
 	sum := sha256.Sum256(raw)
 	return Result{
 		Kind: k, Target: target, CollectedAt: meta.ExportedAt,

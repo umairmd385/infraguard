@@ -422,12 +422,17 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	out.Line("Scanned: %s %s%s", r.Kind, r.Target, collected)
 	out.Line("")
 
-	collapsed := printProblems(out, r.Kind, groupFindings(r.Findings), all)
-
-	left := map[string]int{}
+	left, urgentLeft := map[string]map[string]int{}, false
 	for _, o := range r.Omitted.ByCheck {
-		left[o.CheckID] += o.Count
+		if left[o.CheckID] == nil {
+			left[o.CheckID] = map[string]int{}
+		}
+		left[o.CheckID][o.Severity] += o.Count
+		urgentLeft = urgentLeft || o.Severity == "critical" || o.Severity == "high"
 	}
+	collapsed := printProblems(out, r.Kind, groupFindings(r.Findings), all, urgentLeft)
+
+	other := r.Omitted.Findings // those no check line below accounts for
 	unread := 0
 	for _, c := range r.Checks {
 		if notChecked(c) {
@@ -436,15 +441,20 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 		if narrowed(c) {
 			out.Line("NOT CHECKED  %s: regions left out: %s", c.ID, strings.Join(c.RegionsExcluded, ", "))
 		}
-		if left[c.ID] > 0 {
-			out.Line("NOT CHECKED  %s: %d findings left out by a limit", c.ID, left[c.ID])
+		n := 0
+		for _, count := range left[c.ID] {
+			n += count
 		}
-		if notChecked(c) || narrowed(c) || left[c.ID] > 0 {
+		if n > 0 {
+			out.Line("NOT CHECKED  %s: %s %s left out by a limit", c.ID, severityCounts(left[c.ID]), plural(n, "finding"))
+			other -= n
+		}
+		if notChecked(c) || narrowed(c) || n > 0 {
 			unread++ // a check counts once
 		}
 	}
-	if n := r.Omitted.Findings; n > 0 {
-		out.Line("%d findings were left out: there were too many", n)
+	if other > 0 {
+		out.Line("%d other %s left out by a limit", other, plural(other, "finding"))
 	}
 	if n := r.Omitted.Evidence; n > 0 {
 		out.Line("%d pieces of evidence were left out: there was too much", n)
@@ -453,17 +463,22 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	for _, f := range r.Findings {
 		counts[f.Severity]++
 	}
-	areas := "areas"
-	if unread == 1 {
-		areas = "area"
-	}
-	out.Line("%s · %d %s not checked", cmp.Or(severityCounts(counts), "no findings"), unread, areas)
+	out.Line("Findings, platform included: %s · %d %s not checked",
+		cmp.Or(severityCounts(counts), "no findings"), unread, plural(unread, "area"))
 	if collapsed {
 		out.Line("Every object: --all · Full report: --out DIR")
 	}
 	if s.Execution == "aborted" {
 		out.Line("The scan failed internally; do not rely on this result.")
 	}
+}
+
+// plural is noun, with an s unless there is exactly one.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return noun
+	}
+	return noun + "s"
 }
 
 // severityCounts is "1 high, 2 low", most severe first and without zeros.
@@ -483,11 +498,10 @@ func urgent(severity string) bool {
 }
 
 // printProblems prints the problems in the order of groupFindings, and reports
-// whether it left anything for --all to show.
-func printProblems(out *output.Sink, kind scan.Kind, problems []problem, all bool) (collapsed bool) {
-	if len(problems) == 0 {
-		return false
-	}
+// whether it left anything for --all to show. urgentLeft says that a limit left
+// out critical or high findings, which belongs beside what to fix first.
+func printProblems(out *output.Sink, kind scan.Kind, problems []problem, all, urgentLeft bool) (collapsed bool) {
+	const leftOut = "critical or high findings were left out (see NOT CHECKED)"
 	first, total, platform := map[string]int{}, 0, false
 	for _, p := range problems {
 		switch {
@@ -509,8 +523,17 @@ func printProblems(out *output.Sink, kind scan.Kind, problems []problem, all boo
 		if platform {
 			line += " · platform components listed separately"
 		}
+		if urgentLeft {
+			line += " · " + leftOut
+		}
 		out.Line("%s", line)
 		out.Line("")
+	} else if urgentLeft {
+		out.Line("C%s", leftOut[1:])
+		out.Line("")
+	}
+	if len(problems) == 0 {
+		return false
 	}
 	// The two sections of a k8s scan; no other kind has platform problems.
 	section, wasFull := "", false
