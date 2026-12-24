@@ -66,6 +66,24 @@ var commandDocs = []CommandDoc{
 		},
 	},
 	{
+		Name:      "scan",
+		Group:     "Start here",
+		Short:     "Judge a collected snapshot, with no configuration.",
+		Synopsis:  "infraguard scan k8s|aws|host --snapshot FILE [--fail-on SEVERITY] [--all]",
+		Summary:   "Reads a snapshot one of the collector scripts wrote and prints its findings, most severe first, then what was not checked. It runs nothing and writes no file. A quick scan records no approval and its result is not tamper-evident; use audit for that.",
+		Network:   "None",
+		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
+		Flags: []FlagDoc{
+			{Name: "--snapshot FILE", Required: true, Description: "The collected snapshot, at most 16 MiB."},
+			{Name: "--fail-on SEVERITY", Required: false, Description: "critical, high, medium, low, info or never. Default high."},
+			{Name: "--all", Required: false, Description: "List low and info findings too; otherwise they are only counted."},
+		},
+		Examples: []string{
+			"infraguard scan k8s --snapshot k8s.json",
+			"infraguard scan host --snapshot host.json --fail-on medium --all",
+		},
+	},
+	{
 		Name:      "discover-script",
 		Group:     "Start here",
 		Short:     "Print a script that suggests your init command.",

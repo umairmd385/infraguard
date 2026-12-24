@@ -9,6 +9,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | Command | What it does | Group |
 |---|---|---|
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
+| [`scan`](#scan) | Judge a collected snapshot, with no configuration. | Start here |
 | [`discover-script`](#discover-script) | Print a script that suggests your init command. | Start here |
 | [`doctor`](#doctor) | Check that this machine can run InfraGuard. | Start here |
 | [`validate`](#validate) | Check that a configuration and its approval are accepted. | Run a check |
@@ -62,6 +63,27 @@ infraguard init
 infraguard init --domain example.com,api.example.com
 infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30
 infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 7
+```
+
+## `scan`
+
+**Judge a collected snapshot, with no configuration.**
+
+Reads a snapshot one of the collector scripts wrote and prints its findings, most severe first, then what was not checked. It runs nothing and writes no file. A quick scan records no approval and its result is not tamper-evident; use audit for that.
+
+- **Usage:** `infraguard scan k8s|aws|host --snapshot FILE [--fail-on SEVERITY] [--all]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--snapshot FILE` | Yes | The collected snapshot, at most 16 MiB. |
+| `--fail-on SEVERITY` | No | critical, high, medium, low, info or never. Default high. |
+| `--all` | No | List low and info findings too; otherwise they are only counted. |
+
+```sh
+infraguard scan k8s --snapshot k8s.json
+infraguard scan host --snapshot host.json --fail-on medium --all
 ```
 
 ## `discover-script`
