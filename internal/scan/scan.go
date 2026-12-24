@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/infra"
 )
@@ -23,8 +22,6 @@ const (
 	Host Kind = "host"
 )
 
-const minConclusiveRatio = 0.8
-
 // ErrNoAccount means an AWS snapshot does not say which account it was read from.
 var ErrNoAccount = errors.New("scan: snapshot names no 12-digit AWS account")
 
@@ -36,7 +33,13 @@ type Result struct {
 	Kind        Kind
 	Target      string
 	CollectedAt string
-	Results     engine.Results
+	Checks      []findings.Check
+	Findings    []findings.Finding
+	Omitted     findings.Omitted
+	// Internal says a finding was refused as invalid.
+	Internal bool
+	// SnapshotSHA256 is the digest of exactly the bytes judged.
+	SnapshotSHA256 string
 }
 
 // Name turns a context or host name into a target name.
@@ -110,12 +113,12 @@ func Judge(k Kind, raw []byte) (Result, error) {
 		}
 	}
 	sum := sha256.Sum256(raw)
-	return Result{Kind: k, Target: target, CollectedAt: meta.ExportedAt, Results: engine.Results{
-		Checks:       checks,
-		Findings:     collector.Findings(),
-		Omitted:      collector.Omitted(),
-		MinRatio:     minConclusiveRatio,
-		Internal:     internal,
-		InputDigests: map[string]string{"snapshot": hex.EncodeToString(sum[:])},
-	}}, nil
+	return Result{
+		Kind: k, Target: target, CollectedAt: meta.ExportedAt,
+		Checks:         checks,
+		Findings:       collector.Findings(),
+		Omitted:        collector.Omitted(),
+		Internal:       internal,
+		SnapshotSHA256: hex.EncodeToString(sum[:]),
+	}, nil
 }

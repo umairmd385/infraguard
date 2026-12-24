@@ -1,7 +1,9 @@
 package scan
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -24,7 +26,7 @@ func TestName(t *testing.T) {
 func TestJudgeKeepsFindingsForAnyClusterName(t *testing.T) {
 	raw := []byte(`{"metadata":{"target":"arn:aws:eks:x:1:cluster/Prod"},"network_policies":[{"namespace":"a","policy_count":0}]}`)
 	r, err := Judge(K8s, raw)
-	if err != nil || r.Target != "prod" || len(r.Results.Findings) == 0 || r.Results.Internal {
+	if err != nil || r.Target != "prod" || len(r.Findings) == 0 || r.Internal {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
@@ -43,10 +45,10 @@ func TestJudgeGapIsNeverAPass(t *testing.T) {
 		Host: `{}`,
 	} {
 		r, err := Judge(k, []byte(raw))
-		if err != nil || len(r.Results.Checks) < 3 || r.Results.MinRatio != 0.8 || len(r.Results.InputDigests["snapshot"]) != 64 {
+		if err != nil || len(r.Checks) < 3 || r.SnapshotSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) {
 			t.Fatalf("%s: %+v %v", k, r, err)
 		}
-		for _, c := range r.Results.Checks {
+		for _, c := range r.Checks {
 			if c.State != findings.Unknown || c.Target != r.Target {
 				t.Errorf("%s: %+v", k, c)
 			}
