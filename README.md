@@ -10,6 +10,18 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 **Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md)
 
+## Why InfraGuard
+
+For when you have to show someone else what was assessed, with whose permission, and what was not seen.
+
+- **It stays inside the scope you declare.** Nothing outside it is contacted.
+- **It asks for permission first.** Private, cloud, cluster and web-scan runs need a time-limited approval with its document.
+- **You can read what collects your data.** Cloud, cluster and host data comes from short read-only scripts; the program checks the saved file offline.
+- **A gap is not a pass.** Data that could not be read is reported as `UNKNOWN`.
+- **It leaves a record.** Each run keeps its reports and a log of what was authorized and done, and you can compare it with the last one. To [show a run was not altered](docs/guide/results.md#show-a-run-was-not-altered), keep an `anchor` receipt somewhere else.
+
+The record is not signed: it catches mistakes and partial edits, not a forger with access to your files. InfraGuard is also not a broad cloud posture scanner.
+
 ## Install
 
 ```bash
@@ -65,11 +77,6 @@ flowchart TD
     class A,B,C,D,E,F,G,H,I core
     class R refuse
 ```
-
-- Nothing outside the scope you declare is contacted.
-- Private, cloud, cluster and web-scan runs need a time-limited approval with its document.
-- Cloud, cluster and host data is collected by short read-only scripts you can read; the program checks the file offline.
-- Data that could not be read is reported as `UNKNOWN`, not `PASS`.
 
 ## Limitations
 

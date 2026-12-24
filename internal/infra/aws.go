@@ -113,8 +113,9 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "aws_account", Name: accountID}
 
-	var regions []string
+	var regions, excluded []string
 	if snap.Metadata != nil {
+		excluded = slices.Sorted(slices.Values(snap.Metadata.RegionsExcluded))
 		regions = slices.Sorted(slices.Values(snap.Metadata.Regions))
 	}
 
@@ -122,7 +123,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		sortBySeverity(modFinds)
 		c := moduleCheck(id, accountID, "snapshot:aws", snap.Metadata, without(present, snap.unproven), modFinds)
 		if findings.RegionScoped(id) {
-			c.Regions = regions
+			c.Regions, c.RegionsExcluded = regions, excluded
 		}
 		checks = append(checks, c)
 		out = append(out, modFinds...)

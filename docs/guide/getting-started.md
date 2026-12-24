@@ -68,6 +68,8 @@ InfraGuard records it in `grants.yaml` and refuses to run once it expires or the
 
 ## Tab completion
 
+The installer sets it up for bash, and for fish if you have it; open a new shell. To do it by hand:
+
 ```bash
 mkdir -p ~/.local/share/bash-completion/completions && infraguard completion bash > ~/.local/share/bash-completion/completions/infraguard
 ```
@@ -80,10 +82,10 @@ Bash needs the `bash-completion` package. Zsh: add `source <(infraguard completi
 infraguard uninstall
 ```
 
-Your workspaces and reports are kept. To also delete those in your home folder, which cannot be undone:
+This also removes the completion files. Your workspaces and reports are kept. To also delete those in your home folder, which cannot be undone:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/uninstall.sh | bash -s -- --purge
 ```
 
-Workspaces inside project folders are never deleted, and completion files stay; remove them yourself. If you installed into another directory, put `BINDIR=DIR` before `bash`.
+Workspaces inside project folders are never deleted; remove them yourself. If you installed into another directory, put `BINDIR=DIR` before `bash`.

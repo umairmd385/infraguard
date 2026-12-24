@@ -143,6 +143,13 @@ class Collectors(unittest.TestCase):
             self.assertEqual(sorted(line.split()[0] for line in f), ["cloudtrail", "ec2"])
         self.assertEqual(sorted(s["metadata"]["incomplete"]), ["cloud_trails", "ec2_instances", "security_groups"])
 
+    def test_aws_records_the_regions_it_left_out(self):
+        out = {"describe-regions": {"Regions": [{"RegionName": "eu-west-1"}, {"RegionName": "us-east-1"}]}}
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out), INFRAGUARD_AWS_REGIONS="eu-west-1")
+        self.assertEqual(s["metadata"]["regions_excluded"], ["us-east-1"])
+        s = self.collect("collect-aws.sh", FAKE_OUT=json.dumps(out))
+        self.assertEqual(s["metadata"]["regions_excluded"], [])
+
     def test_aws_records_group_attachment(self):
         out = {"describe-security-groups": {"SecurityGroups": [
                    {"GroupId": g, "VpcId": "v", "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]}
@@ -260,6 +267,28 @@ class Collectors(unittest.TestCase):
         self.assertEqual((redirect["https_redirect"], app["https_redirect"]), (True, False))
         self.assertEqual(app["parents"], [{"name": "gw"}])
         self.assertEqual(app["backends"], [{"namespace": "a", "name": "db"}, {"namespace": "b", "name": "x"}])
+
+    def test_k8s_service_account_can_turn_off_the_token(self):
+        def pod(name, sa=None, **spec):
+            if sa:
+                spec["serviceAccountName"] = sa
+            return {"metadata": {"name": name, "namespace": "a"}, "spec": dict(spec, containers=[{}])}
+        items = {
+            "serviceaccounts": [{"metadata": {"name": "off", "namespace": "a"}, "automountServiceAccountToken": False},
+                                {"metadata": {"name": "default", "namespace": "a"}, "automountServiceAccountToken": False},
+                                {"metadata": {"name": "on", "namespace": "a"}},
+                                {"metadata": {"name": "on", "namespace": "b"}, "automountServiceAccountToken": False}],
+            "pods": [pod("sa-off", "off"), pod("default-off"), pod("pod-wins", "off", automountServiceAccountToken=True),
+                     pod("pod-off", "on", automountServiceAccountToken=False), pod("unset", "on")],
+        }
+        self.fake_kubectl(items)
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual({w["name"]: w["automount_sa_token"] for w in s["workloads"]},
+                         {"sa-off": False, "default-off": False, "pod-wins": True, "pod-off": False, "unset": True})
+        # Unread ServiceAccounts must not hide a mounted token.
+        self.fake_kubectl(items, {"serviceaccounts": "Error from server (Forbidden): forbidden\n"})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual({w["name"] for w in s["workloads"] if not w["automount_sa_token"]}, {"pod-off"})
 
     def test_k8s_missing_crd_is_empty_but_unreadable_is_incomplete(self):
         self.fake_kubectl({}, {"gateways": 'error: the server doesn\'t have a resource type "gateways"\n',

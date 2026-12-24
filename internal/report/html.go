@@ -216,7 +216,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
     <thead><tr><th>Check</th><th>Target</th><th>State</th><th>Reason</th><th>Completeness</th><th>Endpoints</th></tr></thead>
     <tbody>
     {{range .Report.Checks}}
-      <tr><td><code>{{.ID}}</code></td><td><code>{{.Target}}</code></td><td>{{.State}}</td><td>{{.Reason}}</td><td>{{.Completeness}}</td><td>{{.EndpointCoverage}}</td></tr>
+      <tr><td><code>{{.ID}}</code></td><td><code>{{.Target}}</code></td><td>{{.State}}</td><td>{{.Reason}}</td><td>{{.Completeness}}</td><td>{{.EndpointCoverage}}{{if .RegionsExcluded}}<br>Regions left out: {{range $i, $r := .RegionsExcluded}}{{if $i}}, {{end}}{{$r}}{{end}}{{end}}</td></tr>
     {{end}}
     </tbody>
   </table>

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -241,6 +242,11 @@ func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine
 	out.Line("outcome: %s", s.Outcome)
 	out.Line("coverage: %s, %d of %d applicable checks conclusive", s.Coverage.Status, s.Coverage.Conclusive, s.Coverage.Applicable)
 	coverage(out, run)
+	for _, c := range got.Checks {
+		if len(c.RegionsExcluded) > 0 {
+			out.Line("regions NOT assessed (%s): %s", c.ID, strings.Join(c.RegionsExcluded, ", "))
+		}
+	}
 	counts := map[string]int{}
 	for _, c := range got.Checks {
 		key := string(c.State)

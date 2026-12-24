@@ -1,5 +1,5 @@
 # Results, findings, evidence and storage
-Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.5.
+Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.6.
 
 ## Check states
 | State | Meaning |
@@ -69,11 +69,13 @@ version must carry both. A 1.0 report stays readable; it has `trust_store` `syst
 none, may not carry a digest, and identifies no anchors, so a certificate-trust result in
 it is not reproducible.
 
-**Schema 1.5**, the version written now, adds `regions` to the `aws.vpc` and `aws.cloudtrail`
+**Schema 1.5** adds `regions` to the `aws.vpc` and `aws.cloudtrail`
 checks: the cloud regions the snapshot was collected from (`metadata.regions`). 1.0-1.4
 reports are still read; they do not say which regions were read.
 
 1.5 also adds `checks[].role_trust` (`role`, `subjects`, `unevaluated`) for IAM role trust policies and `findings[].service_accounts` for the ServiceAccounts a Kubernetes identity finding concerns.
+
+**Schema 1.6**, the version written now, adds `checks[].regions_excluded`: the enabled regions a narrowed AWS collection did not read (`unlisted` when they could not be named).
 
 1.5 reports of `cloud`, `kubernetes` and `host` runs also carry `digests.snapshot`: the
 SHA-256 of the snapshot file's bytes exactly as the run read them, including a snapshot it

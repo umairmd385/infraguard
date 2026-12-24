@@ -234,6 +234,8 @@ for b in buckets:
     s3_buckets.append({"name": bname, "public_access_block": pab_ok, "public_policy": bool(status.get("IsPublic", False))})
 
 # Every enabled region, unless INFRAGUARD_AWS_REGIONS narrows it on purpose.
+# What a narrowed run leaves out is recorded, so that it can be said.
+regions_excluded = []
 regions = [r for r in os.environ.get("INFRAGUARD_AWS_REGIONS", "").split(",") if r]
 if not regions:
     try:
@@ -242,6 +244,14 @@ if not regions:
         sys.stderr.write(f"WARNING: regions not listed, reading only {region}: {exc}\n")
         regions = [region]
         incomplete.update(("security_groups", "ec2_instances", "cloud_trails"))
+else:
+    try:
+        enabled = [r["RegionName"] for r in aws_json(["ec2", "describe-regions", "--region", region]).get("Regions", [])]
+        regions_excluded = sorted(set(enabled) - set(regions))
+    except RuntimeError as exc:
+        sys.stderr.write(f"WARNING: regions not listed, so those left out are unnamed: {exc}\n")
+        regions_excluded = ["unlisted"]
+
 
 def merged(spans):
     """Joins overlapping and adjacent port ranges; nothing is dropped."""
@@ -387,6 +397,7 @@ snap = {
         "target": account,
         "incomplete": sorted(incomplete),
         "regions": regions,
+        "regions_excluded": regions_excluded,
         "world_ports_complete": True,
     },
     "root_mfa_enabled": root_mfa,

@@ -37,6 +37,18 @@ main() {
   done
   [ "$found" -eq 1 ] || echo "infraguard binary not found in ${bins[*]}"
 
+  # Only the completion files the installer or "infraguard completion" wrote.
+  local file first
+  for file in "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/infraguard" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/infraguard.fish"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || continue
+    first=""
+    IFS= read -r first <"$file" || true
+    case "$first" in
+    "# bash completion for infraguard" | "# fish completion for infraguard") rm -f -- "$file" && echo "removed $file" ;;
+    esac
+  done
+
   local workspaces=("$HOME/infraguard-workspace" "$HOME"/infraguard-workspaces/*)
   local data=("${workspaces[@]}" "$HOME/.config/infraguard" "$HOME/infraguard-config")
   for dir in "${data[@]}"; do

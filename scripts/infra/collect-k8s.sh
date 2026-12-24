@@ -80,6 +80,12 @@ def controller_owner(pod):
         return kind, name
     return "Pod", meta.get("name", "unknown")
 
+# A ServiceAccount can turn the token off for every pod that does not say
+# otherwise. Unread, the token counts as mounted.
+accounts = optional("service_accounts", "serviceaccounts")
+no_token = {(a["metadata"].get("namespace", "default"), a["metadata"]["name"])
+            for a in accounts or [] if a.get("automountServiceAccountToken") is False}
+
 grouped = {}
 
 def add(ns, okind, oname, spec, pods_seen):
@@ -103,7 +109,6 @@ def add(ns, okind, oname, spec, pods_seen):
     run_as_non_root = bool(containers) and all(c_non_root(c) for c in containers)
 
     host_path = any("hostPath" in v for v in (spec.get("volumes") or []))
-    automount = spec.get("automountServiceAccountToken") is not False
     writable_rootfs = any((c.get("securityContext") or {}).get("readOnlyRootFilesystem") is not True for c in containers)
     exposed_ai = any(
         port.get("containerPort") in ai_ports
@@ -112,6 +117,9 @@ def add(ns, okind, oname, spec, pods_seen):
     )
 
     sa_name = spec.get("serviceAccountName") or "default"
+    automount = spec.get("automountServiceAccountToken")
+    if automount is None:
+        automount = (ns, sa_name) not in no_token
     gkey = (ns, okind, oname)
     cur = grouped.get(gkey)
     if cur is None:
@@ -259,10 +267,9 @@ for res, kind, path in (
 workloads = [grouped[k] for k in sorted(grouped)]
 
 # Secrets are never read; a ServiceAccount's role annotation is all that is kept.
-items = optional("service_accounts", "serviceaccounts")
-if items is not None:
+if accounts is not None:
     extra["service_accounts"] = []
-    for sa in items:
+    for sa in accounts:
         arn = (sa.get("metadata", {}).get("annotations") or {}).get("eks.amazonaws.com/role-arn")
         if arn:
             extra["service_accounts"].append(dict(ref(sa), role_arn=arn))

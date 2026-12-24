@@ -16,7 +16,7 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.5"
+	SchemaVersion = "1.6"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -98,6 +98,8 @@ type Check struct {
 	EndpointCoverage string `json:"endpoint_coverage,omitempty"`
 	// Regions are the cloud regions a region-scoped check read (1.5).
 	Regions []string `json:"regions,omitempty"`
+	// RegionsExcluded are enabled regions the operator left out (1.6).
+	RegionsExcluded []string `json:"regions_excluded,omitempty"`
 	// RoleTrust is what aws.iam read of the trust policies of administrator and
 	// escalating roles (1.5).
 	RoleTrust []RoleTrust `json:"role_trust,omitempty"`
