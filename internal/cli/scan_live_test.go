@@ -259,3 +259,47 @@ func TestScanTrimsChokepoints(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+// A narrowed AWS scan names the regions it left out and counts those checks.
+func TestScanSaysWhatRegionsWereLeftOut(t *testing.T) {
+	const narrowed = `{"metadata":{"target":"123456789012","regions_excluded":["eu-west-1"],"world_ports_complete":true},` +
+		`"root_mfa_enabled":true,"root_access_keys_active":false,"iam_users":[],"iam_escalation_paths":[],"iam_admin_roles":[],` +
+		`"s3_buckets":[],"security_groups":[],"ec2_instances":[],"cloud_trails":[]}`
+	const host = `{"metadata":{"target":"node-1"},"docker_daemon":{"unencrypted_tcp":false,"icc_enabled":false,"no_new_privileges":true},` +
+		`"containers":[],"sysctl":{"kptr_restrict":2,"suid_dumpable":0},"ssh":{"permit_root_login":false,"password_authentication":false}}`
+	want := []string{
+		"NOT CHECKED  aws.vpc: regions left out: eu-west-1\n",
+		"NOT CHECKED  aws.cloudtrail: regions left out: eu-west-1\n",
+		" · 2 areas not checked\n",
+	}
+
+	_, out, errs := run(env(nil), "scan", "aws", "--snapshot", scanFile(t, narrowed))
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("one kind, missing %q in %s %s", w, out, errs)
+		}
+	}
+
+	e := liveEnv(t, snapshots(map[scan.Kind]string{scan.AWS: narrowed, scan.Host: host}))
+	_, out, errs = run(e, "scan", "host", "aws")
+	for _, w := range append(want, "no findings · 0 areas not checked\n", "a missing chain is not an absent risk") {
+		if !strings.Contains(out, w) {
+			t.Errorf("two kinds, missing %q in %s %s", w, out, errs)
+		}
+	}
+}
+
+func TestScanSaysTheTimeLimitStoppedACollection(t *testing.T) {
+	e := liveEnv(t, func(context.Context, scan.Kind, collect.Options) ([]byte, error) {
+		return nil, fmt.Errorf("%w: %w", collect.ErrFailed, context.DeadlineExceeded)
+	})
+	code, out, errs := run(e, "scan", "k8s", "aws")
+	for _, want := range []string{
+		"NOT CHECKED  k8s: not collected: collect: collection failed: stopped after 10 minutes\n",
+		"NOT CHECKED  aws: not collected: collect: collection failed: stopped after 10 minutes; INFRAGUARD_AWS_REGIONS narrows the regions read\n",
+	} {
+		if code != ExitUnmet || !strings.Contains(out, want) {
+			t.Errorf("exit %d, missing %q in %s %s", code, want, out, errs)
+		}
+	}
+}

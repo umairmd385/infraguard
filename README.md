@@ -38,7 +38,7 @@ Look at your current cluster, with no configuration (needs `bash`, `python3` and
 infraguard scan k8s              # also: scan aws, scan host (Linux), scan k8s aws
 ```
 
-It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and writes no file unless you give `--out DIR`. `scan` is on `main`; an installed release may not have it yet.
+It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan. An installed release may not have `scan` yet.
 
 For an audit with an approval and a record, create a workspace. This one checks the machine you are on:
 

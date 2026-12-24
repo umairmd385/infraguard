@@ -194,6 +194,9 @@ func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect
 			}
 			var err error
 			if kubeContext, err = current(ctx, o); err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					err = timedOut(k)
+				}
 				return scan.Result{}, err
 			}
 		}
@@ -216,13 +219,26 @@ func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect
 	}
 	raw, err := snapshot(ctx, k, o)
 	if err != nil {
-		return scan.Result{}, err // whatever came back is not the whole of it
+		// Whatever came back is not the whole of it.
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = timedOut(k)
+		}
+		return scan.Result{}, err
 	}
 	r, err := scan.Judge(k, raw)
 	if err != nil {
 		return scan.Result{}, notJudged{err}
 	}
 	return r, nil
+}
+
+// timedOut says in plain words that a collection hit its time limit.
+func timedOut(k scan.Kind) error {
+	hint := ""
+	if k == scan.AWS {
+		hint = "; INFRAGUARD_AWS_REGIONS narrows the regions read"
+	}
+	return fmt.Errorf("%w: stopped after %d minutes%s", collect.ErrFailed, int(collect.Deadline.Minutes()), hint)
 }
 
 // watchCollection makes a signal cancel the collection. Further signals are
@@ -312,7 +328,8 @@ func renderScans(f scanFlags, env Env, all []scanned, stdout io.Writer, out, dia
 			rep, s := quickReport(r, Version, reportPlatform(env.System), one.start, one.end, f.failOn)
 			renderScan(out, r, s, f.all)
 			code = engine.ExitCode(s, rep.Findings, rep.Policy, r.Internal)
-			unread = unread || r.Omitted.Findings > 0 || slices.ContainsFunc(r.Checks, notChecked)
+			unread = unread || r.Omitted.Findings > 0 || slices.ContainsFunc(r.Checks, notChecked) ||
+				slices.ContainsFunc(r.Checks, narrowed)
 			reports = append(reports, rep)
 			judged = append(judged, one.kind)
 			if f.out != "" || asJSON {
@@ -388,6 +405,9 @@ func readSnapshot(path string) ([]byte, error) {
 
 func notChecked(c findings.Check) bool { return !c.Conclusive() }
 
+// narrowed reports whether c left out regions the account has enabled.
+func narrowed(c findings.Check) bool { return len(c.RegionsExcluded) > 0 }
+
 // renderScan prints the findings, then what was not checked. Low and info
 // findings are only counted unless all is set.
 func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
@@ -415,8 +435,13 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	unread := 0
 	for _, c := range r.Checks {
 		if notChecked(c) {
-			unread++
 			out.Line("NOT CHECKED  %s: %s", c.ID, cmp.Or(c.Reason, string(c.State)))
+		}
+		if narrowed(c) {
+			out.Line("NOT CHECKED  %s: regions left out: %s", c.ID, strings.Join(c.RegionsExcluded, ", "))
+		}
+		if notChecked(c) || narrowed(c) {
+			unread++ // a check counts once
 		}
 	}
 	if n := r.Omitted.Findings; n > 0 {

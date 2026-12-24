@@ -2,13 +2,14 @@
 Status: reflects InfraGuard on `main` (M1–M10, AI-era defense enhancements and finding exceptions). Pre-release external human security review remains open before a formal `v1.0` release.
 
 ## Quick scan (`scan`)
-The other sections describe `audit` unless they say otherwise.
+What the cloud, Kubernetes and host checks read and judge, under [Assessment & Protocol Coverage](#assessment--protocol-coverage), applies to `scan` too. What the other sections say about approval, the ledger and report storage is about `audit`.
 - **No approval, scope control or tamper evidence:** nothing records who allowed the scan or what it did, nothing limits what it may read beyond your own permissions, and a saved report can be edited without that being noticed.
 - **It runs programs with your credentials:** the built-in collectors run `bash` and `python3`, plus `kubectl` or `aws`, which connect with your credentials, outside InfraGuard's network guard. The programs found on your `PATH` and the rest of your environment are trusted. Only settings that make `bash` or Python load other code, and most `INFRAGUARD_*` variables, are removed, and `PATH` entries that are not absolute are dropped.
 - **No prompts:** the collectors have no terminal, so anything that asks for an MFA code or a password fails. Get a session first.
 - **Helpers are ended:** what a tool starts during a collection, such as a credential-caching daemon, is killed when the collection ends if it stays in the collector's process group.
 - **Relative paths:** only `KUBECONFIG`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` are made absolute. The collectors run in a temporary directory, so other variables that hold a relative path may fail.
 - **Time limit:** each collector is stopped after 10 minutes, and that kind is reported as not checked.
+- **Killed outright:** if InfraGuard is killed with `SIGKILL`, the temporary directory with the snapshot stays and the collectors keep running.
 - **Platforms:** `scan host` reads Linux only. Live collection does not work on Windows. macOS has not been tried.
 - **Names:** a cluster is filed under the last `/` part of its context name, so two clusters can share one name.
 - **Comparing with an audit:** `diff` and `correlate` label a quick scan only as unverified input, as they do any copied report. Comparing it with an audit can show findings as fixed that were not, for example when `scan --snapshot` judged an old file (its age is not checked) or another system with the same name.

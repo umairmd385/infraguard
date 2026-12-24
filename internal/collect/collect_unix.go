@@ -19,10 +19,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/output"
 )
 
-const (
-	deadline = 10 * time.Minute // when the caller sets none
-	maxLine  = 64 << 10         // of stderr held before it is written out
-)
+const maxLine = 64 << 10 // of stderr held before it is written out
 
 // run runs one embedded script with bash in a private temporary directory. With
 // a nil stdout the script's output is discarded and the file it was told to
@@ -56,7 +53,7 @@ func run(ctx context.Context, o Options, script []byte, tools, set []string, std
 
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, deadline)
+		ctx, cancel = context.WithTimeout(ctx, Deadline)
 		defer cancel()
 	}
 	// The arguments are fixed: what the user chose travels in the environment.

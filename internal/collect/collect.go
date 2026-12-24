@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/scan"
 	infrascripts "github.com/umairmd385/infraguard/scripts/infra"
@@ -79,6 +80,9 @@ func Snapshot(ctx context.Context, k scan.Kind, o Options) ([]byte, error) {
 	}
 	return run(ctx, o, script, collectors[k].tools, set, nil)
 }
+
+// Deadline is how long one script may run when the caller sets no time limit.
+const Deadline = 10 * time.Minute
 
 // KubeContext returns kubectl's current context.
 func KubeContext(ctx context.Context, o Options) (string, error) {
