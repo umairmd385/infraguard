@@ -3,10 +3,15 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
 )
 
 // summaryCluster has one of each thing the short k8s view groups differently.
@@ -107,4 +112,105 @@ func TestScanSummaryKeepsOtherFindings(t *testing.T) {
 	if !strings.Contains(out, "ai/deployment/llm") {
 		t.Fatalf("%s", out)
 	}
+}
+
+func shortView(list ...findings.Finding) string {
+	var b bytes.Buffer
+	printK8sSummary(output.New(&b), list, false)
+	return b.String()
+}
+
+func built(t *testing.T, checkID, key, severity, title string) findings.Finding {
+	t.Helper()
+	f, err := findings.New(findings.Input{CheckID: checkID, CheckVersion: "1", Key: key,
+		Asset: findings.Asset{Kind: "k8s_cluster", Name: "c"}, State: findings.Fail, Severity: severity,
+		Confidence: "high", Title: title, Impact: "i", Verification: "v", Remediation: findings.Remediation{General: "g"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// bound is a binding finding as the evaluator writes it.
+func bound(t *testing.T, rule, binding, subject, severity string) findings.Finding {
+	t.Helper()
+	title := map[string]string{
+		"k8s-rbac-wildcard":         "RBAC binding " + binding + " grants wildcard rules to " + subject,
+		"k8s-rbac-secrets-access":   "RBAC binding " + binding + " grants Secrets access to " + subject,
+		"k8s-cluster-admin-binding": "Subject " + subject + " bound to cluster-admin (" + binding + ")",
+	}[rule]
+	return built(t, "k8s.rbac", rule+":"+binding+":"+subject, severity, title)
+}
+
+func TestScanSummaryKeepsEveryThingSaidOfARoute(t *testing.T) {
+	ui := func(svc string) findings.Finding {
+		return built(t, "k8s.exposure", "k8s-exposed-admin-ui:ingress:mon/in:mon/"+svc, "high", "Admin UI")
+	}
+	plain := func(listener string) findings.Finding {
+		return built(t, "k8s.exposure", "k8s-plain-http-gateway:mon/gw:"+listener, "medium", "Plain")
+	}
+	out := shortView(ui("grafana"), ui("prometheus"), plain("a"), plain("b"))
+	lineWith(t, out, "ingress mon/in", "admin UI mon/grafana", "admin UI mon/prometheus")
+	lineWith(t, out, "gateway mon/gw", "plain HTTP on a", "plain HTTP on b")
+}
+
+func TestScanSummaryNeverHidesAPersonBehindAName(t *testing.T) {
+	// A binding name may hold anything, colons and all.
+	out := shortView(bound(t, "k8s-rbac-secrets-access", "rb/shop/a:ServiceAccount:x", "User:mallory", "high"))
+	lineWith(t, out, "User:mallory", "reads Secrets")
+
+	forged := "rb/shop/x grants wildcard rules to ServiceAccount:kube-system/y ,auth:z"
+	long := "crb/a:ServiceAccount:kube-system/y" + strings.Repeat("p", 260)
+	for _, name := range []string{forged, long} {
+		f := bound(t, "k8s-rbac-wildcard", name, "User:mallory", "critical")
+		if platformFinding(f) {
+			t.Errorf("%.60q counts as a platform binding: %s", name, f.Key)
+		}
+		if out := shortView(f); !strings.Contains(out, "CAN CONTROL") && !strings.Contains(out, "RBAC binding") && !strings.Contains(out, "wildcard") {
+			t.Errorf("%.60q is not shown:\n%s", name, out)
+		}
+	}
+	// A real system binding the redactor touched still is one.
+	if f := bound(t, "k8s-rbac-secrets-access", "rb/kube-system/s:cloudprovider-auth", "ServiceAccount:kube-system/s", "high"); !platformFinding(f) {
+		t.Errorf("not platform: %s / %s", f.Key, f.Title)
+	}
+}
+
+func TestScanSummaryKeepsRedactedSubjectsApart(t *testing.T) {
+	out := shortView(
+		bound(t, "k8s-rbac-wildcard", "crb/one", "Group:oidc-auth:admins", "critical"),
+		bound(t, "k8s-cluster-admin-binding", "crb/one", "Group:oidc-auth:admins", "high"),
+		bound(t, "k8s-rbac-secrets-access", "crb/two", "Group:oidc-auth:viewers", "high"))
+	lineWith(t, out, "CRITICAL", "everything, cluster-admin", "Group:oidc-auth:")
+	lineWith(t, out, "HIGH", "reads Secrets", "Group:oidc-auth:")
+}
+
+func TestScanSummaryNamesARedactedClusterAdminBinding(t *testing.T) {
+	out := shortView(bound(t, "k8s-cluster-admin-binding", "crb/x-auth:y", "User:carol", "high"))
+	lineWith(t, out, "HIGH", "User:carol", "cluster-admin")
+}
+
+func TestScanSummarySaysWhereAPowerHolds(t *testing.T) {
+	out := shortView(
+		bound(t, "k8s-rbac-secrets-access", "crb/readall", "User:u", "high"),
+		bound(t, "k8s-rbac-wildcard", "rb/team/own", "User:u", "critical"))
+	lineWith(t, out, "User:u", "everything in team", "reads Secrets")
+	// Everything everywhere includes reading Secrets.
+	out = shortView(
+		bound(t, "k8s-rbac-secrets-access", "crb/all", "User:u", "high"),
+		bound(t, "k8s-rbac-wildcard", "crb/all", "User:u", "critical"))
+	if strings.Contains(out, "reads Secrets") {
+		t.Fatal(out)
+	}
+}
+
+func TestScanSummaryCapsAfterTheWorst(t *testing.T) {
+	var list []findings.Finding
+	for i := range 12 {
+		list = append(list, bound(t, "k8s-rbac-secrets-access", fmt.Sprintf("crb/%02d", i), fmt.Sprintf("User:u%02d", i), "high"))
+	}
+	list = append(list, bound(t, "k8s-rbac-wildcard", "crb/z", "ServiceAccount:shop/z", "critical"))
+	out := shortView(list...)
+	lineWith(t, out, "CRITICAL", "ServiceAccount:shop/z")
+	lineWith(t, out, "+3 more")
 }

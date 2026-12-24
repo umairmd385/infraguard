@@ -520,7 +520,9 @@ func printProblems(out *output.Sink, kind scan.Kind, problems []problem, all, ur
 			total++
 		}
 	}
-	if total > 0 {
+	// Without a kind these are the leftovers of the short view, which has no
+	// "fix first" of its own.
+	if total > 0 && kind != "" {
 		line := "Fix first: " + severityCounts(first) + " problems"
 		if total == 1 {
 			line = strings.TrimSuffix(line, "s")

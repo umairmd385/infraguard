@@ -190,27 +190,49 @@ func bindingRule(rule string) bool {
 }
 
 var (
-	grantTitle = regexp.MustCompile(`^RBAC binding (.+?) grants (?:wildcard rules|Secrets access) to (.+)$`)
-	adminTitle = regexp.MustCompile(`^Subject (.+?) bound to cluster-admin \((.+)\)$`)
-	// A ServiceAccount's namespace holds no space or colon, so text forged
-	// into a binding's name cannot pass for one.
-	systemAccount = regexp.MustCompile(`^ServiceAccount:(?:kube-system|kube-public|kube-node-lease)/`)
+	grantPhrase = regexp.MustCompile(` grants (?:wildcard rules|Secrets access) to `)
+	grantTitle  = regexp.MustCompile(`^RBAC binding (.+?) grants (?:wildcard rules|Secrets access) to (.+)$`)
+	// The closing bracket may have gone with what redaction took.
+	adminTitle = regexp.MustCompile(`^Subject (.+?) bound to cluster-admin \((.+?)\)?$`)
+	// The whole of a system ServiceAccount, so that nothing forged around it
+	// passes for one.
+	systemAccount = regexp.MustCompile(`^ServiceAccount:(?:kube-system|kube-public|kube-node-lease)/[a-z0-9.-]+$`)
+	// What stableKey ends a key with when it changed it.
+	keySuffix = regexp.MustCompile(`#[0-9a-f]{16}$`)
 )
 
-// binding is the binding and the subject of an RBAC finding, from its key, or
-// from its title where redaction has eaten into the key.
+const (
+	adminPhrase = " bound to cluster-admin ("
+	// A title or a key this long may have been cut.
+	cutText = 250
+)
+
+// binding is the binding and the subject of an RBAC finding. A key that says
+// :User: or :Group: is split there, whatever the binding's name holds. Where
+// redaction has eaten those out of the key, the title is read, and only if it
+// says what it grants once.
 func binding(f findings.Finding) (name, subject string, ok bool) {
 	_, rest, _ := strings.Cut(f.Key, ":")
-	if !strings.Contains(rest, "[REDACTED]") {
-		if at := subjectStart.FindStringIndex(rest); at != nil {
-			return rest[:at[0]], rest[at[0]+1:], true
+	redacted := strings.Contains(rest, "[REDACTED]")
+	for _, marker := range []string{":User:", ":Group:"} {
+		if i := strings.Index(rest, marker); i >= 0 {
+			subject = rest[i+1:]
+			if redacted {
+				subject = keySuffix.ReplaceAllString(subject, "")
+			}
+			return rest[:i], subject, true
+		}
+	}
+	if !redacted {
+		if i := strings.LastIndex(rest, ":ServiceAccount:"); i >= 0 {
+			return rest[:i], rest[i+1:], true
 		}
 		return "", "", false
 	}
-	if m := grantTitle.FindStringSubmatch(f.Title); m != nil {
+	if m := grantTitle.FindStringSubmatch(f.Title); m != nil && len(grantPhrase.FindAllString(f.Title, -1)) == 1 {
 		return m[1], m[2], true
 	}
-	if m := adminTitle.FindStringSubmatch(f.Title); m != nil {
+	if m := adminTitle.FindStringSubmatch(f.Title); m != nil && strings.Count(f.Title, adminPhrase) == 1 {
 		return m[2], m[1], true
 	}
 	return "", "", false
@@ -220,17 +242,23 @@ func binding(f findings.Finding) (name, subject string, ok bool) {
 // components.
 func platformFinding(f findings.Finding) bool {
 	rule, rest, _ := strings.Cut(f.Key, ":")
-	if bindingRule(rule) && strings.Contains(rest, "[REDACTED]") {
-		_, subject, ok := binding(f)
-		return ok && systemAccount.MatchString(subject)
+	if !bindingRule(rule) {
+		return platformObject(rule, rest)
 	}
-	return platformObject(rule, rest)
+	if strings.Contains(rest, "[REDACTED]") {
+		_, subject, ok := binding(f)
+		return ok && len(f.Title) < cutText && systemAccount.MatchString(subject)
+	}
+	// A cut key may have lost who the subject really is.
+	return !(len(f.Key) >= cutText && keySuffix.MatchString(rest)) && platformObject(rule, rest)
 }
 
 // objectName is the rest of a finding key as it is shown.
 func objectName(rule, rest string) string {
-	if at := subjectStart.FindStringIndex(rest); at != nil && bindingRule(rule) {
-		return rest[:at[0]] + " → " + rest[at[0]+1:]
+	if bindingRule(rule) {
+		if name, subject, ok := binding(findings.Finding{Key: rule + ":" + rest}); ok {
+			return name + " → " + subject
+		}
 	}
 	// kind:route:service; a key cut short is left as it is.
 	if parts := strings.Split(rest, ":"); len(parts) == 3 &&

@@ -17,6 +17,9 @@ const (
 	// maxSummaryLines bounds each list; what is past it is counted.
 	maxSummaryLines    = 10
 	maxSummaryBindings = 3
+	// Names are cut so that what follows them stays on the line.
+	maxSummaryName    = 100
+	maxSummaryBinding = 60
 )
 
 // summaryLine is one thing and everything found about it.
@@ -24,32 +27,38 @@ type summaryLine struct {
 	name     string
 	person   bool // a user or group rather than a service account
 	severity string
-	said     []string // what is true of it, in the order it should read
+	said     [4][]string // what is true of it, in the order it should read
 	bindings []string
+}
+
+// all is what was said, in order.
+func (l *summaryLine) all() []string {
+	return slices.Concat(l.said[0], l.said[1], l.said[2], l.said[3])
 }
 
 type summaryLines map[string]*summaryLine
 
-func (s summaryLines) add(name, severity, said string, order int) *summaryLine {
-	l := s[name]
+func (s summaryLines) add(id, name, severity, said string, order int) *summaryLine {
+	l := s[id]
 	if l == nil {
-		l = &summaryLine{name: name, severity: severity, said: make([]string, 4)}
-		s[name] = l
+		l = &summaryLine{name: name, severity: severity}
+		s[id] = l
 	}
 	if severityRank(severity) < severityRank(l.severity) {
 		l.severity = severity
 	}
-	l.said[order] = said
+	if said != "" && !slices.Contains(l.said[order], said) {
+		l.said[order] = append(l.said[order], said)
+	}
 	return l
 }
 
 func severityRank(severity string) int { return slices.Index(scanSeverities, severity) }
 
-// sorted lists those open to anyone, then people, then the most severe.
+// sorted lists those open to anyone, then the most severe, people first.
 func (s summaryLines) sorted() []*summaryLine {
 	var out []*summaryLine
 	for _, l := range s {
-		l.said = slices.DeleteFunc(l.said, func(v string) bool { return v == "" })
 		out = append(out, l)
 	}
 	first := func(b bool) int {
@@ -60,8 +69,9 @@ func (s summaryLines) sorted() []*summaryLine {
 	}
 	slices.SortFunc(out, func(a, b *summaryLine) int {
 		return cmp.Or(cmp.Compare(first(openToAnyone.MatchString(a.name)), first(openToAnyone.MatchString(b.name))),
-			cmp.Compare(first(a.person), first(b.person)),
-			cmp.Compare(severityRank(a.severity), severityRank(b.severity)), cmp.Compare(a.name, b.name))
+			cmp.Compare(severityRank(a.severity), severityRank(b.severity)),
+			cmp.Compare(first(a.person), first(b.person)), cmp.Compare(a.name, b.name),
+			slices.Compare(a.bindings, b.bindings))
 	})
 	return out
 }
@@ -95,8 +105,20 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			case "k8s-rbac-secrets-access":
 				order, said = 2, "reads Secrets"
 			}
-			l := control.add(subject, f.Severity, said, order)
-			l.person = !strings.HasPrefix(subject, "ServiceAccount:")
+			// A RoleBinding holds only in its namespace.
+			if rest, namespaced := strings.CutPrefix(bound, "rb/"); namespaced {
+				namespace, _, _ := strings.Cut(rest, "/")
+				said += " in " + namespace
+			}
+			// Two redacted subjects may read the same and not be the same.
+			id := subject
+			redacted := strings.Contains(subject, "[REDACTED]")
+			if redacted {
+				id += "\x00" + bound
+			}
+			l := control.add(id, subject, f.Severity, said, order)
+			// Redacted text is not trusted to say it is a service account.
+			l.person = redacted || !strings.HasPrefix(subject, "ServiceAccount:")
 			if !slices.Contains(l.bindings, bound) {
 				l.bindings = append(l.bindings, bound)
 			}
@@ -112,7 +134,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			case "k8s-hostpath-mount":
 				order, said = 2, "host disk"
 			}
-			node.add(name, f.Severity, said, order)
+			node.add(name, name, f.Severity, said, order)
 		case "k8s-sa-token-mounted", "k8s-root-container", "k8s-writable-rootfs",
 			"k8s-default-allow-namespace", "k8s-psa-missing", "k8s-psa-privileged":
 			hardening[rule]++
@@ -133,19 +155,29 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 		shown := lines[:min(len(lines), maxSummaryLines)]
 		width := 0
 		for _, l := range shown {
-			width = max(width, len(l.name))
+			width = max(width, len(short(l.name, maxSummaryName)))
 		}
 		for _, l := range shown {
-			line := fmt.Sprintf("  %-8s  %-*s  %s", strings.ToUpper(l.severity), min(width, 60), l.name, strings.Join(l.said, ", "))
+			name, said, bound := short(l.name, maxSummaryName), strings.Join(l.all(), ", "), ""
 			if len(l.bindings) > 0 {
-				names := l.bindings[:min(len(l.bindings), maxSummaryBindings)]
-				line += "  (" + strings.Join(names, ", ")
-				if n := len(l.bindings) - len(names); n > 0 {
-					line += fmt.Sprintf(", +%d", n)
+				var names []string
+				for _, b := range l.bindings[:min(len(l.bindings), maxSummaryBindings)] {
+					names = append(names, short(b, maxSummaryBinding))
 				}
-				line += ")"
+				bound = "  (" + strings.Join(names, ", ")
+				if n := len(l.bindings) - len(names); n > 0 {
+					bound += fmt.Sprintf(", +%d", n)
+				}
+				bound += ")"
 			}
-			out.Line("%s", line)
+			severity := strings.ToUpper(l.severity)
+			// The sink redacts to the end of a line, so a name that was
+			// redacted goes after what is said of it.
+			if strings.Contains(name, "[REDACTED]") {
+				out.Line("  %-8s  %s  %s%s", severity, said, name, bound)
+				continue
+			}
+			out.Line("  %-8s  %-*s  %s%s", severity, min(width, 60), name, said, bound)
 		}
 		if n := len(lines) - len(shown); n > 0 {
 			out.Line("  +%d more", n)
@@ -162,17 +194,23 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 	var named []*summaryLine
 	readers, accounts := 0, 0
 	for _, l := range control.sorted() {
-		if !l.person && !openToAnyone.MatchString(l.name) && len(l.said) == 1 && l.said[0] == "reads Secrets" {
+		said := l.all()
+		if !l.person && !openToAnyone.MatchString(l.name) &&
+			!slices.ContainsFunc(said, func(v string) bool { return !strings.HasPrefix(v, "reads Secrets") }) {
 			readers++
 			continue
 		}
 		if !l.person {
 			accounts++
 		}
-		// Whoever can do everything can read Secrets too.
-		if len(l.said) > 1 {
-			l.said = slices.DeleteFunc(l.said, func(v string) bool { return v == "reads Secrets" })
-		}
+		// Whoever can do everything somewhere can read Secrets there too.
+		full := slices.Concat(l.said[0], l.said[1])
+		l.said[2] = slices.DeleteFunc(l.said[2], func(v string) bool {
+			where := strings.TrimPrefix(v, "reads Secrets")
+			return slices.ContainsFunc(full, func(f string) bool {
+				return f == "everything" || f == "cluster-admin" || f == "everything"+where || f == "cluster-admin"+where
+			})
+		})
 		named = append(named, l)
 	}
 	rest := ""
@@ -191,6 +229,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 
 	printHardening(out, hardening)
 	if len(other) > 0 {
+		out.Line("OTHER")
 		printProblems(out, "", groupFindings(other), false, false)
 	}
 	if len(platform) > 0 {
@@ -204,20 +243,29 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 func addRoute(reach summaryLines, f findings.Finding, rule, rest string) {
 	parts := strings.Split(rest, ":")
 	readable := !strings.Contains(rest, "[REDACTED]")
+	route := func(name, severity, said string, order int) { reach.add(name, name, severity, said, order) }
 	switch {
 	case readable && len(parts) == 3 && rule == "k8s-exposed-admin-ui":
-		reach.add(parts[0]+" "+parts[1], f.Severity, "admin UI "+parts[2], 0)
+		route(parts[0]+" "+parts[1], f.Severity, "admin UI "+parts[2], 0)
 	case readable && len(parts) == 3 && rule == "k8s-admin-ui-unknown-scheme":
-		reach.add(parts[0]+" "+parts[1], f.Severity, "admin UI "+parts[2]+" may be public", 1)
+		route(parts[0]+" "+parts[1], f.Severity, "admin UI "+parts[2]+" may be public", 1)
 	case readable && len(parts) == 1 && rule == "k8s-plain-http-ingress":
-		reach.add("ingress "+rest, f.Severity, "plain HTTP", 2)
+		route("ingress "+rest, f.Severity, "plain HTTP", 2)
 	case readable && len(parts) == 2 && rule == "k8s-plain-http-gateway":
-		reach.add("gateway "+parts[0], f.Severity, "plain HTTP on "+parts[1], 2)
+		route("gateway "+parts[0], f.Severity, "plain HTTP on "+parts[1], 2)
 	case readable && len(parts) == 1 && rule == "k8s-open-loadbalancer":
-		reach.add("service "+rest, f.Severity, "open to the internet", 3)
+		route("service "+rest, f.Severity, "open to the internet", 3)
 	default:
-		reach.add(f.Title, f.Severity, "", 0)
+		route(f.Title, f.Severity, "", 0)
 	}
+}
+
+// short cuts a long name, on a rune boundary.
+func short(name string, n int) string {
+	if r := []rune(name); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return name
 }
 
 // printHardening counts the advice that applies to many things at once.
