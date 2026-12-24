@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,8 @@ type scanFlags struct {
 }
 
 // parseScanFlags reads "scan KIND... [--context NAME]", "scan KIND --snapshot
-// FILE", each with [--fail-on SEVERITY] [--all], or "scan --show-script KIND".
+// FILE", each with [--fail-on SEVERITY] [--all] [--out DIR] [--format FORMAT],
+// or "scan --show-script KIND".
 func parseScanFlags(args []string) (scanFlags, bool) {
 	var f scanFlags
 	var show string
@@ -52,6 +54,10 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 			into = &f.context
 		case "--fail-on":
 			into = &f.failOn
+		case "--out":
+			into = &f.out
+		case "--format":
+			into = &f.format
 		case "--show-script":
 			into = &show
 		case "--all":
@@ -80,14 +86,18 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 	if show != "" { // prints a script and does nothing else
 		f.showScript = scan.Kind(show)
 		ok := scanKind(f.showScript) && len(f.kinds) == 0 && !f.all &&
-			f.snapshot == "" && f.context == "" && f.failOn == ""
+			f.snapshot == "" && f.context == "" && f.failOn == "" && f.out == "" && f.format == ""
 		return f, ok
 	}
 	if f.failOn == "" {
 		f.failOn = "high"
 	}
+	if f.format == "" {
+		f.format = "text"
+	}
 	ok := len(f.kinds) > 0 && (f.snapshot == "" || len(f.kinds) == 1 && f.context == "") &&
 		(f.context == "" || slices.Contains(f.kinds, scan.K8s)) &&
+		(f.format == "text" || f.format == "json") &&
 		(f.failOn == "never" || slices.Contains(scanSeverities, f.failOn))
 	return f, ok
 }
@@ -96,14 +106,18 @@ func scanKind(k scan.Kind) bool { return k == scan.K8s || k == scan.AWS || k == 
 
 // scanned is one kind after collection: a judged snapshot, or why there is none.
 type scanned struct {
-	kind   scan.Kind
-	result scan.Result
-	err    error
+	kind       scan.Kind
+	result     scan.Result
+	start, end time.Time
+	err        error
 }
 
+// notJudged marks a snapshot that was collected and then refused.
+type notJudged struct{ error }
+
 // runScan judges a collected snapshot, or collects one per kind and judges
-// those. It writes no file of its own, so it needs none of the protections a
-// run does and works wherever the collectors do.
+// those. The only files it writes are the reports --out asks for, so it needs
+// none of the protections a run does and works wherever the collectors do.
 func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int {
 	if f.showScript != "" {
 		script, err := collect.Script(f.showScript)
@@ -117,19 +131,20 @@ func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int
 		return ExitOK
 	}
 	if f.snapshot == "" {
-		return renderScans(f, collectScans(f, env, out, diag), out)
+		return renderScans(f, env, collectScans(f, env, out, diag), stdout, out, diag)
 	}
 	raw, err := readSnapshot(f.snapshot)
 	if err != nil {
 		diag.Line("cannot read the snapshot: %s", err)
 		return ExitInvalid
 	}
+	start := time.Now()
 	r, err := scan.Judge(f.kinds[0], raw)
 	if err != nil {
 		diag.Line("%s", err)
 		return ExitInvalid
 	}
-	return renderScans(f, []scanned{{kind: r.Kind, result: r}}, out)
+	return renderScans(f, env, []scanned{{kind: r.Kind, result: r, start: start, end: time.Now()}}, stdout, out, diag)
 }
 
 // collectScans collects and judges every kind. A signal stops the collectors and
@@ -140,6 +155,11 @@ func collectScans(f scanFlags, env Env, out, diag *output.Sink) []scanned {
 	// The collectors' warnings and the signal watcher write at the same time.
 	warnings := &warningWriter{sink: diag}
 	defer watchCollection(env, cancel, warnings)()
+	// As JSON, stdout holds the reports and nothing else.
+	progress := out
+	if f.format == "json" {
+		progress = output.New(warnings)
+	}
 
 	o := collect.Options{Stderr: warnings}
 	if env.Environ != nil {
@@ -154,7 +174,9 @@ func collectScans(f scanFlags, env Env, out, diag *output.Sink) []scanned {
 		if ctx.Err() != nil {
 			s.err = errors.New("cancelled")
 		} else {
-			s.result, s.err = collectScan(ctx, k, f.context, o, env, out)
+			s.start = time.Now()
+			s.result, s.err = collectScan(ctx, k, f.context, o, env, progress)
+			s.end = time.Now()
 		}
 		all = append(all, s)
 	}
@@ -196,7 +218,11 @@ func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect
 	if err != nil {
 		return scan.Result{}, err // whatever came back is not the whole of it
 	}
-	return scan.Judge(k, raw)
+	r, err := scan.Judge(k, raw)
+	if err != nil {
+		return scan.Result{}, notJudged{err}
+	}
+	return r, nil
 }
 
 // watchCollection makes a signal cancel the collection. Further signals are
@@ -249,10 +275,24 @@ func (w *warningWriter) Write(p []byte) (int, error) {
 // first. A kind that was not collected counts as ExitUnmet.
 var scanExits = []int{engine.ExitInternal, engine.ExitFindings, ExitUnmet, engine.ExitIncomplete, engine.ExitInsufficient, engine.ExitOK}
 
-// renderScans prints every kind, then what connects them.
-func renderScans(f scanFlags, all []scanned, out *output.Sink) int {
+// worseExit returns whichever of two exit codes wins.
+func worseExit(a, b int) int {
+	if slices.Index(scanExits, b) < slices.Index(scanExits, a) {
+		return b
+	}
+	return a
+}
+
+// renderScans prints every kind, then what connects them, and saves or prints
+// the reports that were asked for. As JSON the text goes to diag instead.
+func renderScans(f scanFlags, env Env, all []scanned, stdout io.Writer, out, diag *output.Sink) int {
+	asJSON := f.format == "json"
+	if asJSON {
+		out = diag
+	}
 	exit := engine.ExitOK
-	var reports []findings.Report
+	reports := []findings.Report{} // every judged kind; "[]" as JSON, not null
+	printable := []findings.Report{}
 	var judged []scan.Kind
 	unread := false
 	for i, one := range all {
@@ -262,24 +302,33 @@ func renderScans(f scanFlags, all []scanned, out *output.Sink) int {
 		code := ExitUnmet
 		if one.err != nil {
 			unread = true
-			out.Line("NOT CHECKED  %s: not collected: %s", one.kind, one.err)
+			what := "not collected"
+			if errors.As(one.err, &notJudged{}) {
+				what = "not judged"
+			}
+			out.Line("NOT CHECKED  %s: %s: %s", one.kind, what, one.err)
 		} else {
 			r := one.result
-			s := engine.Summarise(engine.Results{
-				Checks: r.Checks, Findings: r.Findings, Omitted: r.Omitted, Internal: r.Internal,
-				MinRatio:     scanMinRatio,
-				InputDigests: map[string]string{"snapshot": r.SnapshotSHA256},
-			})
+			rep, s := quickReport(r, Version, reportPlatform(env.System), one.start, one.end, f.failOn)
 			renderScan(out, r, s, f.all)
-			code = engine.ExitCode(s, r.Findings,
-				findings.Policy{FailOn: f.failOn, FailOnMinConfidence: "medium", MinConclusiveRatio: scanMinRatio}, r.Internal)
+			code = engine.ExitCode(s, rep.Findings, rep.Policy, r.Internal)
 			unread = unread || r.Omitted.Findings > 0 || slices.ContainsFunc(r.Checks, notChecked)
-			reports = append(reports, findings.Report{Checks: r.Checks, Findings: r.Findings})
+			reports = append(reports, rep)
 			judged = append(judged, one.kind)
+			if f.out != "" || asJSON {
+				// A report that does not hold together is not handed on.
+				if err := rep.Validate(); err != nil {
+					diag.Line("internal error: the %s report is invalid and was not written", r.Kind)
+					code = worseExit(code, ExitInternal)
+				} else {
+					printable = append(printable, rep)
+					if f.out != "" && !saveScan(f.out, r, rep, out, diag) {
+						code = worseExit(code, ExitInternal)
+					}
+				}
+			}
 		}
-		if slices.Index(scanExits, code) < slices.Index(scanExits, exit) {
-			exit = code
-		}
+		exit = worseExit(exit, code)
 	}
 	if len(all) > 1 {
 		out.Line("")
@@ -293,7 +342,15 @@ func renderScans(f scanFlags, all []scanned, out *output.Sink) int {
 		}
 	}
 	if len(judged) > 0 {
-		out.Line("Quick scan: no approval recorded, result not tamper-evident.")
+		out.Line("%s", htmlreport.QuickScanNotice)
+	}
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(printable); err != nil {
+			diag.Line("internal error: output could not be written")
+			return worseExit(exit, ExitInternal)
+		}
 	}
 	return exit
 }
@@ -304,12 +361,13 @@ func printScanAnalysis(out *output.Sink, kinds []scan.Kind, a htmlreport.AttackP
 		names[i] = string(k)
 	}
 	out.Line("Attack paths across %s: %d", strings.Join(names, ", "), len(a.Chains))
-	// printAnalysis would name a --format flag that scan does not have.
+	// "scan --format json" prints reports, not chains, so the hint of
+	// printAnalysis would not lead to the full list here.
 	more := len(a.Chokepoints) - maxChokepoints
 	a.Chokepoints = a.Chokepoints[:min(len(a.Chokepoints), maxChokepoints)]
 	printAnalysis(out, a)
 	if more > 0 {
-		out.Line("... %d more chokepoints omitted", more)
+		out.Line("... %d more chokepoints omitted (save with --out DIR and run correlate --format json for the full list)", more)
 	}
 }
 

@@ -69,8 +69,8 @@ var commandDocs = []CommandDoc{
 		Name:      "scan",
 		Group:     "Start here",
 		Short:     "Check a cluster, AWS account or host, with no configuration.",
-		Synopsis:  "infraguard scan k8s|aws|host... [--context NAME] [--snapshot FILE] [--fail-on SEVERITY] [--all] [--show-script KIND]",
-		Summary:   "Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, most severe first, then what was not checked. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind, and k8s first asks kubectl for the current context. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It writes no report. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.",
+		Synopsis:  "infraguard scan k8s|aws|host... [--context NAME] [--snapshot FILE] [--fail-on SEVERITY] [--all] [--out DIR] [--format text|json] [--show-script KIND]",
+		Summary:   "Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, most severe first, then what was not checked. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind, and k8s first asks kubectl for the current context. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It writes no file unless --out is given. Saved and JSON reports are marked quick_scan (report schema 1.8) and work with report, diff and correlate as unverified input. A report that cannot be saved exits 1. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.",
 		Network:   "None by InfraGuard; kubectl and aws connect with your credentials",
 		Platforms: "linux/amd64, linux/arm64, darwin/arm64, windows/amd64",
 		Flags: []FlagDoc{
@@ -78,11 +78,14 @@ var commandDocs = []CommandDoc{
 			{Name: "--snapshot FILE", Required: false, Description: "Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only."},
 			{Name: "--fail-on SEVERITY", Required: false, Description: "critical, high, medium, low, info or never. Default high."},
 			{Name: "--all", Required: false, Description: "List low and info findings too; otherwise they are only counted."},
+			{Name: "--out DIR", Required: false, Description: "Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten."},
+			{Name: "--format FORMAT", Required: false, Description: "text or json. json prints an array of reports to standard output and everything else to standard error. Default text."},
 			{Name: "--show-script KIND", Required: false, Description: "Print the collector script for k8s, aws or host, and do nothing else."},
 		},
 		Examples: []string{
 			"infraguard scan k8s",
 			"infraguard scan k8s aws",
+			"infraguard scan k8s --out reports",
 			"infraguard scan host --snapshot host.json --fail-on medium --all",
 			"infraguard scan --show-script k8s",
 		},
@@ -169,7 +172,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, or v1.7)."},
+			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, or v1.8)."},
 			{Name: "--format FORMAT", Required: true, Description: "Output format. html or sarif."},
 		},
 		Examples: []string{

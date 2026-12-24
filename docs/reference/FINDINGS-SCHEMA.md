@@ -1,5 +1,5 @@
 # Results, findings, evidence and storage
-Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.6.
+Status: Accepted at M0 (2026-12-04); implemented. The current report schema is 1.8.
 
 ## Check states
 | State | Meaning |
@@ -75,7 +75,15 @@ reports are still read; they do not say which regions were read.
 
 1.5 also adds `checks[].role_trust` (`role`, `subjects`, `unevaluated`) for IAM role trust policies and `findings[].service_accounts` for the ServiceAccounts a Kubernetes identity finding concerns.
 
-**Schema 1.6**, the version written now, adds `checks[].regions_excluded`: the enabled regions a narrowed AWS collection did not read (`unlisted` when they could not be named).
+**Schema 1.8**, the version written now, adds `quick_scan`, set on the reports of
+`scan`. Nobody approved such a run and no audit ledger records it: it has no `trust_store`,
+grant, `config` digest or `audit_head`, `digests` holds `snapshot` alone, and activity and
+network are `kubernetes`/`cluster`, `cloud`/`provider` or `host`/`local`. A report with
+`quick_scan` and a schema below 1.8 is refused. Every other report still needs what it did.
+
+**Schema 1.7** adds `snapshot_item` evidence.
+
+**Schema 1.6** adds `checks[].regions_excluded`: the enabled regions a narrowed AWS collection did not read (`unlisted` when they could not be named).
 
 1.5 reports of `cloud`, `kubernetes` and `host` runs also carry `digests.snapshot`: the
 SHA-256 of the snapshot file's bytes exactly as the run read them, including a snapshot it

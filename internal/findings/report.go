@@ -16,7 +16,9 @@ import (
 
 const (
 	// SchemaVersion is the report schema written by this build.
-	SchemaVersion = "1.7"
+	SchemaVersion = "1.8"
+	// quickScanMinor is the first schema minor with quick-scan reports.
+	quickScanMinor = "8"
 	// MaxReport is the largest serialized report (RESOURCE-LIMITS).
 	MaxReport = 64 << 20
 	maxChecks = 30000
@@ -150,7 +152,10 @@ type DiscoveredAsset struct {
 
 // Report is the published envelope.
 type Report struct {
-	SchemaVersion    string            `json:"schema_version"`
+	SchemaVersion string `json:"schema_version"`
+	// QuickScan marks a report of "scan" (1.8): nobody approved it and no
+	// ledger records it, so it has no grant, trust store or audit head.
+	QuickScan        bool              `json:"quick_scan,omitempty"`
 	ToolVersion      string            `json:"tool_version"`
 	RunID            string            `json:"run_id"`
 	Activity         string            `json:"activity"`
@@ -180,11 +185,29 @@ func conclusive(s State) bool { return s == Pass || s == Fail || s == Warning }
 // Validate refuses a report whose summary claims more than its content shows.
 // Deciding the summary is the supervisor's work (M1-D).
 func (r Report) Validate() error {
-	if r.SchemaVersion != SchemaVersion || !ValidTrustSource(r.TrustStore) ||
-		!sha256Hex.MatchString(r.TrustStoreSHA256) {
+	if r.SchemaVersion != SchemaVersion {
+		return ErrReport
+	}
+	if r.QuickScan {
+		if !r.validQuickScan() {
+			return ErrReport
+		}
+	} else if !ValidTrustSource(r.TrustStore) || !sha256Hex.MatchString(r.TrustStoreSHA256) {
 		return ErrReport
 	}
 	return r.consistent(true)
+}
+
+// quickScanNetworks are the activities a quick scan has, each with its network.
+var quickScanNetworks = map[string]string{"kubernetes": "cluster", "cloud": "provider", "host": "local"}
+
+// validQuickScan reports whether r claims nothing a quick scan does not have.
+// The only input it can name is the snapshot.
+func (r Report) validQuickScan() bool {
+	network, ok := quickScanNetworks[r.Activity]
+	_, snapshot := r.Digests["snapshot"]
+	return ok && r.Network == network && snapshot && len(r.Digests) == 1 &&
+		r.TrustStore == "" && r.TrustStoreSHA256 == "" && r.Resolver == "" && r.AuditHead == (AuditHead{})
 }
 
 // consistent is what every version of the schema requires.
@@ -205,14 +228,15 @@ func (r Report) consistent(observed bool) error {
 			return ErrReport
 		}
 	}
-	// The configuration digest is universally required (FINDINGS-SCHEMA: the
+	// The configuration digest is required of every run (FINDINGS-SCHEMA: the
 	// report envelope carries "config, grant and document digests"); every
 	// run has a config, so authz.Snapshot.Digests always includes it. The
 	// grant digest is conditional (only private/grant-bearing runs apply
 	// one; see authz.applyGrant) and which document digests a specific
 	// authorized run requires is plan-dependent — both are left to M1-D,
-	// which has visibility into the run's authorized type and plan.
-	if _, ok := r.Digests["config"]; !ok {
+	// which has visibility into the run's authorized type and plan. A quick
+	// scan has no configuration (validQuickScan).
+	if _, ok := r.Digests["config"]; !ok && !r.QuickScan {
 		return ErrReport
 	}
 	if r.AuditHead.Seq < 0 || (r.AuditHead.Seq > 0 && !sha256Hex.MatchString(r.AuditHead.Hash)) ||
@@ -568,6 +592,10 @@ func Decode(data []byte) (Report, error) {
 func (r Report) ValidateReadable() error {
 	major, minor, ok := strings.Cut(r.SchemaVersion, ".")
 	if !ok || major != "1" || !isASCIIDigits(minor) {
+		return ErrReport
+	}
+	// Checked here, before an older minor is validated as the current one.
+	if n := strings.TrimLeft(minor, "0"); r.QuickScan && len(n) < 2 && n < quickScanMinor {
 		return ErrReport
 	}
 	switch minor {

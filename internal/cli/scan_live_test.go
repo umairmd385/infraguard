@@ -151,7 +151,7 @@ func TestScanAKindThatFailsIsNotChecked(t *testing.T) {
 		return "", fmt.Errorf("%w: kubectl is not on PATH", collect.ErrMissingTool)
 	}
 	code, out, errs = run(e, "scan", "k8s", "aws")
-	for _, want := range []string{"NOT CHECKED  k8s: not collected: collect: required program not found", "NOT CHECKED  aws: not collected: scan: snapshot names no"} {
+	for _, want := range []string{"NOT CHECKED  k8s: not collected: collect: required program not found", "NOT CHECKED  aws: not judged: scan: snapshot names no"} {
 		if code != ExitUnmet || !strings.Contains(out, want) {
 			t.Errorf("exit %d, missing %q: %s %s", code, want, out, errs)
 		}
@@ -251,11 +251,11 @@ func TestScanSaysEvidenceWasLeftOut(t *testing.T) {
 	}
 }
 
-func TestScanTrimsChokepointsWithoutNamingAMissingFlag(t *testing.T) {
+func TestScanTrimsChokepoints(t *testing.T) {
 	var b bytes.Buffer
 	a := htmlreport.AttackPathAnalysis{Chokepoints: make([]htmlreport.Chokepoint, 12)}
 	printScanAnalysis(output.New(&b), []scan.Kind{scan.K8s, scan.AWS}, a)
-	if strings.Contains(b.String(), "--format") || !strings.Contains(b.String(), "2 more chokepoints omitted\n") {
+	if !strings.Contains(b.String(), "--format json") || !strings.Contains(b.String(), "2 more chokepoints omitted (") {
 		t.Fatal(b.String())
 	}
 }

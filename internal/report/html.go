@@ -12,6 +12,17 @@ import (
 	"github.com/umairmd385/infraguard/internal/findings"
 )
 
+// QuickScanNotice is said of every quick scan, wherever it is shown.
+const QuickScanNotice = "Quick scan: no approval recorded, result not tamper-evident."
+
+// quickNotices adds QuickScanNotice for a quick-scan report, first.
+func quickNotices(rep findings.Report, notices []string) []string {
+	if !rep.QuickScan {
+		return notices
+	}
+	return append([]string{QuickScanNotice}, notices...)
+}
+
 // RenderHTML validates rep and writes a self-contained, offline, context-escaped
 // HTML5 report protected against HTML, attribute, and URL injection (T10, F09).
 func RenderHTML(w io.Writer, rep findings.Report, notices ...string) error {
@@ -19,7 +30,7 @@ func RenderHTML(w io.Writer, rep findings.Report, notices ...string) error {
 		return err
 	}
 	v := buildView(rep)
-	v.Notices = notices
+	v.Notices = quickNotices(rep, notices)
 	return htmlTmpl.Execute(w, v)
 }
 
@@ -162,7 +173,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   <h1>InfraGuard Assessment Report</h1>
   <p class="muted">Run <code>{{.Report.RunID}}</code> &middot; Schema {{.Report.SchemaVersion}} &middot; Activity <strong>{{.Report.Activity}}</strong> ({{.Report.Network}}) &middot; Tool {{.Report.ToolVersion}}</p>
   <p><strong>Execution:</strong> {{.Report.Execution}} &middot; <strong>Outcome:</strong> {{.Report.Outcome}} &middot; <strong>Coverage:</strong> {{.Report.Coverage.Status}} ({{.Report.Coverage.Conclusive}}/{{.Report.Coverage.Applicable}})</p>
-  <p class="muted">Trust Store: {{.Report.TrustStore}} (<code>{{.Report.TrustStoreSHA256}}</code>)</p>
+  {{if not .Report.QuickScan}}<p class="muted">Trust Store: {{.Report.TrustStore}} (<code>{{.Report.TrustStoreSHA256}}</code>)</p>{{end}}
 </header>
 
 {{if .HasGapBanner}}
