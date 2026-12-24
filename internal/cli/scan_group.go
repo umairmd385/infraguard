@@ -83,7 +83,7 @@ func groupFindings(list []findings.Finding) []problem {
 	var objects [][]named // of each problem
 	for _, f := range list {
 		rule, rest, _ := strings.Cut(f.Key, ":")
-		id := identity{platformObject(rule, rest), f.Severity, rule, f.Remediation.General}
+		id := identity{platformFinding(f), f.Severity, rule, f.Remediation.General}
 		i, ok := at[id]
 		if !ok {
 			i, at[id] = len(out), len(out)
@@ -95,6 +95,13 @@ func groupFindings(list []findings.Finding) []problem {
 		out[i].unnamed = rest == ""
 		var o named
 		switch {
+		case bindingRule(rule) && strings.Contains(rest, "[REDACTED]"):
+			// The redactor can take part of a binding's name for a
+			// credential. The title still has the binding and the subject.
+			o.name = f.Title
+			if binding, subject, ok := binding(f); ok {
+				o.name = binding + " → " + subject
+			}
 		case strings.Contains(rest, "[REDACTED]"):
 			// What redaction ate is what tells the objects apart; the title,
 			// which is redacted on its own, still names them.
@@ -180,6 +187,44 @@ func bindingRule(rule string) bool {
 		return true
 	}
 	return false
+}
+
+var (
+	grantTitle = regexp.MustCompile(`^RBAC binding (.+?) grants (?:wildcard rules|Secrets access) to (.+)$`)
+	adminTitle = regexp.MustCompile(`^Subject (.+?) bound to cluster-admin \((.+)\)$`)
+	// A ServiceAccount's namespace holds no space or colon, so text forged
+	// into a binding's name cannot pass for one.
+	systemAccount = regexp.MustCompile(`^ServiceAccount:(?:kube-system|kube-public|kube-node-lease)/`)
+)
+
+// binding is the binding and the subject of an RBAC finding, from its key, or
+// from its title where redaction has eaten into the key.
+func binding(f findings.Finding) (name, subject string, ok bool) {
+	_, rest, _ := strings.Cut(f.Key, ":")
+	if !strings.Contains(rest, "[REDACTED]") {
+		if at := subjectStart.FindStringIndex(rest); at != nil {
+			return rest[:at[0]], rest[at[0]+1:], true
+		}
+		return "", "", false
+	}
+	if m := grantTitle.FindStringSubmatch(f.Title); m != nil {
+		return m[1], m[2], true
+	}
+	if m := adminTitle.FindStringSubmatch(f.Title); m != nil {
+		return m[2], m[1], true
+	}
+	return "", "", false
+}
+
+// platformFinding reports whether a finding is about one of Kubernetes' own
+// components.
+func platformFinding(f findings.Finding) bool {
+	rule, rest, _ := strings.Cut(f.Key, ":")
+	if bindingRule(rule) && strings.Contains(rest, "[REDACTED]") {
+		_, subject, ok := binding(f)
+		return ok && systemAccount.MatchString(subject)
+	}
+	return platformObject(rule, rest)
 }
 
 // objectName is the rest of a finding key as it is shown.

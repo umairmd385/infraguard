@@ -236,7 +236,7 @@ func TestScanListsLowAndInfoOnlyWithAll(t *testing.T) {
 	p := scanFile(t, `{"metadata":{"target":"c"},"workloads":[{"namespace":"a","name":"web","run_as_non_root":true,"writable_rootfs":true}]}`)
 	_, out, _ := run(env(nil), "scan", "k8s", "--snapshot", p)
 	line := "LOW       Workload has a writable root filesystem                1\n"
-	if !strings.Contains(out, line) || strings.Contains(out, "a/web") || !strings.Contains(out, "1 low · ") {
+	if !strings.Contains(out, "  1 writable root filesystem\n") || strings.Contains(out, "a/web") || !strings.Contains(out, "1 low · ") {
 		t.Fatalf("without --all: %s", out)
 	}
 	if _, out, _ = run(env(nil), "scan", "k8s", "--snapshot", p, "--all"); !strings.Contains(out, line+"          a/web\n          Fix: ") {

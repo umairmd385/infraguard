@@ -430,7 +430,12 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 		left[o.CheckID][o.Severity] += o.Count
 		urgentLeft = urgentLeft || o.Severity == "critical" || o.Severity == "high"
 	}
-	collapsed := printProblems(out, r.Kind, groupFindings(r.Findings), all, urgentLeft)
+	var collapsed bool
+	if r.Kind == scan.K8s && !all {
+		collapsed = printK8sSummary(out, r.Findings, urgentLeft)
+	} else {
+		collapsed = printProblems(out, r.Kind, groupFindings(r.Findings), all, urgentLeft)
+	}
 
 	other := r.Omitted.Findings // those no check line below accounts for
 	unread := 0
@@ -465,7 +470,10 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	}
 	out.Line("Findings, platform included: %s · %d %s not checked",
 		cmp.Or(severityCounts(counts), "no findings"), unread, plural(unread, "area"))
-	if collapsed {
+	switch {
+	case collapsed && r.Kind == scan.K8s:
+		out.Line("Details and fixes: --all · Full report: --out DIR")
+	case collapsed:
 		out.Line("Every object: --all · Full report: --out DIR")
 	}
 	if s.Execution == "aborted" {

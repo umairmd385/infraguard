@@ -179,22 +179,15 @@ func rootWorkloads(n int) []string {
 
 func TestScanOutputIsShort(t *testing.T) {
 	code, out, errs := run(env(nil), "scan", "k8s", "--snapshot", k8sFile(t, rootWorkloads(500)...))
-	if n := strings.Count(out, "\n"); n >= 100 {
+	if n := strings.Count(out, "\n"); n >= 20 {
 		t.Fatalf("exit %d, %d lines: %s %s", code, n, out, errs)
 	}
-	for _, want := range []string{
-		"Fix first: 1 medium problem in your workloads\n",
-		"\nYOUR WORKLOADS\n\n",
-		"MEDIUM    Workload may run as root                             500\n",
-		"          shop/w0000\n",
-		"          +495 more\n          Fix: ",
-		"\nEvery object: --all · Full report: --out DIR\n",
-	} {
+	for _, want := range []string{"\nHARDENING\n  500 may run as root\n", "\nDetails and fixes: --all · Full report: --out DIR\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"left out", "PLATFORM", "shop/w0005", "runAsNonRoot disabled)"} {
+	for _, unwanted := range []string{"left out", "PLATFORM", "shop/w0005", "Fix:"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("unexpected %q in %s", unwanted, out)
 		}
@@ -222,33 +215,30 @@ func TestScanAllShowsEveryObject(t *testing.T) {
 
 func TestScanPlatformIsListedAndStillFails(t *testing.T) {
 	p := k8sFile(t, `{"namespace":"kube-system","name":"proxy","privileged":true,"run_as_non_root":true}`)
-	code, out, errs := run(env(nil), "scan", "k8s", "--snapshot", p)
-	if code != engine.ExitFindings {
-		t.Fatalf("exit %d: %s %s", code, out, errs)
-	}
-	for _, want := range []string{
-		"\nPLATFORM COMPONENTS (kube-system and Kubernetes' own namespaces)\n" +
-			"CRITICAL  Privileged workload                                    1\n",
-		"1 critical",
-		"Every object: --all · Full report: --out DIR\n",
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "\nPLATFORM (Kubernetes' own namespaces): 1 critical\n"},
+		{[]string{"--all"}, "\nPLATFORM COMPONENTS (kube-system and Kubernetes' own namespaces)\n" +
+			"CRITICAL  Privileged workload                                    1\n          kube-system/proxy\n"},
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in %s", want, out)
+		code, out, errs := run(env(nil), append([]string{"scan", "k8s", "--snapshot", p}, c.args...)...)
+		if code != engine.ExitFindings || !strings.Contains(out, c.want) {
+			t.Errorf("%v: exit %d, missing %q in %s %s", c.args, code, c.want, out, errs)
 		}
-	}
-	for _, unwanted := range []string{"YOUR WORKLOADS", "Fix first", "kube-system/proxy"} {
-		if strings.Contains(out, unwanted) {
-			t.Errorf("unexpected %q in %s", unwanted, out)
+		if strings.Contains(out, "TAKE OVER") || strings.Contains(out, "YOUR WORKLOADS") {
+			t.Errorf("%v: a platform finding is listed as the user's: %s", c.args, out)
 		}
 	}
 }
 
-func TestScanListsLowAsOneLinePerProblem(t *testing.T) {
+func TestScanCountsHardeningInsteadOfListingIt(t *testing.T) {
 	p := k8sFile(t,
 		`{"namespace":"shop","name":"a","run_as_non_root":true,"writable_rootfs":true}`,
 		`{"namespace":"shop","name":"b","run_as_non_root":true,"writable_rootfs":true}`)
 	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", p)
-	if !strings.Contains(out, "LOW       Workload has a writable root filesystem                2\n") ||
+	if !strings.Contains(out, "  2 writable root filesystems\n") ||
 		strings.Contains(out, "shop/a") || strings.Contains(out, "Fix") ||
 		!strings.Contains(out, "2 low · ") {
 		t.Fatalf("%s %s", out, errs)
@@ -256,10 +246,10 @@ func TestScanListsLowAsOneLinePerProblem(t *testing.T) {
 }
 
 func TestScanCleansObjectNames(t *testing.T) {
-	p := k8sFile(t, `{"namespace":"a\u001b[31m\u202eb","name":"w"}`)
+	p := k8sFile(t, `{"namespace":"a\u001b[31m\u202eb","name":"w","privileged":true}`)
 	for _, args := range [][]string{{"scan", "k8s", "--snapshot", p}, {"scan", "k8s", "--snapshot", p, "--all"}} {
 		_, out, errs := run(env(nil), args...)
-		if !strings.Contains(out, "Workload may run as root") || !strings.Contains(out, "          a [31m b/w#") || strings.ContainsAny(out+errs, "\x1b\u202e") {
+		if !strings.Contains(out, "a [31m b/w#") || strings.ContainsAny(out+errs, "\x1b\u202e") {
 			t.Fatalf("%q %q", out, errs)
 		}
 	}
@@ -440,12 +430,15 @@ func TestScanSaysUrgentFindingsWereLeftOut(t *testing.T) {
 			{CheckID: "k8s.rbac", Severity: "critical", Count: 15}, {CheckID: "k8s.rbac", Severity: "high", Count: 129},
 		}},
 	}
-	render := func() string {
+	render := func(all bool) string {
 		var b bytes.Buffer
-		renderScan(output.New(&b), r, engine.Summary{}, false)
+		renderScan(output.New(&b), r, engine.Summary{}, all)
 		return b.String()
 	}
-	out := render()
+	if out := render(false); !strings.Contains(out, "Critical or high findings were left out (see NOT CHECKED)\n") {
+		t.Errorf("no notice in the short view: %s", out)
+	}
+	out := render(true)
 	for _, want := range []string{
 		"Fix first: 1 medium problem in your workloads · critical or high findings were left out (see NOT CHECKED)\n",
 		"NOT CHECKED  k8s.rbac: 15 critical, 129 high findings left out by a limit\n",
@@ -457,7 +450,7 @@ func TestScanSaysUrgentFindingsWereLeftOut(t *testing.T) {
 		}
 	}
 	r.Findings = nil // nothing to fix first
-	if out := render(); !strings.Contains(out, "Critical or high findings were left out (see NOT CHECKED)\n") {
+	if out := render(true); !strings.Contains(out, "Critical or high findings were left out (see NOT CHECKED)\n") {
 		t.Errorf("no notice: %s", out)
 	}
 }
