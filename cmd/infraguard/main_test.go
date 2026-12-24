@@ -94,20 +94,25 @@ func TestBinaryExitCodesAndNoSecretLeak(t *testing.T) { // AT-17, N30
 }
 
 // AT-21: from M1-D the binary links netguard, so it holds networking code. It
-// must reach it only through netguard, and run no program. That the built
-// command sends nothing is shown by TestShippedAuditSendsNoPacket.
+// must reach it only through netguard. Of everything that is not the standard
+// library, only internal/collect may import os/exec, for `scan` (ADR-0015).
+// That the built `audit` sends nothing is shown by TestShippedAuditSendsNoPacket.
 func TestShippedBinaryNetworksOnlyThroughNetguard(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "-f", `{{.ImportPath}} {{join .Imports " "}}`, ".").Output()
+	out, err := exec.Command("go", "list", "-deps", "-f", `{{.ImportPath}} {{.Standard}} {{join .Imports " "}}`, ".").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	const module = "github.com/umairmd385/infraguard/"
 	var seen []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pkg, imports, _ := strings.Cut(line, " ")
+		pkg, rest, _ := strings.Cut(line, " ")
+		standard, imports, _ := strings.Cut(rest, " ")
 		seen = append(seen, pkg)
-		if pkg == "os/exec" || pkg == "plugin" {
+		if pkg == "plugin" {
 			t.Errorf("binary imports %s", pkg)
+		}
+		if standard != "true" && pkg != module+"internal/collect" && slices.Contains(strings.Fields(imports), "os/exec") {
+			t.Errorf("%s imports os/exec", pkg)
 		}
 		if !strings.HasPrefix(pkg, module) || pkg == module+"internal/netguard" {
 			continue

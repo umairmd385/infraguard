@@ -1,9 +1,13 @@
 # ADR-0015: `scan` may run the built-in collector scripts
-Status: Accepted 2026-12-24. Not yet implemented.
+Status: Accepted 2026-12-24. Implemented.
 
 **Decision.** One package, `internal/collect`, may import `os/exec`. It runs `bash` with a
 script embedded in the binary, and nothing else. This is a narrow exception to the rule in
-`netguard/boundary_test.go` and to SAFETY-CONTRACT S09; it covers `scan` only.
+`netguard/boundary_test.go`, to `TestShippedBinaryNetworksOnlyThroughNetguard` in
+`cmd/infraguard/main_test.go` and to SAFETY-CONTRACT S09; it covers `scan` only. The second
+test checks the packages linked into the binary: of those outside the standard library, this
+module's and its dependencies', only `internal/collect` may import `os/exec`. `plugin` stays
+refused, and the networking checks are unchanged.
 
 - `bash` is resolved to an absolute path and started with `--noprofile --norc`.
 - No user text is placed in the argument list. Choices such as the kubectl context are
