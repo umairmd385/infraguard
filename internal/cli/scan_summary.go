@@ -117,8 +117,9 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 				id += "\x00" + bound
 			}
 			l := control.add(id, subject, f.Severity, said, order)
-			// Redacted text is not trusted to say it is a service account.
-			l.person = redacted || !strings.HasPrefix(subject, "ServiceAccount:")
+			// Neither redacted text nor a cut key is trusted to say that it
+			// is a service account.
+			l.person = redacted || cutKey(f.Key) || !strings.HasPrefix(subject, "ServiceAccount:")
 			if !slices.Contains(l.bindings, bound) {
 				l.bindings = append(l.bindings, bound)
 			}
@@ -173,7 +174,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			severity := strings.ToUpper(l.severity)
 			// The sink redacts to the end of a line, so a name that was
 			// redacted goes after what is said of it.
-			if strings.Contains(name, "[REDACTED]") {
+			if strings.Contains(l.name, "[REDACTED]") {
 				out.Line("  %-8s  %s  %s%s", severity, said, name, bound)
 				continue
 			}

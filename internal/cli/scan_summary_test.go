@@ -214,3 +214,25 @@ func TestScanSummaryCapsAfterTheWorst(t *testing.T) {
 	lineWith(t, out, "CRITICAL", "ServiceAccount:shop/z")
 	lineWith(t, out, "+3 more")
 }
+
+func TestScanSummaryDoesNotTrustACutKey(t *testing.T) {
+	// Cut, the key has lost ":User:mallory" and reads as a service account.
+	name := "crb/a:ServiceAccount:kube-system/y" + strings.Repeat("p", 260)
+	out := shortView(bound(t, "k8s-rbac-secrets-access", name, "User:mallory", "high"))
+	if strings.Contains(out, "service account can read Secrets") || !strings.Contains(out, "reads Secrets") {
+		t.Fatal(out)
+	}
+}
+
+func TestScanSummaryKeepsPowersOfALongRedactedName(t *testing.T) {
+	subject := "Group:" + strings.Repeat("o", 80) + "-auth:admins"
+	out := shortView(
+		bound(t, "k8s-rbac-wildcard", "crb/one", subject, "critical"),
+		bound(t, "k8s-cluster-admin-binding", "crb/one", subject, "high"))
+	lineWith(t, out, "CRITICAL", "everything, cluster-admin")
+}
+
+func TestScanSummarySplitsAtTheFirstSubjectMarker(t *testing.T) {
+	out := shortView(bound(t, "k8s-rbac-wildcard", "crb/g", "Group:oidc:User:nobody", "critical"))
+	lineWith(t, out, "Group:oidc:User:nobody", "everything", "(crb/g)")
+}

@@ -197,6 +197,7 @@ var (
 	// The whole of a system ServiceAccount, so that nothing forged around it
 	// passes for one.
 	systemAccount = regexp.MustCompile(`^ServiceAccount:(?:kube-system|kube-public|kube-node-lease)/[a-z0-9.-]+$`)
+	personMarker  = regexp.MustCompile(`:(?:User|Group):`)
 	// What stableKey ends a key with when it changed it.
 	keySuffix = regexp.MustCompile(`#[0-9a-f]{16}$`)
 )
@@ -214,14 +215,13 @@ const (
 func binding(f findings.Finding) (name, subject string, ok bool) {
 	_, rest, _ := strings.Cut(f.Key, ":")
 	redacted := strings.Contains(rest, "[REDACTED]")
-	for _, marker := range []string{":User:", ":Group:"} {
-		if i := strings.Index(rest, marker); i >= 0 {
-			subject = rest[i+1:]
-			if redacted {
-				subject = keySuffix.ReplaceAllString(subject, "")
-			}
-			return rest[:i], subject, true
+	// Whichever comes first: a user's or group's name may hold the other.
+	if at := personMarker.FindStringIndex(rest); at != nil {
+		subject = rest[at[0]+1:]
+		if redacted {
+			subject = keySuffix.ReplaceAllString(subject, "")
 		}
+		return rest[:at[0]], subject, true
 	}
 	if !redacted {
 		if i := strings.LastIndex(rest, ":ServiceAccount:"); i >= 0 {
@@ -249,9 +249,12 @@ func platformFinding(f findings.Finding) bool {
 		_, subject, ok := binding(f)
 		return ok && len(f.Title) < cutText && systemAccount.MatchString(subject)
 	}
-	// A cut key may have lost who the subject really is.
-	return !(len(f.Key) >= cutText && keySuffix.MatchString(rest)) && platformObject(rule, rest)
+	return !cutKey(f.Key) && platformObject(rule, rest)
 }
+
+// cutKey reports a key too long to have been kept whole. It may have lost who
+// the subject really is.
+func cutKey(key string) bool { return len(key) >= cutText && keySuffix.MatchString(key) }
 
 // objectName is the rest of a finding key as it is shown.
 func objectName(rule, rest string) string {
