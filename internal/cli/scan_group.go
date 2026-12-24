@@ -1,0 +1,166 @@
+package cli
+
+import (
+	"cmp"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/findings"
+)
+
+// problem is the findings of one scan that share a rule, a severity and a fix.
+type problem struct {
+	rule, title, severity, fix string
+	// platform means the objects live in Kubernetes' own namespaces.
+	platform bool
+	objects  []string
+}
+
+// ruleTitles names each rule in general terms, whatever object it is about.
+var ruleTitles = map[string]string{
+	"aws-ec2-imdsv1-enabled":         "EC2 instance allows IMDSv1",
+	"cloudtrail-not-multiregion":     "No multi-region CloudTrail is logging",
+	"cloudtrail-validation-disabled": "CloudTrail log validation is disabled",
+	"iam-admin-role":                 "Role has administrator access",
+	"iam-escalation-path":            "Principal can escalate privileges",
+	"iam-wildcard-admin":             "User has wildcard administrator access",
+	"root-access-keys-present":       "Root user has access keys",
+	"root-mfa-disabled":              "Root user has no MFA",
+	"s3-public-access-block-missing": "Bucket lacks Public Access Block",
+	"s3-public-policy":               "Bucket policy allows public access",
+	"vpc-default-open":               "Default security group is open to the internet",
+	"vpc-open-admin-port":            "Admin port is open to the internet",
+	"vpc-open-ai-port":               "AI or vector port is open to the internet",
+	"vpc-open-all-ports":             "Every port is open to the internet",
+	"vpc-open-data-port":             "Data store port is open to the internet",
+	"vpc-open-port":                  "Other ports are open to the internet",
+
+	"k8s-admin-ui-unknown-scheme": "Admin UI may be routed externally",
+	"k8s-cluster-admin-binding":   "Subject is bound to cluster-admin",
+	"k8s-default-allow-namespace": "Namespace has no NetworkPolicy",
+	"k8s-exposed-admin-ui":        "Admin UI is routed externally",
+	"k8s-exposed-ai-service":      "Workload declares an AI service port",
+	"k8s-host-namespace-shared":   "Workload shares host namespaces",
+	"k8s-hostpath-mount":          "Workload mounts node hostPath volumes",
+	"k8s-irsa-role":               "Workload is annotated with an IAM role",
+	"k8s-open-loadbalancer":       "LoadBalancer is open to the internet",
+	"k8s-plain-http-gateway":      "Gateway serves plain HTTP",
+	"k8s-plain-http-ingress":      "Ingress serves plain HTTP",
+	"k8s-privileged-pod":          "Privileged workload",
+	"k8s-psa-missing":             "Namespace has no Pod Security enforcement",
+	"k8s-psa-privileged":          "Namespace enforces only the privileged level",
+	"k8s-rbac-secrets-access":     "Binding grants access to Secrets",
+	"k8s-rbac-wildcard":           "Binding grants wildcard rules",
+	"k8s-root-container":          "Workload may run as root",
+	"k8s-sa-token-mounted":        "Workload mounts a ServiceAccount token",
+	"k8s-writable-rootfs":         "Workload has a writable root filesystem",
+
+	"docker-icc-enabled":          "Containers can talk to each other freely",
+	"docker-no-new-privs-missing": "Containers may gain new privileges",
+	"docker-socket-mounted":       "Container is privileged or mounts docker.sock",
+	"docker-unencrypted-tcp":      "Docker listens on unencrypted TCP",
+	"host-insecure-sysctl":        "Insecure kernel setting",
+	"host-ssh-password-auth":      "SSH allows password login",
+	"host-ssh-root-login":         "SSH allows root login",
+}
+
+// groupFindings puts every finding into exactly one problem: workloads before
+// platform, then by severity, then the problem with the most objects.
+func groupFindings(list []findings.Finding) []problem {
+	type identity struct {
+		platform            bool
+		severity, rule, fix string
+	}
+	at := map[identity]int{}
+	var out []problem
+	for _, f := range list {
+		rule, rest, _ := strings.Cut(f.Key, ":")
+		id := identity{platformObject(rule, rest), f.Severity, rule, f.Remediation.General}
+		i, ok := at[id]
+		if !ok {
+			i, at[id] = len(out), len(out)
+			out = append(out, problem{rule: rule, title: cmp.Or(ruleTitles[rule], f.Title),
+				severity: f.Severity, fix: id.fix, platform: id.platform})
+		}
+		if rest != "" {
+			out[i].objects = append(out[i].objects, objectName(rule, rest))
+		}
+	}
+	for _, p := range out {
+		slices.Sort(p.objects)
+	}
+	rank := func(p problem) int { return slices.Index(scanSeverities, p.severity) }
+	slices.SortFunc(out, func(a, b problem) int {
+		if a.platform != b.platform {
+			if a.platform {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(len(b.objects), len(a.objects)),
+			cmp.Compare(a.rule, b.rule), cmp.Compare(a.fix, b.fix))
+	})
+	return out
+}
+
+var subjectStart = regexp.MustCompile(`:(ServiceAccount|User|Group):`)
+
+func bindingRule(rule string) bool {
+	switch rule {
+	case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
+		return true
+	}
+	return false
+}
+
+// objectName is the rest of a finding key as it is shown.
+func objectName(rule, rest string) string {
+	if at := subjectStart.FindStringIndex(rest); at != nil && bindingRule(rule) {
+		return rest[:at[0]] + " → " + rest[at[0]+1:]
+	}
+	return rest
+}
+
+// platformObject reports whether the object of a key lives in one of
+// Kubernetes' own namespaces. The namespace decides, never a name, which anyone
+// who can create the object chooses. A key that does not say which namespace,
+// such as a cut off one, is not platform.
+func platformObject(rule, rest string) bool {
+	var namespace string
+	var found bool
+	switch rule {
+	case "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
+		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service",
+		"k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer":
+		namespace, _, found = strings.Cut(rest, "/")
+	case "k8s-psa-missing", "k8s-psa-privileged", "k8s-default-allow-namespace":
+		namespace, found = rest, true
+	case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
+		// A user or group name may itself contain ":ServiceAccount:".
+		if strings.Contains(rest, ":User:") || strings.Contains(rest, ":Group:") {
+			return false
+		}
+		const account = ":ServiceAccount:"
+		if i := strings.LastIndex(rest, account); i >= 0 {
+			namespace, _, found = strings.Cut(rest[i+len(account):], "/")
+		}
+	case "k8s-irsa-role", "k8s-exposed-admin-ui", "k8s-admin-ui-unknown-scheme":
+		parts := strings.Split(rest, ":")
+		// An admin UI key is kind:route:service; cut short, its last part is
+		// the route, whose namespace says nothing about the service.
+		if rule != "k8s-irsa-role" && len(parts) != 3 {
+			return false
+		}
+		namespace, _, found = strings.Cut(parts[len(parts)-1], "/")
+	}
+	return found && systemNamespace(namespace)
+}
+
+func systemNamespace(namespace string) bool {
+	switch namespace {
+	case "kube-system", "kube-public", "kube-node-lease":
+		return true
+	}
+	return false
+}
