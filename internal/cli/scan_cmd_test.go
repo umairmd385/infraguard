@@ -3,6 +3,8 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/umairmd385/infraguard/internal/engine"
+	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/scan"
 )
 
@@ -149,6 +153,173 @@ func TestScanUsage(t *testing.T) {
 	} {
 		if code, out, _ := run(env(nil), args...); code != ExitInvalid || out != "" {
 			t.Errorf("%v: exit %d, out %q", args, code, out)
+		}
+	}
+}
+
+// k8sFile writes a snapshot with the given workloads, each run as root.
+func k8sFile(t *testing.T, workloads ...string) string {
+	t.Helper()
+	return scanFile(t, `{"metadata":{"target":"c1"},"workloads":[`+strings.Join(workloads, ",")+
+		`],"rbac_bindings":[],"network_policies":[],"namespaces":[],"service_accounts":[],`+
+		`"services":[],"ingresses":[],"gateways":[],"http_routes":[]}`)
+}
+
+func rootWorkloads(n int) []string {
+	all := make([]string, n)
+	for i := range all {
+		all[i] = fmt.Sprintf(`{"namespace":"shop","name":"w%04d","privileged":false,"host_namespace":false,`+
+			`"run_as_non_root":false,"host_path_mounts":false,"automount_sa_token":false,"writable_rootfs":false,`+
+			`"exposed_ai_port":false,"service_account_names":[]}`, i)
+	}
+	return all
+}
+
+func TestScanOutputIsShort(t *testing.T) {
+	code, out, errs := run(env(nil), "scan", "k8s", "--snapshot", k8sFile(t, rootWorkloads(500)...))
+	if n := strings.Count(out, "\n"); n >= 100 {
+		t.Fatalf("exit %d, %d lines: %s %s", code, n, out, errs)
+	}
+	for _, want := range []string{
+		"Fix first: 1 medium problem in your workloads\n",
+		"\nYOUR WORKLOADS\n\n",
+		"MEDIUM    Workload may run as root                             500\n",
+		"          shop/w0000 (runAsNonRoot disabled)\n",
+		"          +495 more\n          Fix: ",
+		"\nEvery object: --all · Full report: --out DIR\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"left out", "PLATFORM", "shop/w0005"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("unexpected %q in %s", unwanted, out)
+		}
+	}
+}
+
+func TestScanAllShowsEveryObject(t *testing.T) {
+	workloads := append(rootWorkloads(30), `{"namespace":"kube-system","name":"agent","run_as_non_root":false,"writable_rootfs":true}`)
+	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", k8sFile(t, workloads...), "--all")
+	for i := range 30 {
+		if name := fmt.Sprintf("shop/w%04d", i); !strings.Contains(out, name) {
+			t.Fatalf("missing %s: %s %s", name, out, errs)
+		}
+	}
+	platform := out[max(0, strings.Index(out, "PLATFORM COMPONENTS")):]
+	for _, want := range []string{"          kube-system/agent", "          Fix: Set securityContext.readOnlyRootFilesystem"} {
+		if !strings.Contains(platform, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "more\n") || strings.Contains(out, "Every object") {
+		t.Errorf("collapsed with --all: %s", out)
+	}
+}
+
+func TestScanPlatformIsListedAndStillFails(t *testing.T) {
+	p := k8sFile(t, `{"namespace":"kube-system","name":"proxy","privileged":true,"run_as_non_root":true}`)
+	code, out, errs := run(env(nil), "scan", "k8s", "--snapshot", p)
+	if code != engine.ExitFindings {
+		t.Fatalf("exit %d: %s %s", code, out, errs)
+	}
+	for _, want := range []string{
+		"\nPLATFORM COMPONENTS (kube-system and Kubernetes' own namespaces)\n" +
+			"CRITICAL  Privileged workload                                    1\n",
+		"1 critical",
+		"Every object: --all · Full report: --out DIR\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"YOUR WORKLOADS", "Fix first", "kube-system/proxy"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("unexpected %q in %s", unwanted, out)
+		}
+	}
+}
+
+func TestScanListsLowAsOneLinePerProblem(t *testing.T) {
+	p := k8sFile(t,
+		`{"namespace":"shop","name":"a","run_as_non_root":true,"writable_rootfs":true}`,
+		`{"namespace":"shop","name":"b","run_as_non_root":true,"writable_rootfs":true}`)
+	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", p)
+	if !strings.Contains(out, "LOW       Workload has a writable root filesystem                2\n") ||
+		strings.Contains(out, "shop/a") || strings.Contains(out, "Fix") ||
+		!strings.Contains(out, "2 low · ") {
+		t.Fatalf("%s %s", out, errs)
+	}
+}
+
+func TestScanCleansObjectNames(t *testing.T) {
+	p := k8sFile(t, `{"namespace":"a\u001b[31m\u202eb","name":"w"}`)
+	for _, args := range [][]string{{"scan", "k8s", "--snapshot", p}, {"scan", "k8s", "--snapshot", p, "--all"}} {
+		_, out, errs := run(env(nil), args...)
+		if !strings.Contains(out, "Workload may run as root") || strings.ContainsAny(out+errs, "\x1b\u202e") {
+			t.Fatalf("%q %q", out, errs)
+		}
+	}
+}
+
+func TestScanCountsOmittedAsNotChecked(t *testing.T) {
+	_, out, errs := run(env(nil), "scan", "k8s", "--snapshot", k8sFile(t, rootWorkloads(2005)...))
+	for _, want := range []string{
+		"NOT CHECKED  k8s.workloads: 5 findings left out by a limit\n",
+		"5 findings were left out: there were too many\n",
+		"2000 medium · 1 area not checked\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s %s", want, out, errs)
+		}
+	}
+}
+
+func TestScanKeepsTitleDetail(t *testing.T) {
+	finding := func(key, severity, title string) findings.Finding {
+		return findings.Finding{Key: key, Severity: severity, Title: title, Remediation: findings.Remediation{General: "fix it"}}
+	}
+	r := scan.Result{Kind: scan.AWS, Target: "123456789012", Findings: []findings.Finding{
+		finding("vpc-open-admin-port:sg-1:22", "high", "Security group sg-1 permits SSH 22 (attached to 3 network interfaces, 1 with a public IP)"),
+		finding("vpc-open-data-port:sg-2:5432", "low", "Security group sg-2 permits 5432 (attached to no network interface)"),
+		finding("k8s-root-container:shop/deployment/a", "medium", "Workload shop/deployment/a (x4 pods) may run as UID 0 (runAsNonRoot disabled)"),
+		finding("k8s-cluster-admin-binding:crb/x:User:u", "high", "Subject User:u bound to cluster-admin (crb/x)"),
+		finding("root-mfa-disabled", "critical", "AWS root user MFA is disabled"),
+		finding("docker-unencrypted-tcp", "low", "Docker daemon listens on unencrypted TCP socket (2375)"),
+	}}
+	var b bytes.Buffer
+	renderScan(output.New(&b), r, engine.Summary{}, false)
+	out := b.String()
+	for _, want := range []string{
+		"Fix first: 1 critical, 2 high, 1 medium problems\n",
+		"CRITICAL  Root user has no MFA                                   1\n          Fix: fix it\n",
+		"          sg-1:22 (attached to 3 network interfaces, 1 with a public IP)\n",
+		"          shop/deployment/a (x4 pods) (runAsNonRoot disabled)\n",
+		"          crb/x → User:u\n",
+		"  (2375)\n",
+		"1 critical, 2 high, 1 medium, 2 low · 0 areas not checked\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"YOUR WORKLOADS", "in your workloads"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("unexpected %q in %s", unwanted, out)
+		}
+	}
+}
+
+// Redaction works on whole lines and must not eat a count.
+func TestScanEveryProblemLineKeepsItsCount(t *testing.T) {
+	for rule := range ruleTitles {
+		for _, severity := range []string{"high", "low"} {
+			var b bytes.Buffer
+			printProblem(output.New(&b), problem{rule: rule, title: ruleTitles[rule], severity: severity, count: 7}, false, false)
+			if !strings.Contains(b.String(), ruleTitles[rule]) || !strings.HasSuffix(b.String(), " 7\n") {
+				t.Errorf("%s: %q", rule, b.String())
+			}
 		}
 	}
 }

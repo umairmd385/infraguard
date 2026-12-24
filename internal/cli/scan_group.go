@@ -14,7 +14,11 @@ type problem struct {
 	rule, title, severity, fix string
 	// platform means the objects live in Kubernetes' own namespaces.
 	platform bool
-	objects  []string
+	count    int // findings, whether or not they name an object
+	// objects are the names in the findings' keys, each with what only its
+	// title says about it. When no key names one (unnamed), they are only that.
+	objects []string
+	unnamed bool
 }
 
 // ruleTitles names each rule in general terms, whatever object it is about.
@@ -83,8 +87,14 @@ func groupFindings(list []findings.Finding) []problem {
 			out = append(out, problem{rule: rule, title: cmp.Or(ruleTitles[rule], f.Title),
 				severity: f.Severity, fix: id.fix, platform: id.platform})
 		}
+		out[i].count++
+		out[i].unnamed = rest == ""
+		var name string
 		if rest != "" {
-			out[i].objects = append(out[i].objects, objectName(rule, rest))
+			name = objectName(rule, rest)
+		}
+		if name = strings.TrimSpace(name + " " + titleDetail(f.Title, name)); name != "" {
+			out[i].objects = append(out[i].objects, name)
 		}
 	}
 	for _, p := range out {
@@ -98,10 +108,27 @@ func groupFindings(list []findings.Finding) []problem {
 			}
 			return -1
 		}
-		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(len(b.objects), len(a.objects)),
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(b.count, a.count),
 			cmp.Compare(a.rule, b.rule), cmp.Compare(a.fix, b.fix))
 	})
 	return out
+}
+
+var podCount = regexp.MustCompile(` \(x[0-9]+ pods\)`)
+
+// titleDetail is what a finding's title says about its object and the object's
+// name does not: how many pods it has, and a trailing "(...)".
+func titleDetail(title, object string) string {
+	pods := strings.TrimSpace(podCount.FindString(title))
+	at := strings.LastIndex(title, " (")
+	if at < 0 || !strings.HasSuffix(title, ")") {
+		return pods
+	}
+	last := title[at+1:]
+	if last == pods || strings.Contains(object, last[1:len(last)-1]) {
+		return pods
+	}
+	return strings.TrimSpace(pods + " " + last)
 }
 
 var subjectStart = regexp.MustCompile(`:(ServiceAccount|User|Group):`)
