@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/collect"
 	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/platform"
 	"github.com/umairmd385/infraguard/internal/sandbox"
+	"github.com/umairmd385/infraguard/internal/scan"
 	infrascripts "github.com/umairmd385/infraguard/scripts/infra"
 )
 
@@ -50,6 +52,13 @@ type Env struct {
 	HasDocker  func() bool
 	Executable func() (string, error) // the binary run.sh calls by default
 	Getwd      func() (string, error) // where init puts a workspace by default
+	// The rest is for a live scan. Environ is the environment the collectors
+	// are given and ScanSignals the signals that stop them, hang-ups included.
+	// Collect and KubeContext are nil outside tests: internal/collect.
+	Environ     func() []string
+	ScanSignals func() (<-chan os.Signal, func())
+	Collect     func(context.Context, scan.Kind, collect.Options) ([]byte, error)
+	KubeContext func(context.Context, collect.Options) (string, error)
 	// Geteuid, Scanners and ScannerDirs are nil outside tests: the process's
 	// own UID, the embedded manifest and the usual binary directories.
 	Geteuid     func() int
@@ -227,7 +236,7 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		}
 		return runInit(c.init, env, out, diag)
 	case "scan":
-		return runScan(c.scan, out, diag)
+		return runScan(c.scan, env, output.Document(stdout), out, diag)
 	case "report":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to report: %s", err)

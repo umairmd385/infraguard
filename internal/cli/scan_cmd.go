@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,12 +10,15 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/collect"
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/infra"
 	"github.com/umairmd385/infraguard/internal/output"
+	htmlreport "github.com/umairmd385/infraguard/internal/report"
 	"github.com/umairmd385/infraguard/internal/scan"
 )
 
@@ -33,17 +37,23 @@ type scanFlags struct {
 	showScript                             scan.Kind
 }
 
-// parseScanFlags reads "scan KIND --snapshot FILE [--fail-on SEVERITY] [--all]".
+// parseScanFlags reads "scan KIND... [--context NAME]", "scan KIND --snapshot
+// FILE", each with [--fail-on SEVERITY] [--all], or "scan --show-script KIND".
 func parseScanFlags(args []string) (scanFlags, bool) {
 	var f scanFlags
+	var show string
 	for i := 0; i < len(args); i++ {
 		name, value, inline := strings.Cut(args[i], "=")
 		var into *string
 		switch name {
 		case "--snapshot":
 			into = &f.snapshot
+		case "--context":
+			into = &f.context
 		case "--fail-on":
 			into = &f.failOn
+		case "--show-script":
+			into = &show
 		case "--all":
 			if inline || f.all {
 				return scanFlags{}, false
@@ -52,7 +62,7 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 			continue
 		default:
 			k := scan.Kind(args[i])
-			if k != scan.K8s && k != scan.AWS && k != scan.Host {
+			if !scanKind(k) || slices.Contains(f.kinds, k) {
 				return scanFlags{}, false
 			}
 			f.kinds = append(f.kinds, k)
@@ -67,17 +77,48 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 		}
 		*into = value
 	}
+	if show != "" { // prints a script and does nothing else
+		f.showScript = scan.Kind(show)
+		ok := scanKind(f.showScript) && len(f.kinds) == 0 && !f.all &&
+			f.snapshot == "" && f.context == "" && f.failOn == ""
+		return f, ok
+	}
 	if f.failOn == "" {
 		f.failOn = "high"
 	}
-	ok := len(f.kinds) == 1 && f.snapshot != "" &&
+	ok := len(f.kinds) > 0 && (f.snapshot == "" || len(f.kinds) == 1 && f.context == "") &&
+		(f.context == "" || slices.Contains(f.kinds, scan.K8s)) &&
 		(f.failOn == "never" || slices.Contains(scanSeverities, f.failOn))
 	return f, ok
 }
 
-// runScan judges one collected snapshot. It writes no file, so it needs none of
-// the protections a run does and works on any platform.
-func runScan(f scanFlags, out, diag *output.Sink) int {
+func scanKind(k scan.Kind) bool { return k == scan.K8s || k == scan.AWS || k == scan.Host }
+
+// scanned is one kind after collection: a judged snapshot, or why there is none.
+type scanned struct {
+	kind   scan.Kind
+	result scan.Result
+	err    error
+}
+
+// runScan judges a collected snapshot, or collects one per kind and judges
+// those. It writes no file of its own, so it needs none of the protections a
+// run does and works wherever the collectors do.
+func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int {
+	if f.showScript != "" {
+		script, err := collect.Script(f.showScript)
+		if err == nil {
+			_, err = stdout.Write(script)
+		}
+		if err != nil {
+			diag.Line("internal error: output could not be written")
+			return ExitInternal
+		}
+		return ExitOK
+	}
+	if f.snapshot == "" {
+		return renderScans(f, collectScans(f, env, out, diag), out)
+	}
 	raw, err := readSnapshot(f.snapshot)
 	if err != nil {
 		diag.Line("cannot read the snapshot: %s", err)
@@ -88,18 +129,188 @@ func runScan(f scanFlags, out, diag *output.Sink) int {
 		diag.Line("%s", err)
 		return ExitInvalid
 	}
-	s := engine.Summarise(engine.Results{
-		Checks: r.Checks, Findings: r.Findings, Omitted: r.Omitted, Internal: r.Internal,
-		MinRatio:     scanMinRatio,
-		InputDigests: map[string]string{"snapshot": r.SnapshotSHA256},
-	})
-	// An area that was not read is an incomplete scan, whatever the ratio says.
-	if s.Execution == "complete" && slices.ContainsFunc(r.Checks, notChecked) {
-		s.Execution = "incomplete"
+	return renderScans(f, []scanned{{kind: r.Kind, result: r}}, out)
+}
+
+// collectScans collects and judges every kind. A signal stops the collectors and
+// the kinds that are left; it is waited for, so that they can clean up.
+func collectScans(f scanFlags, env Env, out, diag *output.Sink) []scanned {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The collectors' warnings and the signal watcher write at the same time.
+	warnings := &warningWriter{sink: diag}
+	defer watchCollection(env, cancel, warnings)()
+
+	o := collect.Options{Stderr: warnings}
+	if env.Environ != nil {
+		o.Environ = env.Environ()
 	}
-	renderScan(out, r, s, f.all)
-	return engine.ExitCode(s, r.Findings,
-		findings.Policy{FailOn: f.failOn, FailOnMinConfidence: "medium", MinConclusiveRatio: scanMinRatio}, r.Internal)
+	if env.Getwd != nil {
+		o.Dir, _ = env.Getwd() // unknown: relative paths stay relative to this process
+	}
+	all := make([]scanned, 0, len(f.kinds))
+	for _, k := range f.kinds {
+		s := scanned{kind: k}
+		if ctx.Err() != nil {
+			s.err = errors.New("cancelled")
+		} else {
+			s.result, s.err = collectScan(ctx, k, f.context, o, env, out)
+		}
+		all = append(all, s)
+	}
+	return all
+}
+
+// collectScan says what is about to be read, reads it and judges it.
+func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect.Options, env Env, out *output.Sink) (scan.Result, error) {
+	switch k {
+	case scan.K8s:
+		if kubeContext == "" {
+			current := env.KubeContext
+			if current == nil {
+				current = collect.KubeContext
+			}
+			var err error
+			if kubeContext, err = current(ctx, o); err != nil {
+				return scan.Result{}, err
+			}
+		}
+		// The name is kubeconfig text: kubectl gets it as it is, out cleans it.
+		o.KubeContext, o.Target = kubeContext, scan.Name(kubeContext)
+		out.Line("Reading: kubernetes context %s", kubeContext)
+	case scan.AWS:
+		out.Line("Reading: the AWS account of your current credentials")
+	case scan.Host:
+		name := ""
+		if env.Hostname != nil {
+			name, _ = env.Hostname()
+		}
+		o.Target = scan.Name(name)
+		out.Line("Reading: host %s", cmp.Or(name, o.Target))
+	}
+	snapshot := env.Collect
+	if snapshot == nil {
+		snapshot = collect.Snapshot
+	}
+	raw, err := snapshot(ctx, k, o)
+	if err != nil {
+		return scan.Result{}, err // whatever came back is not the whole of it
+	}
+	return scan.Judge(k, raw)
+}
+
+// watchCollection makes a signal cancel the collection. Further signals are
+// taken and ignored: the collectors run in their own session, so ending this
+// process now would leave them running and their files behind.
+func watchCollection(env Env, cancel context.CancelFunc, warnings io.Writer) func() {
+	if env.ScanSignals == nil {
+		return func() {}
+	}
+	signals, unsubscribe := env.ScanSignals()
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		defer func() { _ = recover() }() // a panic here must not become exit 2
+		cancelled := false
+		for {
+			select {
+			case <-done:
+				return
+			case <-signals:
+				if !cancelled {
+					cancelled = true
+					cancel()
+					fmt.Fprintln(warnings, "cancelling: stopping the collectors")
+				}
+			}
+		}
+	}()
+	return func() {
+		unsubscribe()
+		close(done)
+		<-stopped
+	}
+}
+
+// warningWriter passes whole lines to the sink, one writer at a time.
+type warningWriter struct {
+	mu   sync.Mutex
+	sink *output.Sink
+}
+
+func (w *warningWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sink.Line("%s", strings.TrimSuffix(string(p), "\n"))
+	return len(p), nil
+}
+
+// scanExits are the exit codes of a scan of several kinds, the one that wins
+// first. A kind that was not collected counts as ExitUnmet.
+var scanExits = []int{engine.ExitInternal, engine.ExitFindings, ExitUnmet, engine.ExitIncomplete, engine.ExitInsufficient, engine.ExitOK}
+
+// renderScans prints every kind, then what connects them.
+func renderScans(f scanFlags, all []scanned, out *output.Sink) int {
+	exit := engine.ExitOK
+	var reports []findings.Report
+	var judged []scan.Kind
+	unread := false
+	for i, one := range all {
+		if i > 0 {
+			out.Line("")
+		}
+		code := ExitUnmet
+		if one.err != nil {
+			unread = true
+			out.Line("NOT CHECKED  %s: not collected: %s", one.kind, one.err)
+		} else {
+			r := one.result
+			s := engine.Summarise(engine.Results{
+				Checks: r.Checks, Findings: r.Findings, Omitted: r.Omitted, Internal: r.Internal,
+				MinRatio:     scanMinRatio,
+				InputDigests: map[string]string{"snapshot": r.SnapshotSHA256},
+			})
+			renderScan(out, r, s, f.all)
+			code = engine.ExitCode(s, r.Findings,
+				findings.Policy{FailOn: f.failOn, FailOnMinConfidence: "medium", MinConclusiveRatio: scanMinRatio}, r.Internal)
+			unread = unread || r.Omitted.Findings > 0 || slices.ContainsFunc(r.Checks, notChecked)
+			reports = append(reports, findings.Report{Checks: r.Checks, Findings: r.Findings})
+			judged = append(judged, one.kind)
+		}
+		if slices.Index(scanExits, code) < slices.Index(scanExits, exit) {
+			exit = code
+		}
+	}
+	if len(all) > 1 {
+		out.Line("")
+		if len(judged) < 2 {
+			out.Line("NOT CHECKED  attack paths: fewer than two kinds were read")
+		} else {
+			printScanAnalysis(out, judged, htmlreport.AnalyzeAttackPaths(reports))
+			if unread {
+				out.Line("Not everything was read: a missing chain is not an absent risk.")
+			}
+		}
+	}
+	if len(judged) > 0 {
+		out.Line("Quick scan: no approval recorded, result not tamper-evident.")
+	}
+	return exit
+}
+
+func printScanAnalysis(out *output.Sink, kinds []scan.Kind, a htmlreport.AttackPathAnalysis) {
+	names := make([]string, len(kinds))
+	for i, k := range kinds {
+		names[i] = string(k)
+	}
+	out.Line("Attack paths across %s: %d", strings.Join(names, ", "), len(a.Chains))
+	// printAnalysis would name a --format flag that scan does not have.
+	more := len(a.Chokepoints) - maxChokepoints
+	a.Chokepoints = a.Chokepoints[:min(len(a.Chokepoints), maxChokepoints)]
+	printAnalysis(out, a)
+	if more > 0 {
+		out.Line("... %d more chokepoints omitted", more)
+	}
 }
 
 // readSnapshot reads at most one byte more than the largest snapshot, which the
@@ -153,6 +364,9 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	if n := r.Omitted.Findings; n > 0 {
 		out.Line("%d findings were left out: there were too many", n)
 	}
+	if n := r.Omitted.Evidence; n > 0 {
+		out.Line("%d pieces of evidence were left out: there was too much", n)
+	}
 	var totals []string
 	for _, severity := range scanSeverities {
 		if n := counts[severity]; n > 0 {
@@ -167,5 +381,4 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	if s.Execution == "aborted" {
 		out.Line("The scan failed internally; do not rely on this result.")
 	}
-	out.Line("Quick scan: no approval recorded, result not tamper-evident.")
 }

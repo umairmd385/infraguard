@@ -91,16 +91,29 @@ func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.
 	for _, name := range incomplete {
 		out.Line("INCOMPLETE INPUT %s: a missing chain is not an absent risk", name)
 	}
-	for _, w := range analysis.InjectionWarnings {
+	printAnalysis(out, analysis)
+	if out.Err() != nil {
+		diag.Line("internal error: output could not be written")
+		return ExitInternal
+	}
+	return exit
+}
+
+// maxChokepoints is how many chokepoints are listed as text.
+const maxChokepoints = 10
+
+// printAnalysis prints the warnings, chains and chokepoints of an analysis.
+func printAnalysis(out *output.Sink, a htmlreport.AttackPathAnalysis) {
+	for _, w := range a.InjectionWarnings {
 		out.Line("WARNING prompt_injection: %s", w)
 	}
-	for _, c := range analysis.Chains {
+	for _, c := range a.Chains {
 		out.Line("[%s] %s (%s) findings=%d accepted=%d", strings.ToUpper(c.Severity), c.Title, strings.Join(c.Layers, " -> "), len(c.EvidenceIDs), len(c.AcceptedIDs))
 		out.Line("  fix: %s", c.Remediation)
 	}
-	for i, cp := range analysis.Chokepoints {
-		if i >= 10 {
-			out.Line("... %d more chokepoints omitted (use --format json for full list)", len(analysis.Chokepoints)-10)
+	for i, cp := range a.Chokepoints {
+		if i >= maxChokepoints {
+			out.Line("... %d more chokepoints omitted (use --format json for full list)", len(a.Chokepoints)-maxChokepoints)
 			break
 		}
 		label := ""
@@ -109,9 +122,4 @@ func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.
 		}
 		out.Line("chokepoint %d [%s chains=%d%s] %s: %s", i+1, cp.Severity, cp.ChainsBroken, label, cp.Key, cp.Remediation)
 	}
-	if out.Err() != nil {
-		diag.Line("internal error: output could not be written")
-		return ExitInternal
-	}
-	return exit
 }

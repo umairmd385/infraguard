@@ -30,6 +30,17 @@ func main() {
 			signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 			return c, func() { signal.Stop(c) }
 		},
+		ScanSignals: func() (<-chan os.Signal, func()) {
+			stop := []os.Signal{os.Interrupt, syscall.SIGTERM}
+			// nohup asks for hang-ups to be ignored; Notify would undo that.
+			if !signal.Ignored(syscall.SIGHUP) {
+				stop = append(stop, syscall.SIGHUP)
+			}
+			c := make(chan os.Signal, 2)
+			signal.Notify(c, stop...)
+			return c, func() { signal.Stop(c) }
+		},
+		Environ:    os.Environ,
 		Exit:       os.Exit,
 		Hostname:   os.Hostname,
 		Executable: os.Executable,

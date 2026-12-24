@@ -141,7 +141,6 @@ func TestScanUsage(t *testing.T) {
 		{"scan", "web", "--snapshot", p},
 		{"scan", "k8s", "aws", "--snapshot", p},
 		{"scan", "k8s", "--snapshot"},
-		{"scan", "host"},
 		{"scan", "--snapshot", p},
 		{"scan", "host", "--snapshot", p, "--fail-on", "severe"},
 		{"scan", "host", "--snapshot", p, "--snapshot", p},
