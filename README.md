@@ -56,7 +56,7 @@ infraguard init                  # creates ./infraguard-workspace/, offline
 |---|---|---|---|
 | Domains | DNS, email (SPF, DKIM, DMARC), TLS, HTTP headers | Private ones only | [Domains](docs/guide/domains.md) |
 | AWS account | IAM, S3, security groups, IMDSv1, CloudTrail | Yes | [AWS](docs/guide/aws.md) |
-| Kubernetes cluster | Workloads, RBAC, network policies, exposure | Yes | [Kubernetes](docs/guide/kubernetes.md) |
+| Kubernetes cluster | Workloads, RBAC and escalation paths, network policies, exposure | Yes | [Kubernetes](docs/guide/kubernetes.md) |
 | Linux and Docker host | Docker daemon, sysctl, SSH | No | [Hosts](docs/guide/hosts.md) |
 | Web server (experimental, amd64) | Exposed `.git`, `.env`, debug pages and similar | Yes | [Web scan](docs/guide/web-scan.md) |
 

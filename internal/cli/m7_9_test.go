@@ -76,8 +76,9 @@ grants:
   "cloud_trails": [{"name": "t1", "multi_region": true, "log_file_validation": true, "is_logging": true}]
 }`)
 	write("k8s.json", `{
-  "workloads": [{"namespace": "prod", "name": "api", "privileged": true, "run_as_non_root": false, "host_namespace": false, "host_path_mounts": false, "automount_sa_token": false, "writable_rootfs": false, "exposed_ai_port": false, "service_account_names": ["default"]}],
-  "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true, "system_subject": false, "wildcard_rules": false, "grants_secrets": false}],
+  "metadata": {"powers_recorded": true},
+  "workloads": [{"namespace": "prod", "name": "api", "replicas": 1, "privileged": true, "run_as_non_root": false, "host_namespace": false, "host_path_mounts": false, "automount_sa_token": false, "writable_rootfs": false, "exposed_ai_port": false, "service_account_names": ["default"]}],
+  "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true, "system_subject": false, "wildcard_rules": false, "grants_secrets": false, "powers": []}],
   "network_policies": [{"namespace": "prod", "policy_count": 0}],
   "namespaces": [{"name": "prod", "pod_security_enforce": ""}], "service_accounts": [], "ingresses": [], "gateways": [], "http_routes": [], "services": []
 }`)

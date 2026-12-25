@@ -120,6 +120,9 @@ def add(ns, okind, oname, spec, pods_seen):
     automount = spec.get("automountServiceAccountToken")
     if automount is None:
         automount = (ns, sa_name) not in no_token
+    # A projected volume mounts a token whatever the automount setting says.
+    automount = automount or any("serviceAccountToken" in s for v in spec.get("volumes") or []
+                                 for s in (v.get("projected") or {}).get("sources") or [])
     gkey = (ns, okind, oname)
     cur = grouped.get(gkey)
     if cur is None:
@@ -154,8 +157,99 @@ def add(ns, okind, oname, spec, pods_seen):
 selectable = list(pods)
 for p in pods:
     okind, oname = controller_owner(p)
-    add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), 1)
+    # A finished pod keeps its workload listed, but runs nothing.
+    running = (p.get("status") or {}).get("phase") not in ("Succeeded", "Failed")
+    add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), int(running))
 
+
+RBAC, CERTS = "rbac.authorization.k8s.io", "certificates.k8s.io"
+WRITE = "create update patch"
+# Permissions that lead to more permissions: (power, API group, verbs, resources).
+POWERS = (
+    # get: websocket exec needs no create before 1.35.
+    ("exec", "", "get create", "pods/exec pods/attach"),
+    # Patching a pod can change its image.
+    ("exec", "", "patch update", "pods pods/ephemeralcontainers"),
+    ("run-workloads", "", "create", "pods"),
+    ("run-workloads", "", WRITE, "replicationcontrollers"),
+    ("run-workloads", "apps", WRITE, "deployments statefulsets daemonsets replicasets"),
+    ("run-workloads", "batch", WRITE, "jobs cronjobs"),
+    ("mint-tokens", "", "create", "serviceaccounts/token"),
+    ("impersonate", "", "impersonate", "users groups serviceaccounts"),
+    ("bind", RBAC, "bind", "roles clusterroles"),
+    ("escalate", RBAC, "escalate", "roles clusterroles"),
+    ("write-bindings", RBAC, WRITE, "rolebindings clusterrolebindings"),
+    ("write-roles", RBAC, WRITE, "roles clusterroles"),
+    ("kubelet", "", "get create", "nodes/proxy"),
+    ("approve", CERTS, "update patch", "certificatesigningrequests/approval"),
+    # "sign" is the approve verb on signers.
+    ("sign", CERTS, "approve", "signers"),
+    ("admission", "admissionregistration.k8s.io", WRITE,
+     "validatingwebhookconfigurations mutatingwebhookconfigurations"),
+)
+
+# What a RoleBinding cannot grant, whatever its role says. bind on clusterroles
+# stays: it is checked in the binding's namespace. escalate is checked on the
+# role write, which for a ClusterRole has no namespace.
+CLUSTER_SCOPED = {
+    "impersonate": {"users", "groups"},
+    "write-bindings": {"clusterrolebindings"},
+    "write-roles": {"clusterroles"},
+    "escalate": {"clusterroles"},
+    "kubelet": {"nodes/proxy"},
+    "approve": {"certificatesigningrequests/approval"},
+    "sign": {"signers"},
+    "admission": {"validatingwebhookconfigurations", "mutatingwebhookconfigurations"},
+}
+
+def matches(granted, wanted):
+    return "*" in granted or wanted in granted
+
+def resource_matches(granted, wanted):
+    if matches(granted, wanted):
+        return True
+    # As upstream RBAC: "*/exec" matches, "pods/*" does not.
+    subresource = wanted.partition("/")[2]
+    return bool(subresource) and "*/" + subresource in granted
+
+def covers(rule, group, resource):
+    return (matches(rule.get("apiGroups") or [], group)
+            and resource_matches(rule.get("resources") or [], resource))
+
+def can_apply(rules, group, resource, names):
+    """Whether one of names can be created by patching or updating it."""
+    return any(covers(r, group, resource)
+               and any(matches(r.get("verbs") or [], v) for v in ("patch", "update"))
+               and (not r.get("resourceNames") or set(names) & set(r["resourceNames"]))
+               for r in rules)
+
+def powers_of(rules, namespaced):
+    """A power is limited only if every rule granting it names resourceNames."""
+    rules = rules or []
+    limited = {}
+    impersonates_identity = False
+    for power, group, verbs, resources in POWERS:
+        for resource in resources.split():
+            if namespaced and resource in CLUSTER_SCOPED.get(power, ()):
+                continue
+            for rule in rules:
+                if not covers(rule, group, resource):
+                    continue
+                names = rule.get("resourceNames")
+                # A plain create carries no name, so a rule naming some grants
+                # it only on a subresource, or through server-side apply.
+                if not any(matches(rule.get("verbs") or [], v)
+                           and (v != "create" or not names or "/" in resource
+                                or can_apply(rules, group, resource, names))
+                           for v in verbs.split()):
+                    continue
+                limited[power] = limited.get(power, True) and bool(names)
+                if power == "impersonate" and resource != "groups":
+                    impersonates_identity = True
+    # A group can only be impersonated along with a user.
+    if not impersonates_identity:
+        limited.pop("impersonate", None)
+    return [{"power": p, "limited": limited[p]} for p in sorted(limited)]
 
 def analyze_rules(rules):
     wildcard = False
@@ -166,7 +260,8 @@ def analyze_rules(rules):
         api_groups = rule.get("apiGroups") or []
         if "*" in verbs or "*" in resources or "*" in api_groups:
             wildcard = True
-        if ("secrets" in resources or "*" in resources) and any(v in verbs for v in ("get", "list", "watch", "*")):
+        if (matches(api_groups, "") and matches(resources, "secrets") and not rule.get("resourceNames")
+                and any(matches(verbs, v) for v in ("get", "list", "watch"))):
             secrets = True
     return wildcard, secrets
 
@@ -177,6 +272,7 @@ for b in crbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else []
     wildcard, secrets = analyze_rules(rules)
+    powers = powers_of(rules, False)
     cadmin = rr.get("kind") == "ClusterRole" and rname == "cluster-admin"
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
@@ -189,6 +285,7 @@ for b in crbs:
             "cluster_admin": cadmin,
             "wildcard_rules": wildcard,
             "grants_secrets": secrets,
+            "powers": powers,
         })
 
 for b in rbs:
@@ -198,9 +295,12 @@ for b in rbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else role_map.get((bns, rname), [])
     wildcard, secrets = analyze_rules(rules)
+    powers = powers_of(rules, True)
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
         sns = s.get("namespace", "")
+        if not sns and s.get("kind") == "ServiceAccount":
+            sns = bns
         subj = f"{s.get('kind', 'Unknown')}:{sns + '/' if sns else ''}{sname}"
         rbac_bindings.append({
             "name": f"rb/{bns}/{bname}",
@@ -209,6 +309,7 @@ for b in rbs:
             "cluster_admin": False,
             "wildcard_rules": wildcard,
             "grants_secrets": secrets,
+            "powers": powers,
         })
 
 np_counts = {ns["metadata"]["name"]: 0 for ns in namespaces}
@@ -354,7 +455,8 @@ if items is not None:
             r, parents=parents, https_redirect=bool(rules) and all(redirects_https(x) for x in rules),
             backends=[{"namespace": n, "name": s} for n, s in backends]))
 
-metadata = {"exported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+metadata = {"exported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "powers_recorded": True}
 # The name this cluster has in scope.clusters; kubectl context names differ.
 if os.environ.get("INFRAGUARD_CLUSTER"):
     metadata["target"] = os.environ["INFRAGUARD_CLUSTER"]

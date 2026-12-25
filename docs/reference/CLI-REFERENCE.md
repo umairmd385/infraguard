@@ -69,7 +69,7 @@ infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-doc
 
 **Check a cluster, AWS account or host, with no configuration.**
 
-Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, most severe first, then what was not checked. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind. For k8s without --context it also asks kubectl for the current context, which --show-script does not print. INFRAGUARD_AWS_REGIONS narrows the regions an AWS scan reads. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It keeps no file unless you give --out DIR (it works in a temporary directory that it removes). Saved and JSON reports are marked quick_scan (report schema 1.8) and work with report, diff and correlate as unverified input. A report that cannot be saved exits 1. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.
+Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, then what was not checked. For k8s the short view groups by what could happen: reachable from outside, can control the cluster, can take over a node, one line for each route, subject or workload (10 to a list, then a count); hardening advice and findings in kube-system, kube-public and kube-node-lease are counted. They all still count toward --fail-on. --all shows every finding by problem, with its objects and fix. For aws and host, a critical, high or medium problem lists up to 5 objects and the fix; a low or info problem is one line with a count. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind. For k8s without --context it also asks kubectl for the current context, which --show-script does not print. INFRAGUARD_AWS_REGIONS narrows the regions an AWS scan reads. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It keeps no file unless you give --out DIR (it works in a temporary directory that it removes). Saved and JSON reports are marked quick_scan (report schema 1.9) and work with report, diff and correlate as unverified input. A report that cannot be saved exits 1. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.
 
 - **Usage:** `infraguard scan k8s|aws|host... [--context NAME] [--snapshot FILE] [--fail-on SEVERITY] [--all] [--out DIR] [--format text|json] [--show-script KIND]`
 - **Network:** None by InfraGuard; kubectl and aws connect with your credentials
@@ -80,7 +80,7 @@ Reads your current kubectl context, the AWS account of your current credentials 
 | `--context NAME` | No | The kubectl context to read instead of the current one. k8s only. |
 | `--snapshot FILE` | No | Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only. |
 | `--fail-on SEVERITY` | No | critical, high, medium, low, info or never. Default high. |
-| `--all` | No | List low and info findings too; otherwise they are only counted. |
+| `--all` | No | Show every finding by problem, with its objects and fix, instead of the short view. |
 | `--out DIR` | No | Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it). |
 | `--format FORMAT` | No | text or json. json prints an array of reports to standard output and everything else to standard error. Default text. |
 | `--show-script KIND` | No | Print the collector script for k8s, aws or host, and do nothing else. |
@@ -191,7 +191,7 @@ Prints to standard output, so redirect it to a file. HTML adds related findings 
 
 | Flag | Required | Description |
 |---|---|---|
-| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, or v1.8). |
+| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9). |
 | `--format FORMAT` | Yes | Output format. html or sarif. |
 
 ```sh

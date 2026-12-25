@@ -10,6 +10,13 @@ import (
 	"github.com/umairmd385/infraguard/internal/findings"
 )
 
+// k8sPower is a permission that leads to more permissions.
+type k8sPower struct {
+	Power string `json:"power"`
+	// Limited says every rule granting it names resourceNames.
+	Limited bool `json:"limited"`
+}
+
 // K8sSnapshot holds read-only Kubernetes cluster posture metadata (M8).
 type K8sSnapshot struct {
 	Metadata  *SnapshotMetadata `json:"metadata,omitempty"`
@@ -37,6 +44,8 @@ type K8sSnapshot struct {
 		WildcardRules  bool     `json:"wildcard_rules"`
 		GrantsSecrets  bool     `json:"grants_secrets"`
 		GrantedTargets []string `json:"granted_targets,omitempty"`
+		// Powers is absent from snapshots without metadata.powers_recorded.
+		Powers []k8sPower `json:"powers,omitempty"`
 	} `json:"rbac_bindings"`
 	NetworkPolicies []struct {
 		Namespace string `json:"namespace"`
@@ -52,6 +61,8 @@ type K8sSnapshot struct {
 	Services        []k8sService        `json:"services,omitempty"`
 
 	unproven map[string]bool
+	// noReplicas says a workload does not tell whether a pod of it runs.
+	noReplicas bool
 }
 
 // ParseK8sSnapshot strictly decodes an offline Kubernetes snapshot JSON blob.
@@ -69,6 +80,7 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 		return K8sSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, k8sRequired)
+	s.noReplicas = unprovenSections(raw, map[string]string{"workloads": "replicas"})["workloads"]
 	return s, nil
 }
 
@@ -161,9 +173,9 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "high",
-					Title:        tag + "Workload " + label + " automatically mounts a ServiceAccount token",
-					Impact:       "Compromised application pods can query the Kubernetes API directly using mounted JWT tokens.",
-					Verification: "Inspect automountServiceAccountToken on " + ref + " and on its ServiceAccount.",
+					Title:        tag + "Workload " + label + " mounts a ServiceAccount token",
+					Impact:       "Compromised application pods may query the Kubernetes API directly using mounted JWT tokens.",
+					Verification: "Inspect automountServiceAccountToken on " + ref + " and on its ServiceAccount, and its projected serviceAccountToken volumes.",
 					Remediation:  findings.Remediation{General: "Disable automountServiceAccountToken unless the workload intentionally calls the Kubernetes API."},
 				}); err == nil {
 					mf = append(mf, f)
@@ -245,6 +257,25 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 		}
 		addCheck("k8s.rbac", map[string]bool{"rbac_bindings": snap.RBACBindings != nil}, mf)
+
+		// An older snapshot says nothing of powers, which is not "none".
+		recorded := snap.Metadata != nil && snap.Metadata.PowersRecorded
+		complete := recorded && snap.RBACBindings != nil
+		for _, b := range snap.RBACBindings {
+			complete = complete && b.Powers != nil
+			for _, p := range b.Powers {
+				complete = complete && atoms[p.Power] // one it cannot judge
+			}
+		}
+		var escalations []findings.Finding
+		if recorded {
+			escalations = escalationFindings(asset, snap)
+		}
+		// Under the section's own name, so that metadata.incomplete applies.
+		// Paths through exec cannot be judged without the workloads.
+		addCheck("k8s.escalation", map[string]bool{
+			"rbac_bindings": complete, "workloads": snap.Workloads != nil && !snap.noReplicas,
+		}, escalations)
 	}
 
 	if slices.Contains(modules, "k8s-network") {

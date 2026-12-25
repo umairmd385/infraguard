@@ -133,7 +133,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"safeURL": safeURL,
 	"join":    strings.Join,
 }).Parse(`{{define "body"}}
-      <p><strong>Impact:</strong> {{.F.Impact}}</p>
+      <p><strong>Impact:</strong> <span class="impact">{{.F.Impact}}</span></p>
       <p><strong>Remediation:</strong> {{.F.Remediation.General}}</p>
       {{if .F.Remediation.PlatformSpecific}}<ul>{{range .F.Remediation.PlatformSpecific}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
       {{if .F.Verification}}<p><strong>Verify:</strong> {{.F.Verification}}</p>{{end}}
@@ -165,6 +165,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
   code, pre { font-family: ui-monospace, monospace; font-size: 0.85rem; }
   .muted { color: var(--muted); font-size: 0.88rem; }
+  .impact { white-space: pre-line; }
 </style>
 </head>
 <body>

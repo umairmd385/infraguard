@@ -65,7 +65,7 @@ The collectors in `scripts/infra/` write the file named by `infra.snapshot_file`
 | `collect-snapshots.sh` | `host` | `INFRAGUARD_HOST` (`INFRAGUARD_HOST_ROOT` prefixes host paths) |
 
 The `k8s-workloads` module also runs `k8s.admission` and `k8s.identity`, and `k8s-network` also
-runs `k8s.exposure`. They need the current collector and
+runs `k8s.exposure`. The `k8s-rbac` module also runs `k8s.escalation`. These need the current collector and
 [ClusterRole](../../internal/infra/k8s_readonly_clusterrole.yaml); older snapshots give `UNKNOWN`.
 
 Reason codes: `connector_unavailable` (no file configured), `snapshot_unreadable`,

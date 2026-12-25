@@ -409,11 +409,11 @@ func TestReportValidatesAcceptance(t *testing.T) {
 	over := collect(MaxExceptions+1, MaxExceptions)
 	over[MaxExceptions].Acceptance = over[0].Acceptance
 	for name, r := range map[string]Report{
-		"missing digest":        edit(func(r *Report) { delete(r.Digests, "exceptions") }),
-		"empty exception_id":    edit(func(r *Report) { r.Findings[0].Acceptance.ExceptionID = "" }),
-		"unparseable not_after": edit(func(r *Report) { r.Findings[0].Acceptance.NotAfter = "tomorrow" }),
-		"201 accepted":          k8sReport(t, over),
-		"201 unaccepted":        k8sReport(t, collect(MaxFindingsPerCheck+1, 0)),
+		"missing digest":           edit(func(r *Report) { delete(r.Digests, "exceptions") }),
+		"empty exception_id":       edit(func(r *Report) { r.Findings[0].Acceptance.ExceptionID = "" }),
+		"unparseable not_after":    edit(func(r *Report) { r.Findings[0].Acceptance.NotAfter = "tomorrow" }),
+		"201 accepted":             k8sReport(t, over),
+		"over the per-check limit": k8sReport(t, collect(MaxFindingsPerCheck+1, 0)),
 	} {
 		if err := r.Validate(); !errors.Is(err, ErrReport) {
 			t.Errorf("%s: %v", name, err)

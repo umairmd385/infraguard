@@ -34,7 +34,7 @@ const FingerprintVersion = "ig-fp-1"
 
 // Limits of RESOURCE-LIMITS.
 const (
-	MaxFindingsPerCheck = 200
+	MaxFindingsPerCheck = MaxFindings // one check may hold the whole run limit
 	MaxFindings         = 2000
 	maxShort            = 256
 	maxText             = 4 << 10
@@ -100,9 +100,12 @@ type Input struct {
 	State                       State
 	Severity, Confidence        string
 	Title, Impact, Verification string
-	Evidence                    []Evidence
-	Remediation                 Remediation
-	References                  []string
+	// ImpactLines, if set, is the impact as separate lines, each cleaned by
+	// itself so that nothing inside one can start another.
+	ImpactLines []string
+	Evidence    []Evidence
+	Remediation Remediation
+	References  []string
 }
 
 // Fingerprint is SHA-256 over length-prefixed fields (FINDINGS-SCHEMA).
@@ -173,6 +176,13 @@ func New(in Input) (Finding, error) {
 		Verification:       text(in.Verification, maxText),
 		Remediation:        Remediation{General: text(in.Remediation.General, maxText)},
 		Evidence:           slices.Clone(in.Evidence),
+	}
+	if len(in.ImpactLines) > 0 {
+		lines := make([]string, len(in.ImpactLines))
+		for i, s := range in.ImpactLines {
+			lines[i] = clean(s)
+		}
+		f.Impact = cut(strings.Join(lines, "\n"), maxText)
 	}
 	for _, s := range in.Remediation.PlatformSpecific {
 		f.Remediation.PlatformSpecific = append(f.Remediation.PlatformSpecific, text(s, maxText))

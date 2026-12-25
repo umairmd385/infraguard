@@ -41,7 +41,7 @@ infraguard scan host                 # this machine (Linux only)
 infraguard scan k8s aws              # both, and attack paths across them
 ```
 
-It needs `bash` and `python3`, plus `kubectl` or `aws`. It says what it is about to read, prints findings, most severe first, then what was not checked. Low and info findings are only counted unless you add `--all`. `--out DIR` saves JSON, HTML and SARIF reports; `diff`, `report` and `correlate` refuse files in a directory other users can write to (`chmod go-w` fixes it). Without `--out` it keeps no file (it works in a temporary directory that it removes).
+It needs `bash` and `python3`, plus `kubectl` or `aws`. It says what it is about to read, prints findings, then what was not checked. For `k8s` the short view groups by what could happen: reachable from outside, can control the cluster, can take over a node, with one line for each route, subject or workload. Hardening advice and findings in Kubernetes' own namespaces (`kube-system`, `kube-public`, `kube-node-lease`) are counted; they still count toward `--fail-on`. `--all` shows every finding by problem, with its objects and fix. For `aws` and `host`, findings are grouped by problem. `--out DIR` saves JSON, HTML and SARIF reports; `diff`, `report` and `correlate` refuse files in a directory other users can write to (`chmod go-w` fixes it). Without `--out` it keeps no file (it works in a temporary directory that it removes).
 
 For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `INFRAGUARD_AWS_REGIONS=us-east-1,eu-west-1` narrows an AWS scan; the regions left out are listed as not checked. An installed release may not have `scan` yet.
 
