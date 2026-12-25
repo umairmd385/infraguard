@@ -2,7 +2,7 @@
 
 [Getting started](getting-started.md) · [Results](results.md) · [Troubleshooting](troubleshooting.md)
 
-**Checks:** privileged and root workloads, host paths, service account tokens, RBAC grants, network policies, Pod Security Admission labels, IRSA roles, externally routed admin UIs and declared AI ports.
+**Checks:** privileged and root workloads, host paths, service account tokens, RBAC grants and escalation paths, network policies, Pod Security Admission labels, IRSA roles, externally routed admin UIs and declared AI ports.
 
 A script reads the cluster with `kubectl` (`get` and `list` only) and writes a JSON snapshot, which `infraguard` checks offline.
 
@@ -26,6 +26,28 @@ If `run.sh` refuses because the current context has another name, and you are su
 ```bash
 INFRAGUARD_KUBE_CONTEXT=my-context ~/ig-k8s/run.sh
 ```
+
+## Who can gain more than they were given
+
+The `k8s.escalation` check reports bindings that let a subject:
+
+- grant itself roles
+- impersonate users, groups or ServiceAccounts
+- reach the kubelet (`nodes/proxy`)
+- exec into pods
+- create or change workloads
+- mint ServiceAccount tokens
+- approve certificates
+- change admission webhooks
+
+It also shows paths, step by step, from a subject to control of the cluster. In the short view of `scan`:
+
+```
+  CRITICAL  ServiceAccount:ci/deployer  can reach control of the cluster, …
+                                        → can exec into pods in argocd, so as ServiceAccount:argocd/controller
+```
+
+A path shows what the permissions allow, not that it works. Check each step against its bindings, and read the [limits](../reference/LIMITATIONS.md#kubernetes-escalation-k8sescalation). A snapshot from an older collector gives `UNKNOWN`; collect again.
 
 ## What is read
 

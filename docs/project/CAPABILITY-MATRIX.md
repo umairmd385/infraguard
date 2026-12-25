@@ -34,6 +34,10 @@ cannot be recognised and would be disclosed.
 | `repo-secrets` | repository | Sandboxed scanner, no network | none |
 | `aws-*`, `k8s-*`, `docker-daemon`, `host-*` | cloud, kubernetes, host | Reads an exported snapshot file | none |
 
+The `k8s-rbac` module runs `k8s.rbac` (wildcard rules, cluster-admin, reading Secrets) and
+`k8s.escalation` (powers that lead to more permissions, and paths to control of the cluster;
+[limits](../reference/LIMITATIONS.md#kubernetes-escalation-k8sescalation)).
+
 Baseline checks are planned for domains only; address ranges have none yet.
 
 Adding a port or method requires a document change and review.

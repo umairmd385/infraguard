@@ -31,7 +31,7 @@ What the cloud, Kubernetes and host checks read and judge, under [Assessment & P
 - **Snapshot completeness and identity:** every section a module reads must be present; a missing section, or one listed in `metadata.incomplete`, gives `UNKNOWN snapshot_incomplete` instead of `PASS`. `metadata.target` must match the assessed account, cluster or host (`snapshot_target_mismatch`), and is required when one run has several targets (`snapshot_target_unknown`). The collectors set it from the AWS caller identity, `INFRAGUARD_CLUSTER` or `INFRAGUARD_HOST`. Snapshots are not signed, so these fields guard against mistakes, not forgery. An incomplete module still reports findings from the data it did read. `diff` treats an `aws-vpc` or `aws-cloudtrail` finding as indeterminate, not fixed, when the current run read fewer regions, or either report does not say which regions it read. A section with a missing field is incomplete, and a snapshot that does not say it recorded every world-open port leaves `aws.vpc` incomplete; collect again.
 - **Kubernetes workload sources:** running pods and the templates of Deployments, StatefulSets, DaemonSets, CronJobs and Jobs are read. Bare ReplicaSets and custom controllers (such as Argo Rollouts) are seen only through their pods.
 - **Kubernetes exposure, admission and identity:** `k8s.identity` reads IRSA annotations only; EKS Pod Identity associations are not visible from the cluster API. `k8s.admission` reads namespace labels only, not cluster-wide admission defaults or policy engines. `k8s.exposure` recognises admin and database UIs from a short list of service and image names (including `grafana` and `prometheus`), so it misses renamed ones. IngressClassParams are not collected, so an ALB Ingress that declares no scheme is reported with low confidence; redirects set in a controller's own configuration are not seen. A snapshot from an older collector gives `UNKNOWN` for these checks: apply the [ClusterRole](../../internal/infra/k8s_readonly_clusterrole.yaml) again and collect again. An IRSA chain is confirmed only when the collected role trust policy allows the ServiceAccount; the OIDC provider is not matched to the cluster. `k8s-exposed-ai-service` rests on a declared container port alone.
-- **Kubernetes escalation:** `k8s.escalation` (module `k8s-rbac`) reports what a binding's role permits, not proof that it can be done: admission policies and webhooks are not judged, and `resourceNames` limits lower the severity but the names are not checked. `get` on `pods/exec` allows exec only before Kubernetes 1.35, and the cluster version is not collected. A snapshot from an older collector gives `UNKNOWN` for this check; collect again.
+- **Kubernetes escalation:** see [Kubernetes escalation](#kubernetes-escalation-k8sescalation).
 - **Security group findings** show an inbound rule only. A group attached to no network interface is rated low and left out of attack chains; launch templates that would attach it later are not read. Routes, network ACLs, reachability and a listening service are not verified. Prefix lists and non-TCP/UDP protocols are not judged.
 - **SARIF:** results name assets, not files, so their artifact paths are synthetic. The output has not been validated against the SARIF schema or uploaded to GitHub code scanning. For a run that was not successful, `report --format sarif` warns and exits 4; do not upload it as a clean run.
 - **Discovery suggestions:** `discover.sh` only suggests an `init` command. It reads the current kubectl context and the current AWS identity, skips wildcard hosts, and its names must be reviewed before use.
@@ -42,6 +42,34 @@ What the cloud, Kubernetes and host checks read and judge, under [Assessment & P
 - **Scanner safeguards not exercised with real scanners:** the Gitleaks options that ignore repository configuration were checked against its source and fake binaries only. The sandbox canary probes only the no-egress profile, not the egress proxy that active scanners use; for Nuclei the CI end-to-end test is what exercises that. A ledger `subprocess` record cuts a long argument list and keeps the digest of the whole.
 - **What report verification covers:** `report`, `correlate` and `diff` check a report against the audit ledger only when it is inside its run folder; a copy is read and labelled unverified. The ledger is unkeyed, so rewriting the whole folder is not detected (use `anchor`). `report.html` is bound to nothing; regenerate it from `report.json`. Cloud, Kubernetes and host findings carry no evidence items; only the snapshot's SHA-256 is recorded.
 - **Untrusted text in reports:** prompt-injection sanitising covers chokepoint titles and asset names and flags finding keys, but leaves the keys and remediation text as they are.
+
+## Kubernetes escalation (`k8s.escalation`)
+It reports powers a binding gives that lead to more permissions, and paths from a subject to control of the cluster.
+
+**What a finding means**
+- **Permissions, not proof:** a finding or path shows what the permissions allow, not that it works. Admission policies, webhooks and network rules are not judged.
+- **Exec is counted generously:** `get` on `pods/exec` or `pods/attach` counts, although it is enough only before Kubernetes 1.35 and the cluster version is not collected. `patch` or `update` on `pods` counts too, because a pod's image can be changed; admission may block that.
+- **Roles and ClusterRoles are not told apart** for `bind`, `escalate` and write access to RBAC objects, so in rare cases role granting is reported where it cannot be used.
+- **Limited powers:** "limited" means every rule granting the power names `resourceNames`. It lowers the severity one step. The names are not reported or checked, and a limited power gives no path. The short view of `scan` does not mark limited powers.
+- **Workload creation from `update` or `patch` alone** needs a workload that already exists, so such a path may not be usable.
+
+**What is not reported**
+- **`system:` users and groups** are skipped, as in `k8s.rbac`, except the anonymous, unauthenticated, authenticated and ServiceAccount ones.
+- **Subjects with full control:** where a subject has cluster-admin, or wildcard rules that themselves include the power, in the same scope or cluster-wide, that power gets no line of its own. A subject already in control of the cluster gets no path.
+- **Halves of a power on two subjects:** role granting and certificate approval each take two permissions, and a power line needs both on one subject as the binding names it. Role granting split between a ServiceAccount and a group it belongs to (or its `system:serviceaccount:` user name) is only used in paths. If the two together give that account the whole cluster, **the account itself gets no finding at all**, and if nothing else is found `k8s.escalation` passes. Check for this by hand.
+- **Group membership of users** is not known. A user's own bindings are not joined with those of any group, including `system:authenticated`.
+- **Paths are partial:** one shortest path per subject, at most 4 steps. They follow role granting, impersonation, kubelet access, exec, workload creation and token minting. Certificate approval, admission changes, reading Secrets and leaving a container for its node are not followed. Cloud roles attached to accounts are not followed.
+- **Attack-path correlation** (`correlate`, `report`, `scan` with several kinds) ignores these findings.
+
+**Volume and names**
+- **Groups:** a binding to a group of ServiceAccounts gives one path for each account, which can use much of the 2 000-finding limit.
+- **Mixed workloads:** a workload with both finished and running pods lists their ServiceAccounts together, so an exec or kubelet step may name an account that no running pod uses.
+- **Redaction:** in a finding key, a contrived binding name (one containing `:User:`, `:Group:` or `:ServiceAccount:`) can keep a secret-shaped part unredacted.
+
+**Snapshots and `diff`**
+- A snapshot from an older collector gives `UNKNOWN` for this check; collect again. Older InfraGuard builds refuse new snapshots.
+- Two collector fixes show once in `diff` against an older report. A RoleBinding's ServiceAccount subject that names no namespace now gets the binding's, so its findings show as fixed and new. `k8s.rbac` now reports Secrets access only for `get`, `list` or `watch` on `secrets` in the core API group, and **no longer reports rules limited to named Secrets**, so those findings show as fixed.
+- Pod counts now exclude finished pods.
 
 ## Vulnerability check (experimental)
 `active.vuln-check` runs Nuclei v3.11.1 with 13 reviewed templates. It is not independently reviewed.

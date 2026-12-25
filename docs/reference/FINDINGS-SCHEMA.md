@@ -45,6 +45,24 @@ remediation {general, platform_specific[]}, verification, references[],
 stable_key, acceptance {exception_id, not_after, approved_by, reference} (optional)
 ```
 
+## `k8s.escalation` findings
+No report field is new. Stable keys:
+
+| Key | Finding |
+|---|---|
+| `k8s-power-<power>:<binding>:<subject>` | One power a binding gives: `grant`, `impersonate`, `kubelet`, `exec`, `run-workloads`, `mint-tokens`, `approve-certs` or `admission`. In a binding name, the colons around `User`, `Group` or `ServiceAccount` are written `%3A`. |
+| `k8s-escalation-path:<subject>` | A path to control of the cluster. `impact` holds its steps, one per line, so it is not part of the fingerprint. |
+
+Severity of a power: `critical` cluster-wide for `grant`, `impersonate` and `kubelet`, `high`
+cluster-wide for the others, `medium` in one namespace, one step lower when limited by
+`resourceNames`. Paths are `critical` with confidence `medium`.
+
+The snapshot gains `metadata.powers_recorded` and `rbac_bindings[].powers[]` (`power`,
+`limited`). Its `power` values are the permissions themselves, so `bind`, `escalate`,
+`write-bindings`, `write-roles`, `approve` and `sign` appear there instead of `grant` and
+`approve-certs`. Older builds refuse such a snapshot. See
+[LIMITATIONS](LIMITATIONS.md#kubernetes-escalation-k8sescalation).
+
 ## Fingerprint v1
 SHA-256 over the concatenation, each field prefixed by its 4-byte big-endian length, of
 UTF-8: `ig-fp-1`, check ID, asset kind, canonical ASCII asset name, check-defined stable
