@@ -229,7 +229,49 @@ func TestHostFindingsCarryEvidence(t *testing.T) {
 }
 
 func TestSourceItemRefusedIsNil(t *testing.T) {
-	if got := (source{}).item("/x", map[string]string{"password": "a"}); got != nil {
+	if got := (source{}).item("", nil); got != nil {
 		t.Fatalf("%v", got)
 	}
+}
+
+// A key the snapshot does not have is not copied, although the rule read its
+// zero value.
+func TestEvidenceOmitsAbsentFields(t *testing.T) {
+	raw := []byte(`{
+		"s3_buckets": [{"name": "b"}, {"public_policy": true}],
+		"security_groups": [
+			{"ingress_world": true, "ports": [22]},
+			{"id": "sg-2", "ingress_world": true, "port_ranges": null, "all_ports": true, "interfaces": 1, "public_interfaces": 0}
+		],
+		"ec2_instances": [{"imdsv1_enabled": true}],
+		"cloud_trails": [{"name": "t"}, {}]
+	}`)
+	snap, err := ParseAWSSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds := EvaluateAWS("123456789012", awsModules, snap)
+	wantPrefixes(t, finds, "s3-public-access-block-missing", "s3-public-policy", "vpc-open-admin-port",
+		"vpc-open-all-ports", "aws-ec2-imdsv1-enabled", "cloudtrail-validation-disabled", "cloudtrail-not-multiregion")
+	checkEvidence(t, raw, finds)
+	for _, f := range finds {
+		if f.Key == "vpc-open-all-ports:sg-2" && f.Evidence[0].Data["public_interfaces"] != "0" {
+			t.Fatalf("%s: %v", f.Key, f.Evidence[0].Data)
+		}
+	}
+
+	raw = []byte(`{
+		"docker_daemon": {"unencrypted_tcp": true},
+		"containers": [{"name": "a", "privileged": true}, {"docker_socket_mounted": true}],
+		"sysctl": {"kptr_restrict": 0},
+		"ssh": {"permit_root_login": true}
+	}`)
+	host, err := ParseHostSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds = EvaluateHost("h1", []string{"docker-daemon", "host-sysctl", "host-ssh"}, host)
+	wantPrefixes(t, finds, "docker-unencrypted-tcp", "docker-no-new-privs-missing", "docker-socket-mounted",
+		"host-insecure-sysctl", "host-ssh-root-login")
+	checkEvidence(t, raw, finds)
 }

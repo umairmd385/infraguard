@@ -266,24 +266,13 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 			if sg.IngressWorld {
 				first := len(mf)
 				// One item, shared by every finding of the group.
-				fields := map[string]string{"id": sg.ID, "default_vpc": strconv.FormatBool(sg.DefaultVPC), "ingress_world": "true"}
-				// A field the snapshot may lack is copied when set, or when every
-				// group is known to carry it.
-				proven := !snap.unproven["security_groups"]
-				if proven || len(sg.Ports) > 0 {
-					fields["ports"] = joinPorts(sg.Ports)
-				}
-				if proven || len(sg.PortRanges) > 0 {
-					fields["port_ranges"] = joinRanges(sg.PortRanges)
-				}
-				if proven || sg.AllPorts {
-					fields["all_ports"] = strconv.FormatBool(sg.AllPorts)
+				fields := map[string]string{
+					"id": sg.ID, "default_vpc": strconv.FormatBool(sg.DefaultVPC), "ingress_world": "true",
+					"ports": joinPorts(sg.Ports), "port_ranges": joinRanges(sg.PortRanges), "all_ports": strconv.FormatBool(sg.AllPorts),
 				}
 				if sg.Interfaces != nil {
 					fields["interfaces"] = strconv.Itoa(*sg.Interfaces)
-					if sg.PublicInterfaces != 0 {
-						fields["public_interfaces"] = strconv.Itoa(sg.PublicInterfaces)
-					}
+					fields["public_interfaces"] = strconv.Itoa(sg.PublicInterfaces)
 				}
 				ev := snap.src.item(at("/security_groups", i), fields)
 				if sg.AllPorts {
@@ -328,12 +317,8 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		for i, inst := range snap.EC2Instances {
 			if inst.IMDSv1Enabled {
 				sev := "high"
-				fields := map[string]string{"id": inst.ID, "imdsv1_enabled": "true"}
 				if inst.PublicIP {
 					sev = "critical"
-				}
-				if inst.PublicIP || !snap.unproven["ec2_instances"] {
-					fields["public_ip"] = strconv.FormatBool(inst.PublicIP)
 				}
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.vpc", CheckVersion: "1", Key: "aws-ec2-imdsv1-enabled:" + inst.ID, Asset: asset,
@@ -342,7 +327,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Impact: "Any SSRF or open reverse proxy on the instance can steal temporary IAM role credentials via http://169.254.169.254/.",
 					Verification: verification("Check MetadataOptions.HttpTokens on the instance named above.",
 						"Run aws ec2 describe-instances --instance-ids "+inst.ID+" --query 'Reservations[].Instances[].MetadataOptions'.", inst.ID),
-					Evidence: snap.src.item(at("/ec2_instances", i), fields),
+					Evidence: snap.src.item(at("/ec2_instances", i), map[string]string{"id": inst.ID, "imdsv1_enabled": "true", "public_ip": strconv.FormatBool(inst.PublicIP)}),
 					Remediation: findings.Remediation{
 						General:          "Require IMDSv2 session tokens (HttpTokens: required) on every EC2 instance.",
 						PlatformSpecific: command("aws ec2 modify-instance-metadata-options --instance-id "+inst.ID+" --http-tokens required --http-endpoint enabled", inst.ID),
