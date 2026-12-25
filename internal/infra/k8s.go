@@ -105,6 +105,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 	var checks []findings.Check
 	var out []findings.Finding
 	asset := findings.Asset{Kind: "k8s_cluster", Name: cluster}
+	snap.src = snap.src.remembering()
 
 	addCheck := func(id string, present map[string]bool, modFinds []findings.Finding) {
 		sortBySeverity(modFinds)

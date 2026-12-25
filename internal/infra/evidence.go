@@ -19,13 +19,50 @@ type source struct {
 	input string
 	at    time.Time // when the data was collected; zero if unknown
 	doc   any       // the file as decoded, to tell what it has
+	memo  *memo     // nil: nothing is remembered
+}
+
+// memo is the evidence one evaluation has built. Many findings can rest on one
+// item with a long list, which would otherwise be joined, redacted and hashed
+// for each of them.
+type memo struct {
+	items map[string][]builtItem // by pointer
+	lists map[string]string      // by pointer
+}
+
+type builtItem struct {
+	fields map[string]string
+	out    []findings.Evidence
+}
+
+// remembering is s with a new memo, for one evaluation.
+func (s source) remembering() source {
+	s.memo = &memo{items: map[string][]builtItem{}, lists: map[string]string{}}
+	return s
+}
+
+// list is what join makes of the list at pointer.
+func (s source) list(pointer string, join func() string) string {
+	if s.memo == nil {
+		return join()
+	}
+	v, ok := s.memo.lists[pointer]
+	if !ok {
+		v = join()
+		s.memo.lists[pointer] = v
+	}
+	return v
 }
 
 func newSource(raw []byte, meta *SnapshotMetadata) source {
 	sum := sha256.Sum256(raw)
 	s := source{input: hex.EncodeToString(sum[:])}
 	if meta != nil {
-		s.at, _ = time.Parse(time.RFC3339, meta.ExportedAt) // zero on error
+		at, _ := time.Parse(time.RFC3339, meta.ExportedAt) // zero on error
+		// The offset can move it out of the years that JSON can hold.
+		if y := at.UTC().Year(); y >= 0 && y <= 9999 {
+			s.at = at
+		}
 	}
 	_ = json.Unmarshal(raw, &s.doc) // the strict decoder has accepted raw
 	return s
@@ -36,6 +73,19 @@ func newSource(raw []byte, meta *SnapshotMetadata) source {
 // the rule read its zero value. It is nil if the record cannot be captured: the
 // finding is then kept without it.
 func (s source) item(pointer string, fields map[string]string) []findings.Evidence {
+	if s.memo == nil {
+		return s.build(pointer, fields)
+	}
+	built := s.memo.items[pointer]
+	if i := slices.IndexFunc(built, func(b builtItem) bool { return maps.Equal(b.fields, fields) }); i >= 0 {
+		return slices.Clone(built[i].out)
+	}
+	out := s.build(pointer, fields)
+	s.memo.items[pointer] = append(built, builtItem{maps.Clone(fields), out})
+	return slices.Clone(out)
+}
+
+func (s source) build(pointer string, fields map[string]string) []findings.Evidence {
 	data := map[string]string{"input": s.input, "pointer": pointer}
 	target := s.lookup(pointer)
 	for k, v := range fields {
@@ -200,5 +250,20 @@ func (snap K8sSnapshot) binding(i int, fields map[string]string) ref {
 
 // powers is RBAC binding i as the escalation rules read it.
 func (snap K8sSnapshot) powers(i int) ref {
-	return snap.binding(i, map[string]string{"powers": joinPowers(snap.RBACBindings[i].Powers)})
+	return snap.binding(i, map[string]string{"powers": snap.src.list(at("/rbac_bindings", i)+"/powers", func() string {
+		return joinPowers(snap.RBACBindings[i].Powers)
+	})})
+}
+
+// accountNames is the service_account_names of workload i.
+func (snap K8sSnapshot) accountNames(i int) string {
+	return snap.src.list(at("/workloads", i)+"/service_account_names", func() string {
+		return strings.Join(snap.Workloads[i].ServiceAccountNames, ",")
+	})
+}
+
+// LacksEvidence reports a finding whose evidence could not be captured. It is
+// kept, and the run has an internal error.
+func LacksEvidence(found []findings.Finding) bool {
+	return slices.ContainsFunc(found, func(f findings.Finding) bool { return len(f.Evidence) == 0 })
 }

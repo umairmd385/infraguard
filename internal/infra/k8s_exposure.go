@@ -160,7 +160,7 @@ func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			}
 		}
 		for _, arn := range arns {
-			refs := []ref{snap.workload(i, map[string]string{"service_account_names": strings.Join(w.ServiceAccountNames, ",")})}
+			refs := []ref{snap.workload(i, map[string]string{"service_account_names": snap.accountNames(i)})}
 			for _, j := range firstOthers(refs[0], accounts[arn]) {
 				sa := snap.ServiceAccounts[j]
 				refs = append(refs, ref{pointer: at("/service_accounts", j), fields: map[string]string{"namespace": sa.Namespace, "name": sa.Name, "role_arn": sa.RoleARN}})
@@ -216,7 +216,9 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 	uiEvidence := func(namespace, service string, route []ref) []findings.Evidence {
 		if !isAdminUI(service, nil) {
 			i := services[namespace+"/"+service]
-			route = append(slices.Clone(route), ref{pointer: at("/services", i), fields: map[string]string{"namespace": namespace, "name": service, "images": strings.Join(snap.Services[i].Images, ",")}})
+			pointer := at("/services", i)
+			images := snap.src.list(pointer+"/images", func() string { return strings.Join(snap.Services[i].Images, ",") })
+			route = append(slices.Clone(route), ref{pointer: pointer, fields: map[string]string{"namespace": namespace, "name": service, "images": images}})
 		}
 		return snap.src.items(route...)
 	}
@@ -311,12 +313,16 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 
 	routeItem := func(j int, fields map[string]string) ref {
 		r := snap.HTTPRoutes[j]
-		parents := make([]string, len(r.Parents))
-		for i, p := range r.Parents {
-			parents[i] = objectName(p.Namespace, p.Name, p.SectionName, p.Port)
-		}
-		fields["namespace"], fields["name"], fields["parents"] = r.Namespace, r.Name, strings.Join(parents, ",")
-		return ref{pointer: at("/http_routes", j), fields: fields}
+		pointer := at("/http_routes", j)
+		fields["namespace"], fields["name"] = r.Namespace, r.Name
+		fields["parents"] = snap.src.list(pointer+"/parents", func() string {
+			parents := make([]string, len(r.Parents))
+			for i, p := range r.Parents {
+				parents[i] = objectName(p.Namespace, p.Name, p.SectionName, p.Port)
+			}
+			return strings.Join(parents, ",")
+		})
+		return ref{pointer: pointer, fields: fields}
 	}
 	for i, gw := range snap.Gateways {
 		name := gw.Namespace + "/" + gw.Name
@@ -344,7 +350,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			}
 			if attached == 0 || len(lacking) > 0 {
 				on := []ref{{pointer: at("/gateways", i), fields: map[string]string{
-					"namespace": gw.Namespace, "name": gw.Name, "listeners": joinListeners(gw)}}}
+					"namespace": gw.Namespace, "name": gw.Name, "listeners": snap.src.list(at("/gateways", i)+"/listeners", func() string { return joinListeners(gw) })}}}
 				for _, j := range firstOthers(on[0], lacking) {
 					on = append(on, routeItem(j, map[string]string{"https_redirect": "false"}))
 				}

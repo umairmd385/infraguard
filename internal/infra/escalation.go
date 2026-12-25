@@ -855,10 +855,9 @@ func paths(snap K8sSnapshot, g []grant) []path {
 			if i, ok := used[h.to]; ok && (h.said == saidExec || h.said == saidKubelet) {
 				w := snap.Workloads[i]
 				p.on = append(p.on, snap.workload(i, map[string]string{"replicas": strconv.Itoa(w.Replicas),
-					"automount_sa_token": "true", "service_account_names": strings.Join(w.ServiceAccountNames, ",")}))
+					"automount_sa_token": "true", "service_account_names": snap.accountNames(i)}))
 			} else if i, ok := named[h.to]; ok {
-				p.on = append(p.on, snap.workload(i, map[string]string{
-					"service_account_names": strings.Join(snap.Workloads[i].ServiceAccountNames, ",")}))
+				p.on = append(p.on, snap.workload(i, map[string]string{"service_account_names": snap.accountNames(i)}))
 			}
 			if h.steps == 1 {
 				how := why[h.to]
