@@ -260,6 +260,9 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 		complete := recorded && snap.RBACBindings != nil
 		for _, b := range snap.RBACBindings {
 			complete = complete && b.Powers != nil
+			for _, p := range b.Powers {
+				complete = complete && atoms[p.Power] // one it cannot judge
+			}
 		}
 		var escalations []findings.Finding
 		if recorded {

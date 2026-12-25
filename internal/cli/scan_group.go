@@ -240,7 +240,14 @@ const (
 // redaction has eaten those out of the key, the title is read, and only if it
 // says what it grants once.
 func binding(f findings.Finding) (name, subject string, ok bool) {
-	_, rest, _ := strings.Cut(f.Key, ":")
+	rule, rest, _ := strings.Cut(f.Key, ":")
+	// A k8s-power key escapes what in a binding's name would start a subject.
+	unescape := func(name string) string {
+		if strings.HasPrefix(rule, "k8s-power-") {
+			return strings.ReplaceAll(name, "%3A", ":")
+		}
+		return name
+	}
 	redacted := strings.Contains(rest, "[REDACTED]")
 	// Whichever comes first: a user's or group's name may hold the other.
 	if at := personMarker.FindStringIndex(rest); at != nil {
@@ -248,11 +255,11 @@ func binding(f findings.Finding) (name, subject string, ok bool) {
 		if redacted {
 			subject = keySuffix.ReplaceAllString(subject, "")
 		}
-		return rest[:at[0]], subject, true
+		return unescape(rest[:at[0]]), subject, true
 	}
 	if !redacted {
 		if i := strings.LastIndex(rest, ":ServiceAccount:"); i >= 0 {
-			return rest[:i], rest[i+1:], true
+			return unescape(rest[:i]), rest[i+1:], true
 		}
 		return "", "", false
 	}

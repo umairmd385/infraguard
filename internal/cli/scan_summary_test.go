@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -320,5 +321,15 @@ func TestScanRedactedPowerBindings(t *testing.T) {
 		if out := shortView(list...); strings.Contains(out, "PLATFORM") {
 			t.Errorf("%.60q:\n%s", name, out)
 		}
+	}
+}
+
+// A binding name may hold a subject marker; its key escapes it, the view does not.
+func TestScanSummaryShowsAnEscapedBindingName(t *testing.T) {
+	const name = "crb/a:User:b"
+	list := powered(t, [2]string{name, "User:mallory"})
+	lineWith(t, shortView(list...), "User:mallory", "exec into pods", "("+name+")")
+	if got := groupFindings(list)[0].objects; !slices.Equal(got, []string{name + " → User:mallory"}) {
+		t.Errorf("%q", got)
 	}
 }
