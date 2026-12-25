@@ -269,7 +269,10 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			escalations = escalationFindings(asset, snap)
 		}
 		// Under the section's own name, so that metadata.incomplete applies.
-		addCheck("k8s.escalation", map[string]bool{"rbac_bindings": complete}, escalations)
+		// Paths through exec cannot be judged without the workloads.
+		addCheck("k8s.escalation", map[string]bool{
+			"rbac_bindings": complete, "workloads": snap.Workloads != nil,
+		}, escalations)
 	}
 
 	if slices.Contains(modules, "k8s-network") {

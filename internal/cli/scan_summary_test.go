@@ -333,3 +333,95 @@ func TestScanSummaryShowsAnEscapedBindingName(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// routed are the k8s.escalation findings of a user who can reach control of the
+// cluster in two steps.
+func routed(t *testing.T, subject string) []findings.Finding {
+	t.Helper()
+	binding := func(name, subject string, powers ...string) string {
+		var list []string
+		for _, p := range powers {
+			list = append(list, fmt.Sprintf(`{"power":%q}`, p))
+		}
+		return fmt.Sprintf(`{"name":%q,"subject":%q,"system_subject":false,"cluster_admin":false,`+
+			`"wildcard_rules":false,"grants_secrets":false,"powers":[%s]}`, name, subject, strings.Join(list, ","))
+	}
+	s, err := infra.ParseK8sSnapshot([]byte(`{"metadata":{"powers_recorded":true},"workloads":[],"rbac_bindings":[` +
+		strings.Join([]string{
+			binding("rb/ci/m", subject, "mint-tokens"),
+			binding("rb/argocd/m", "ServiceAccount:ci/runner", "mint-tokens"),
+			binding("crb/i", "ServiceAccount:argocd/admin", "impersonate"),
+		}, ",") + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds := infra.EvaluateK8s("c1", []string{"k8s-rbac"}, s)
+	return finds
+}
+
+const (
+	stepOne = "→ can mint tokens in ci, so as ServiceAccount:ci/runner"
+	stepTwo = "→ can mint tokens in argocd, so as ServiceAccount:argocd/admin"
+)
+
+// below is the lines that follow the one holding every part.
+func below(t *testing.T, out string, parts ...string) []string {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	at := slices.Index(lines, lineWith(t, out, parts...))
+	return lines[at+1:]
+}
+
+func TestScanSummaryShowsTheStepsUnderTheSubject(t *testing.T) {
+	list := routed(t, "User:dev")
+	out := shortView(list...)
+	next := below(t, out, "CRITICAL", "User:dev", "can reach control of the cluster", "mint tokens in ci")
+	if strings.TrimSpace(next[0]) != stepOne || strings.TrimSpace(next[1]) != stepTwo {
+		t.Errorf("%s", out)
+	}
+	if strings.Contains(out, "OTHER") || strings.Contains(out, "PLATFORM") {
+		t.Errorf("%s", out)
+	}
+}
+
+func TestScanGroupedViewShowsTheStepsUnderTheSubject(t *testing.T) {
+	var paths []findings.Finding
+	for _, f := range routed(t, "User:dev") {
+		if strings.HasPrefix(f.Key, "k8s-escalation-path:User:") {
+			paths = append(paths, f)
+		}
+	}
+	var b bytes.Buffer
+	printProblems(output.New(&b), "", groupFindings(paths), false, false)
+	next := below(t, b.String(), "          User:dev")
+	if !strings.Contains(b.String(), "Subject can reach control of the cluster") ||
+		strings.TrimSpace(next[0]) != stepOne || strings.TrimSpace(next[1]) != stepTwo {
+		t.Errorf("%s", b.String())
+	}
+}
+
+// A key the redactor or the length limit changed still shows its path, and never
+// as a platform one.
+func TestScanSummaryKeepsAPathWithARedactedOrCutKey(t *testing.T) {
+	for _, subject := range []string{
+		"Group:oidc-auth:admins",
+		"User:" + strings.Repeat("u", 300) + ":ServiceAccount:kube-system/x",
+		"User:x:ServiceAccount:kube-system/x",
+	} {
+		for _, f := range routed(t, subject) {
+			if strings.HasPrefix(f.Key, "k8s-escalation-path:") && platformFinding(f) {
+				t.Errorf("platform: %s", f.Key)
+			}
+		}
+		out := shortView(routed(t, subject)...)
+		if strings.Count(out, stepOne) < 1 || !strings.Contains(out, "CAN CONTROL") || strings.Contains(out, "PLATFORM") ||
+			!strings.Contains(out, subject[:12]) {
+			t.Errorf("%.40q:\n%s", subject, out)
+		}
+		b := bytes.Buffer{}
+		printProblems(output.New(&b), "", groupFindings(routed(t, subject)), true, false)
+		if !strings.Contains(b.String(), stepOne) {
+			t.Errorf("%.40q grouped:\n%s", subject, b.String())
+		}
+	}
+}

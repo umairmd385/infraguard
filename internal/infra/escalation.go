@@ -292,10 +292,297 @@ func (g grant) severity() string {
 	return levels[level]
 }
 
+// maxSteps is the longest path reported.
+const maxSteps = 4
+
+// path is the shortest way from a subject to control of the cluster.
+type path struct {
+	start string
+	steps []string
+}
+
+// reach is a set of ServiceAccounts: those of a namespace (empty: all), or only
+// those of them that a running pod holds the token of.
+type reach struct {
+	used      bool
+	namespace string
+}
+
+// The powers that lead to a ServiceAccount, the one a step names first.
+var stepSaid = []string{"grant itself roles", "reach the kubelet", "exec into pods", "run workloads", "mint tokens"}
+
+// identity is what one name can do, as far as paths go.
+type identity struct {
+	control bool          // of the cluster, already
+	reaches map[reach]int // the index in stepSaid of the power
+}
+
+func (i *identity) add(r reach, said int) {
+	if old, ok := i.reaches[r]; !ok || said < old {
+		i.reaches[r] = said
+	}
+}
+
+// identities is what each subject can do by its own bindings. A power limited by
+// resourceNames gives nothing: the names are unknown.
+func identities(snap K8sSnapshot, g []grant) map[string]*identity {
+	out := map[string]*identity{}
+	of := func(subject string) *identity {
+		if out[subject] == nil {
+			out[subject] = &identity{reaches: map[reach]int{}}
+		}
+		return out[subject]
+	}
+	for _, p := range g {
+		if !p.limited {
+			of(p.subject).give(p.power, p.namespace)
+		}
+	}
+	for _, b := range snap.RBACBindings {
+		if b.SystemSubject && !broadSubject(b.Subject) || bindingNamespace(b.Name) != "" {
+			continue
+		}
+		// Wildcard rules on a harmless resource are not control of anything.
+		unlimited := map[string]bool{}
+		for _, p := range b.Powers {
+			unlimited[p.Power] = unlimited[p.Power] || !p.Limited
+		}
+		if b.ClusterAdmin || b.WildcardRules && (unlimited["run-workloads"] || unlimited["impersonate"] ||
+			unlimited["bind"] && unlimited["write-bindings"] || unlimited["escalate"] && unlimited["write-roles"]) {
+			of(b.Subject).control = true
+		}
+	}
+	return out
+}
+
+// give adds what an unlimited power in a namespace (empty: the cluster) leads to.
+func (i *identity) give(power, namespace string) {
+	switch {
+	case (power == "grant" || power == "impersonate") && namespace == "":
+		i.control = true
+	case power == "grant":
+		i.add(reach{false, namespace}, 0)
+	case power == "kubelet" && namespace == "": // nodes are not namespaced
+		i.add(reach{true, ""}, 1)
+	case power == "exec":
+		i.add(reach{true, namespace}, 2)
+	case power == "run-workloads":
+		i.add(reach{false, namespace}, 3)
+	case power == "mint-tokens":
+		i.add(reach{false, namespace}, 4)
+	}
+}
+
+// accountName is the ServiceAccount a subject names, in either of its forms.
+func accountName(subject string) (namespace, name string, ok bool) {
+	rest, ok := strings.CutPrefix(subject, "ServiceAccount:")
+	separator := "/"
+	if !ok {
+		rest, ok = strings.CutPrefix(subject, "User:system:serviceaccount:")
+		separator = ":"
+	}
+	namespace, name, found := strings.Cut(rest, separator)
+	return namespace, name, ok && found && namespace != "" && name != ""
+}
+
+// halves is each unlimited half of a granting pair, and where it is held.
+func halves(list []grant, into map[string]map[string]bool) {
+	for _, g := range list {
+		switch g.power {
+		case "bind", "escalate", "write-bindings", "write-roles":
+			if !g.limited {
+				if into[g.power] == nil {
+					into[g.power] = map[string]bool{}
+				}
+				into[g.power][g.namespace] = true
+			}
+		}
+	}
+}
+
+// joined is the granting that halves held as different identities make.
+func joined(names []string, held map[string][]grant) *identity {
+	of := map[string]map[string]bool{}
+	for _, name := range names {
+		halves(held[name], of)
+	}
+	out := &identity{reaches: map[reach]int{}}
+	for _, p := range powerPairs[:2] { // the two that make "grant"
+		for _, pair := range [2][2]string{{p.first, p.second}, {p.second, p.first}} {
+			for namespace := range of[pair[0]] {
+				if of[pair[1]][namespace] || of[pair[1]][""] {
+					out.give("grant", namespace)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// paths finds, for every subject that does not control the cluster yet, the
+// shortest way it can come to, through the ServiceAccounts its powers reach.
+func paths(snap K8sSnapshot, g []grant) []path {
+	powers := identities(snap, g)
+	_, own := held(snap)
+
+	accounts := map[string]string{} // name -> namespace
+	used := map[string]bool{}
+	starts := map[string]bool{}
+	for _, b := range snap.RBACBindings {
+		if b.SystemSubject && !broadSubject(b.Subject) {
+			continue
+		}
+		subject := b.Subject
+		if namespace, name, ok := accountName(subject); ok {
+			subject = "ServiceAccount:" + namespace + "/" + name
+			accounts[subject] = namespace
+		}
+		starts[subject] = true
+	}
+	for _, w := range snap.Workloads {
+		for _, name := range w.ServiceAccountNames {
+			account := "ServiceAccount:" + w.Namespace + "/" + name
+			accounts[account] = w.Namespace
+			// Exec needs a pod that runs, and gets its token only if mounted.
+			used[account] = used[account] || w.Replicas > 0 && w.AutomountSAToken
+		}
+	}
+
+	// An account is also every group and name Kubernetes knows it by.
+	members := map[string][]string{} // identity -> accounts
+	for account, namespace := range accounts {
+		name := account[strings.LastIndexByte(account, '/')+1:]
+		names := []string{account, "User:system:serviceaccount:" + namespace + ":" + name,
+			"Group:system:serviceaccounts", "Group:system:serviceaccounts:" + namespace,
+			"Group:system:authenticated"}
+		if both := joined(names, own); both.control || len(both.reaches) > 0 {
+			id := "\x00" + account
+			powers[id] = both
+			names = append(names, id)
+		}
+		for _, id := range names {
+			if powers[id] != nil {
+				members[id] = append(members[id], account)
+			}
+		}
+	}
+
+	// Breadth first backwards from those in control, so that each reach and each
+	// identity is looked at once.
+	type hop struct {
+		to          string
+		said, steps int
+	}
+	better := func(a, b hop) bool { return a.to < b.to || a.to == b.to && a.said < b.said }
+	next := map[string]hop{} // account -> its first step; zero steps in control
+	var frontier []string
+	for id, i := range powers {
+		if !i.control {
+			continue
+		}
+		for _, account := range members[id] {
+			if _, ok := next[account]; !ok {
+				next[account] = hop{}
+				frontier = append(frontier, account)
+			}
+		}
+	}
+	via := map[reach]hop{}
+	done := map[string]bool{}
+	for steps := 1; steps <= maxSteps && len(frontier) > 0; steps++ {
+		slices.Sort(frontier)
+		for _, account := range frontier {
+			for _, r := range []reach{
+				{false, accounts[account]}, {false, ""}, {true, accounts[account]}, {true, ""},
+			} {
+				if _, ok := via[r]; !ok && (!r.used || used[account]) {
+					via[r] = hop{to: account, steps: steps}
+				}
+			}
+		}
+		found := map[string]hop{}
+		for id, i := range powers {
+			if done[id] {
+				continue
+			}
+			var best hop
+			for r, said := range i.reaches {
+				if h, ok := via[r]; ok {
+					h.said = said
+					if best.to == "" || better(h, best) {
+						best = h
+					}
+				}
+			}
+			if best.to == "" {
+				continue
+			}
+			done[id] = true
+			for _, account := range members[id] {
+				if _, ok := next[account]; ok {
+					continue
+				}
+				if h, ok := found[account]; !ok || better(best, h) {
+					found[account] = best
+				}
+			}
+		}
+		frontier = frontier[:0]
+		for account, h := range found {
+			next[account] = h
+			frontier = append(frontier, account)
+		}
+	}
+
+	var out []path
+	for start := range starts {
+		namespace, _, isAccount := accountName(start)
+		if isAccount && systemTag(namespace) != "" {
+			continue
+		}
+		first, ok := next[start], false
+		if isAccount {
+			ok = first.steps > 0
+		} else if i := powers[start]; i != nil && !i.control {
+			for r, said := range i.reaches {
+				if h, found := via[r]; found {
+					h.said = said
+					if !ok || h.steps < first.steps || h.steps == first.steps && better(h, first) {
+						first, ok = h, true
+					}
+				}
+			}
+		}
+		if !ok {
+			continue
+		}
+		p := path{start: start}
+		for h := first; h.steps > 0; h = next[h.to] {
+			p.steps = append(p.steps, "can "+stepSaid[h.said]+" in "+accounts[h.to]+", so as "+h.to)
+		}
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b path) int { return cmp.Compare(a.start, b.start) })
+	return out
+}
+
 // escalationFindings reports the permissions that lead to more permissions.
 func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding {
 	var out []findings.Finding
-	all := slices.DeleteFunc(grants(snap), covered(snap))
+	all := grants(snap)
+	// First, so that the limit on findings keeps them.
+	for _, route := range paths(snap, all) {
+		k8sFinding(&out, "k8s.escalation", asset, findings.Input{
+			Key: "k8s-escalation-path:" + route.start, State: findings.Fail, Severity: "critical", Confidence: "medium",
+			Title:       route.start + " can reach control of the cluster",
+			ImpactLines: route.steps,
+			Verification: "Check each step against the bindings of the subject it starts from and of its ServiceAccount groups, " +
+				"and that the ServiceAccount exists. This is what the permissions allow: admission policies, webhooks and " +
+				"network rules were not judged. Powers limited by resourceNames were not followed, since the names are unknown.",
+			Remediation: findings.Remediation{General: "Break a step: remove the permission it uses, or the powers of the account it reaches."},
+		})
+	}
+	all = slices.DeleteFunc(all, covered(snap))
 	for _, text := range powerTexts {
 		for _, g := range all {
 			if g.power != text.power {
@@ -312,6 +599,9 @@ func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findi
 			check := "Inspect the role referenced by binding " + g.binding + "."
 			if g.with != "" {
 				check = "Inspect the roles referenced by bindings " + g.binding + " and " + g.with + "."
+			}
+			if g.limited {
+				check += " Limited as it is, this power was not followed into escalation paths."
 			}
 			if g.power == "exec" {
 				check += " The permission may be get on pods/exec, which allows exec only before Kubernetes 1.35" +

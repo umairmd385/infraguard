@@ -590,7 +590,14 @@ func printProblem(out *output.Sink, p problem, full, all bool) {
 		shown = shown[:min(len(shown), maxScanObjects)]
 	}
 	for _, o := range shown {
-		out.Line("          %s", o)
+		// Only a path's object has more lines: its steps.
+		name, steps, _ := strings.Cut(o, "\n")
+		out.Line("          %s", name)
+		if steps != "" {
+			for _, s := range strings.Split(steps, "\n") {
+				out.Line("            → %s", s)
+			}
+		}
 	}
 	if n := len(p.objects) - len(shown); n > 0 {
 		out.Line("          +%d more", n)

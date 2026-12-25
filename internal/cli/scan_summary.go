@@ -31,6 +31,7 @@ type summaryLine struct {
 	severity string
 	said     [4][]string // what is true of it, in the order it should read
 	bindings []string
+	steps    []string // of the path to control of the cluster
 }
 
 // all is what was said, in order.
@@ -90,6 +91,10 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			continue
 		}
 		rule, rest, _ := strings.Cut(f.Key, ":")
+		if rule == pathRule {
+			addPath(control, f)
+			continue
+		}
 		if bindingRule(rule) {
 			if !addControl(control, f, rule) {
 				other = append(other, f)
@@ -158,6 +163,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 					severity = ""
 				}
 				out.Line("  %-8s  %s  %s%s", severity, pieces[len(pieces)-1], name, bound)
+				printSteps(out, width, l.steps)
 				continue
 			}
 			// The bindings end the last line.
@@ -171,6 +177,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 					out.Line("  %-8s  %-*s  %s", "", min(width, 60), "", piece)
 				}
 			}
+			printSteps(out, width, l.steps)
 		}
 		if n := len(lines) - len(shown); n > 0 {
 			out.Line("  +%d more", n)
@@ -263,11 +270,32 @@ func addControl(control summaryLines, f findings.Finding, rule string) bool {
 	l := control.add(id, subject, f.Severity, said, order)
 	// Neither redacted text nor a cut key is trusted to say that it is a
 	// service account.
-	l.person = redacted || cutKey(f.Key) || !strings.HasPrefix(subject, "ServiceAccount:")
+	l.person = l.person || redacted || cutKey(f.Key) || !strings.HasPrefix(subject, "ServiceAccount:")
 	if !slices.Contains(l.bindings, bound) {
 		l.bindings = append(l.bindings, bound)
 	}
 	return true
+}
+
+// printSteps prints a path under the line of the subject it starts from.
+func printSteps(out *output.Sink, width int, steps []string) {
+	for _, s := range steps {
+		out.Line("  %-8s  %-*s  → %s", "", min(width, 60), "", s)
+	}
+}
+
+// addPath files an escalation path under its subject.
+func addPath(control summaryLines, f findings.Finding) {
+	subject := pathSubject(f)
+	id := subject
+	// Two redacted or cut subjects may read the same and not be the same.
+	unsure := strings.Contains(f.Key, "[REDACTED]") || cutKey(f.Key)
+	if unsure {
+		id += "\x00" + f.Key
+	}
+	l := control.add(id, subject, f.Severity, "can reach control of the cluster", 2)
+	l.person = l.person || unsure || !strings.HasPrefix(subject, "ServiceAccount:")
+	l.steps = strings.Split(f.Impact, "\n")
 }
 
 // wrap joins what is said into pieces short enough that the sink, which cuts a

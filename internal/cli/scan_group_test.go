@@ -146,7 +146,9 @@ func TestEveryRuleHasATitle(t *testing.T) {
 			"wildcard_rules": true, "grants_secrets": true},
 			{"name": "crb/p", "subject": "User:v", "powers": [{"power": "exec"}, {"power": "run-workloads"},
 			{"power": "mint-tokens"}, {"power": "impersonate"}, {"power": "bind"}, {"power": "write-bindings"},
-			{"power": "kubelet"}, {"power": "approve"}, {"power": "sign"}, {"power": "admission"}]}],
+			{"power": "kubelet"}, {"power": "approve"}, {"power": "sign"}, {"power": "admission"}]},
+			{"name": "rb/a/m", "subject": "User:w", "powers": [{"power": "mint-tokens"}]},
+			{"name": "crb/s", "subject": "ServiceAccount:a/s", "powers": [{"power": "impersonate"}]}],
 		"network_policies": [{"namespace": "a", "policy_count": 0}],
 		"namespaces": [{"name": "a"}, {"name": "p", "pod_security_enforce": "privileged"}],
 		"service_accounts": [{"namespace": "a", "name": "s", "role_arn": "arn:aws:iam::123456789012:role/r"}],
@@ -184,6 +186,7 @@ func TestEveryRuleHasATitle(t *testing.T) {
 		"k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer",
 		"k8s-power-exec", "k8s-power-run-workloads", "k8s-power-mint-tokens", "k8s-power-impersonate",
 		"k8s-power-grant", "k8s-power-kubelet", "k8s-power-approve-certs", "k8s-power-admission",
+		"k8s-escalation-path",
 
 		"docker-unencrypted-tcp", "docker-icc-enabled", "docker-no-new-privs-missing", "docker-socket-mounted",
 		"host-insecure-sysctl", "host-ssh-root-login", "host-ssh-password-auth",

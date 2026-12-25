@@ -43,6 +43,7 @@ var ruleTitles = map[string]string{
 	"k8s-admin-ui-unknown-scheme": "Admin UI may be routed externally",
 	"k8s-cluster-admin-binding":   "Subject is bound to cluster-admin",
 	"k8s-default-allow-namespace": "Namespace has no NetworkPolicy",
+	pathRule:                      "Subject can reach control of the cluster",
 	"k8s-exposed-admin-ui":        "Admin UI is routed externally",
 	"k8s-exposed-ai-service":      "Workload declares an AI service port",
 	"k8s-host-namespace-shared":   "Workload shares host namespaces",
@@ -103,6 +104,9 @@ func groupFindings(list []findings.Finding) []problem {
 		out[i].unnamed = rest == ""
 		var o named
 		switch {
+		case rule == pathRule:
+			// The steps go with the subject, on lines of their own.
+			o.name = pathSubject(f) + "\n" + f.Impact
 		case bindingRule(rule) && strings.Contains(rest, "[REDACTED]"):
 			// The redactor can take part of a binding's name for a
 			// credential. The title still has the binding and the subject.
@@ -199,6 +203,22 @@ var powerSaid = map[string]string{
 	"mint-tokens":   "mint tokens",
 	"approve-certs": "approve certificates",
 	"admission":     "change admission",
+}
+
+// pathRule is the rule of an escalation path, whose key holds its first subject
+// and whose impact holds its steps, one per line.
+const pathRule = "k8s-escalation-path"
+
+const pathTitle = " can reach control of the cluster"
+
+// pathSubject is the subject a path starts from. A key that was redacted or cut
+// does not hold it whole, and the title, which is bounded on its own, is read.
+func pathSubject(f findings.Finding) string {
+	_, subject, _ := strings.Cut(f.Key, ":")
+	if subject == "" || strings.Contains(subject, "[REDACTED]") || cutKey(f.Key) {
+		return strings.TrimSuffix(f.Title, pathTitle)
+	}
+	return subject
 }
 
 func bindingRule(rule string) bool {
