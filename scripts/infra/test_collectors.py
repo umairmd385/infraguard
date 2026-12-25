@@ -589,6 +589,18 @@ class Collectors(unittest.TestCase):
         self.assertTrue(protected(bucket=pab(*keys)))
         self.assertFalse(protected(pab(*keys), FAKE_DENY="account-public-access-block"))
 
+    def test_k8s_finished_pods_are_not_counted(self):
+        def pod(name, phase, sa):
+            return {"metadata": {"name": name, "namespace": "a", "ownerReferences": [{"kind": "Job", "name": "j"}]},
+                    "spec": {"serviceAccountName": sa, "containers": [{"image": "i"}]}, "status": {"phase": phase}}
+        self.fake_kubectl({"pods": [pod("j-1", "Succeeded", "s"), pod("j-2", "Failed", "s")]})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual([(w["name"], w["replicas"], w["service_account_names"]) for w in s["workloads"]],
+                         [("job/j", 0, ["s"])])
+        self.fake_kubectl({"pods": [pod("j-1", "Succeeded", "s"), pod("j-2", "Running", "s"), pod("j-3", "Pending", "s")]})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual([w["replicas"] for w in s["workloads"]], [2])
+
     def test_k8s_controller_templates_are_read(self):
         def meta(name, **kw):
             return dict({"name": name, "namespace": "a"}, **kw)

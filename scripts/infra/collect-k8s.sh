@@ -154,7 +154,9 @@ def add(ns, okind, oname, spec, pods_seen):
 selectable = list(pods)
 for p in pods:
     okind, oname = controller_owner(p)
-    add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), 1)
+    # A finished pod keeps its workload listed, but runs nothing.
+    running = (p.get("status") or {}).get("phase") not in ("Succeeded", "Failed")
+    add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), int(running))
 
 
 RBAC, CERTS = "rbac.authorization.k8s.io", "certificates.k8s.io"

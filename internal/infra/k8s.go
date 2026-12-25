@@ -61,6 +61,8 @@ type K8sSnapshot struct {
 	Services        []k8sService        `json:"services,omitempty"`
 
 	unproven map[string]bool
+	// noReplicas says a workload does not tell whether a pod of it runs.
+	noReplicas bool
 }
 
 // ParseK8sSnapshot strictly decodes an offline Kubernetes snapshot JSON blob.
@@ -78,6 +80,7 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 		return K8sSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, k8sRequired)
+	s.noReplicas = unprovenSections(raw, map[string]string{"workloads": "replicas"})["workloads"]
 	return s, nil
 }
 
@@ -271,7 +274,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 		// Under the section's own name, so that metadata.incomplete applies.
 		// Paths through exec cannot be judged without the workloads.
 		addCheck("k8s.escalation", map[string]bool{
-			"rbac_bindings": complete, "workloads": snap.Workloads != nil,
+			"rbac_bindings": complete, "workloads": snap.Workloads != nil && !snap.noReplicas,
 		}, escalations)
 	}
 

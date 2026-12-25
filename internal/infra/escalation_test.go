@@ -490,7 +490,7 @@ func TestPathKubeletReachesRunningPodsAnywhere(t *testing.T) {
 	s := powersSnapshot(t, []string{"crb/k", saRunner, "kubelet"}, []string{"crb/i", saAdmin, "impersonate"})
 	// kubelet is critical by itself but still needs a pod to reach the goal.
 	wantPaths(t, s, map[string]string{})
-	wantPaths(t, running(t, s, "ops/admin"), map[string]string{saRunner: step("reach the kubelet", saAdmin)})
+	wantPaths(t, running(t, s, "ops/admin"), map[string]string{saRunner: "can reach the kubelet, so as " + saAdmin})
 }
 
 func TestPathDoesNotFollowLimitedPowers(t *testing.T) {
@@ -645,5 +645,110 @@ func TestPathManyBindingsIsQuick(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("took %v", d)
+	}
+}
+
+// Every namespace has a ServiceAccount named default, bound or not.
+func TestPathReachesTheDefaultAccountOfEveryNamespace(t *testing.T) {
+	const fallback = "ServiceAccount:empty/default"
+	s := powersSnapshot(t, []string{"crb/g", "Group:system:serviceaccounts"}, []string{"rb/empty/r", "User:dev", "run-workloads"})
+	s.RBACBindings[0].ClusterAdmin = true
+	wantPaths(t, s, map[string]string{"User:dev": step("run workloads", fallback)})
+
+	// A listed namespace has one too; exec still needs a pod.
+	s = powersSnapshot(t, []string{"crb/g", "Group:system:serviceaccounts"},
+		[]string{"crb/r", "User:dev", "mint-tokens"}, []string{"crb/e", "User:exec", "exec"})
+	s.RBACBindings[0].ClusterAdmin = true
+	listed, err := infra.ParseK8sSnapshot([]byte(`{"namespaces":[{"name":"empty","pod_security_enforce":""}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Namespaces = listed.Namespaces
+	wantPaths(t, s, map[string]string{"User:dev": step("mint tokens", fallback)})
+}
+
+func TestPathFollowsImpersonationInANamespace(t *testing.T) {
+	goal := []string{"crb/i", saAdmin, "impersonate"}
+	wantPaths(t, powersSnapshot(t, []string{"rb/ops/i", "User:dev", "impersonate"}, goal),
+		map[string]string{"User:dev": step("impersonate ServiceAccounts", saAdmin)})
+	wantPaths(t, powersSnapshot(t, []string{"rb/ci/i", "User:dev", "impersonate"}, goal), map[string]string{})
+	wantPaths(t, powersSnapshot(t, []string{"rb/ops/i", "User:dev", "impersonate?"}, goal), map[string]string{})
+}
+
+func TestPathTellsAccountsWithSlashesApart(t *testing.T) {
+	s := powersSnapshot(t, []string{"rb/ci/m", "User:dev", "mint-tokens"}, []string{"rb/ci/x", "ServiceAccount:ci/a/b"},
+		[]string{"crb/i", "User:system:serviceaccount:ci:b", "impersonate"})
+	// The user form is of ci/b, not of ci/a/b.
+	wantPaths(t, s, map[string]string{"User:dev": step("mint tokens", "ServiceAccount:ci/b")})
+	if got := routes(t, s)["ServiceAccount:ci/a/b"]; got != "" {
+		t.Errorf("ci/a/b: %q", got)
+	}
+}
+
+func TestPathVerificationSaysWhatIsNotJudged(t *testing.T) {
+	s := running(t, powersSnapshot(t, []string{"crb/k", saRunner, "kubelet"}, []string{"crb/i", saAdmin, "impersonate"}), "ops/admin")
+	_, _, own := escalation(t, s)
+	for _, f := range own {
+		if !strings.HasPrefix(f.Key, "k8s-escalation-path:") {
+			continue
+		}
+		if f.Impact != "can reach the kubelet, so as "+saAdmin {
+			t.Errorf("impact = %q", f.Impact)
+		}
+		for _, want := range []string{"still running", "cloud roles"} {
+			if !strings.Contains(f.Verification, want) {
+				t.Errorf("no %q in %q", want, f.Verification)
+			}
+		}
+		return
+	}
+	t.Error("no path")
+}
+
+// Without replicas nothing says whether a pod runs.
+func TestEscalationIsIncompleteWithoutReplicas(t *testing.T) {
+	s, err := infra.ParseK8sSnapshot([]byte(`{"metadata":{"powers_recorded":true},"rbac_bindings":[],"workloads":[
+		{"namespace":"a","name":"w","privileged":false,"host_namespace":false,"run_as_non_root":true,"host_path_mounts":false,
+		"automount_sa_token":true,"writable_rootfs":false,"exposed_ai_port":false,"service_account_names":["s"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, _ := infra.EvaluateK8s("c1", []string{"k8s-workloads", "k8s-rbac"}, s)
+	for _, c := range checks {
+		switch c.ID {
+		case "k8s.escalation":
+			if c.State != findings.Unknown || c.Completeness != findings.Partial {
+				t.Errorf("escalation = %s %s", c.State, c.Completeness)
+			}
+		case "k8s.workloads", "k8s.rbac":
+			if c.Completeness != findings.Complete {
+				t.Errorf("%s = %s %s", c.ID, c.State, c.Completeness)
+			}
+		}
+	}
+}
+
+// Every account is in the group of all accounts, however many bindings it has.
+func TestPathLargeSharedGroupIsQuick(t *testing.T) {
+	const n = 10000
+	bindings := [][]string{
+		{"crb/i", "ServiceAccount:n7/admin", "impersonate"},
+		{"crb/w", "ServiceAccount:other/writer", "write-bindings"},
+	}
+	accounts := []string{"n7/admin"}
+	for i := range n {
+		bindings = append(bindings, []string{fmt.Sprintf("rb/n%d/b", i), "Group:system:serviceaccounts", "bind"},
+			[]string{fmt.Sprintf("rb/big/b%d", i), "Group:system:serviceaccounts:big", "bind"})
+		accounts = append(accounts, fmt.Sprintf("big/a%d", i))
+	}
+	s := running(t, powersSnapshot(t, bindings...), accounts...)
+	start := time.Now()
+	got := routes(t, s)["ServiceAccount:other/writer"]
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+	// Its cluster-wide half completes the group's in every namespace.
+	if got != step("grant itself roles", "ServiceAccount:n7/admin") {
+		t.Errorf("writer: %q", got)
 	}
 }

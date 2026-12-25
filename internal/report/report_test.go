@@ -207,6 +207,10 @@ func TestRenderHTMLInjectionContainmentAndCSP(t *testing.T) {
 	}
 	html := buf.String()
 
+	// An impact of several lines, such as a path's steps, keeps them.
+	if !strings.Contains(html, ".impact { white-space: pre-line; }") || !strings.Contains(html, `<span class="impact">`) {
+		t.Fatal("impact lines run together")
+	}
 	if !strings.Contains(html, `http-equiv="Content-Security-Policy"`) || !strings.Contains(html, `default-src 'none'`) {
 		t.Fatalf("missing strict CSP meta header")
 	}

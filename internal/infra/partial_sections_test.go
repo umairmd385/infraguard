@@ -16,7 +16,7 @@ const (
 		"s3_buckets":[{"name":"b","public_access_block":true,"public_policy":false}],
 		"security_groups":[{"id":"sg-1","default_vpc":false,"ingress_world":false,"all_ports":false,"ports":[],"port_ranges":[]}],
 		"cloud_trails":[{"name":"t","multi_region":true,"log_file_validation":true,"is_logging":true}]}`
-	safeK8s = `{"metadata":{"powers_recorded":true},"workloads":[{"namespace":"a","name":"w","privileged":false,"host_namespace":false,"run_as_non_root":true,
+	safeK8s = `{"metadata":{"powers_recorded":true},"workloads":[{"namespace":"a","name":"w","replicas":1,"privileged":false,"host_namespace":false,"run_as_non_root":true,
 		"host_path_mounts":false,"automount_sa_token":false,"writable_rootfs":false,"exposed_ai_port":false,"service_account_names":["s"]}],
 		"rbac_bindings":[{"name":"n","subject":"User:a","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[]}],
 		"network_policies":[{"namespace":"a","policy_count":1}],

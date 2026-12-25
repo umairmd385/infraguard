@@ -170,7 +170,7 @@ func k8sFile(t *testing.T, workloads ...string) string {
 func rootWorkloads(n int) []string {
 	all := make([]string, n)
 	for i := range all {
-		all[i] = fmt.Sprintf(`{"namespace":"shop","name":"w%04d","privileged":false,"host_namespace":false,`+
+		all[i] = fmt.Sprintf(`{"namespace":"shop","name":"w%04d","replicas":1,"privileged":false,"host_namespace":false,`+
 			`"run_as_non_root":false,"host_path_mounts":false,"automount_sa_token":false,"writable_rootfs":false,`+
 			`"exposed_ai_port":false,"service_account_names":[]}`, i)
 	}

@@ -309,7 +309,10 @@ type reach struct {
 }
 
 // The powers that lead to a ServiceAccount, the one a step names first.
-var stepSaid = []string{"grant itself roles", "reach the kubelet", "exec into pods", "run workloads", "mint tokens"}
+var stepSaid = []string{"grant itself roles", "reach the kubelet", "exec into pods", "run workloads", "mint tokens",
+	"impersonate ServiceAccounts"}
+
+const saidKubelet = 1
 
 // identity is what one name can do, as far as paths go.
 type identity struct {
@@ -370,6 +373,8 @@ func (i *identity) give(power, namespace string) {
 		i.add(reach{false, namespace}, 3)
 	case power == "mint-tokens":
 		i.add(reach{false, namespace}, 4)
+	case power == "impersonate": // a RoleBinding's is of ServiceAccounts only
+		i.add(reach{false, namespace}, 5)
 	}
 }
 
@@ -385,38 +390,87 @@ func accountName(subject string) (namespace, name string, ok bool) {
 	return namespace, name, ok && found && namespace != "" && name != ""
 }
 
-// halves is each unlimited half of a granting pair, and where it is held.
-func halves(list []grant, into map[string]map[string]bool) {
-	for _, g := range list {
-		switch g.power {
-		case "bind", "escalate", "write-bindings", "write-roles":
-			if !g.limited {
-				if into[g.power] == nil {
-					into[g.power] = map[string]bool{}
-				}
-				into[g.power][g.namespace] = true
-			}
-		}
-	}
-}
+// halfSet is the unlimited halves of granting pairs: half -> namespaces.
+type halfSet map[string]map[string]bool
 
-// joined is the granting that halves held as different identities make.
-func joined(names []string, held map[string][]grant) *identity {
-	of := map[string]map[string]bool{}
+// halvesOf is what the subjects of these names hold together.
+func halvesOf(held map[string][]grant, names ...string) halfSet {
+	out := halfSet{}
 	for _, name := range names {
-		halves(held[name], of)
-	}
-	out := &identity{reaches: map[reach]int{}}
-	for _, p := range powerPairs[:2] { // the two that make "grant"
-		for _, pair := range [2][2]string{{p.first, p.second}, {p.second, p.first}} {
-			for namespace := range of[pair[0]] {
-				if of[pair[1]][namespace] || of[pair[1]][""] {
-					out.give("grant", namespace)
+		for _, g := range held[name] {
+			switch g.power {
+			case "bind", "escalate", "write-bindings", "write-roles":
+				if !g.limited {
+					if out[g.power] == nil {
+						out[g.power] = map[string]bool{}
+					}
+					out[g.power][g.namespace] = true
 				}
 			}
 		}
 	}
 	return out
+}
+
+// joiner makes the identities for granting that takes halves held under
+// different names. A large group is one set of halves for all its members, so
+// each account costs only what it and its namespace's group hold.
+type joiner struct {
+	powers  map[string]*identity
+	members map[string][]string
+	wide    map[[2]string]string // set, half -> identity of its namespaces
+}
+
+// everywhere is the identity of those whose own half is cluster-wide: they can
+// grant wherever the set holds the other half.
+func (j *joiner) everywhere(set string, of halfSet, half string) string {
+	key := [2]string{set, half}
+	id, ok := j.wide[key]
+	if !ok {
+		out := &identity{reaches: map[reach]int{}}
+		for namespace := range of[half] {
+			out.give("grant", namespace)
+		}
+		if out.control || len(out.reaches) > 0 {
+			id = "\x00" + set + "\x00" + half
+			j.powers[id] = out
+		}
+		j.wide[key] = id
+	}
+	return id
+}
+
+// join pairs each half in lowest with the other in any of the sets, the first of
+// which is lowest itself. It returns the identities that hold the result, and
+// reads only lowest, so that the larger sets are not walked again.
+func (j *joiner) join(name string, lowest halfSet, names []string, sets []halfSet) []string {
+	out := &identity{reaches: map[reach]int{}}
+	var ids []string
+	holds := func(half, namespace string) bool {
+		return lowest[half][namespace] || slices.ContainsFunc(sets, func(s halfSet) bool { return s[half][namespace] })
+	}
+	for _, p := range powerPairs[:2] { // the two that make "grant"
+		for _, pair := range [2][2]string{{p.first, p.second}, {p.second, p.first}} {
+			for namespace := range lowest[pair[0]] {
+				if holds(pair[1], "") || namespace != "" && holds(pair[1], namespace) {
+					out.give("grant", namespace)
+				}
+			}
+			if lowest[pair[0]][""] {
+				for i, set := range sets {
+					if id := j.everywhere(names[i], set, pair[1]); id != "" {
+						ids = append(ids, id)
+					}
+				}
+			}
+		}
+	}
+	if out.control || len(out.reaches) > 0 {
+		id := "\x00" + name
+		j.powers[id] = out
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // paths finds, for every subject that does not control the cluster yet, the
@@ -439,6 +493,18 @@ func paths(snap K8sSnapshot, g []grant) []path {
 		}
 		starts[subject] = true
 	}
+	// Every namespace has a ServiceAccount named default, bound or not.
+	fallback := func(namespace string) {
+		if namespace != "" {
+			accounts["ServiceAccount:"+namespace+"/default"] = namespace
+		}
+	}
+	for _, ns := range snap.Namespaces {
+		fallback(ns.Name)
+	}
+	for _, b := range snap.RBACBindings {
+		fallback(bindingNamespace(b.Name))
+	}
 	for _, w := range snap.Workloads {
 		for _, name := range w.ServiceAccountNames {
 			account := "ServiceAccount:" + w.Namespace + "/" + name
@@ -450,17 +516,31 @@ func paths(snap K8sSnapshot, g []grant) []path {
 
 	// An account is also every group and name Kubernetes knows it by.
 	members := map[string][]string{} // identity -> accounts
+	join := &joiner{powers: powers, members: members, wide: map[[2]string]string{}}
+	const all, authenticated = "Group:system:serviceaccounts", "Group:system:authenticated"
+	shared := halvesOf(own, all, authenticated)
+	sharedIDs := join.join("all", shared, nil, nil)
+	type namespaceHalves struct {
+		halves halfSet
+		ids    []string
+	}
+	namespaces := map[string]namespaceHalves{}
 	for account, namespace := range accounts {
-		name := account[strings.LastIndexByte(account, '/')+1:]
-		names := []string{account, "User:system:serviceaccount:" + namespace + ":" + name,
-			"Group:system:serviceaccounts", "Group:system:serviceaccounts:" + namespace,
-			"Group:system:authenticated"}
-		if both := joined(names, own); both.control || len(both.reaches) > 0 {
-			id := "\x00" + account
-			powers[id] = both
-			names = append(names, id)
+		group := all + ":" + namespace
+		of, ok := namespaces[namespace]
+		if !ok {
+			of.halves = halvesOf(own, group)
+			of.ids = join.join(group, of.halves, []string{"all"}, []halfSet{shared})
+			namespaces[namespace] = of
 		}
-		for _, id := range names {
+		_, name, _ := accountName(account)
+		user := "User:system:serviceaccount:" + namespace + ":" + name
+		ids := []string{account, user, all, authenticated, group}
+		ids = append(ids, sharedIDs...)
+		ids = append(ids, of.ids...)
+		ids = append(ids, join.join(account, halvesOf(own, account, user),
+			[]string{group, "all"}, []halfSet{of.halves, shared})...)
+		for _, id := range ids {
 			if powers[id] != nil {
 				members[id] = append(members[id], account)
 			}
@@ -558,7 +638,11 @@ func paths(snap K8sSnapshot, g []grant) []path {
 		}
 		p := path{start: start}
 		for h := first; h.steps > 0; h = next[h.to] {
-			p.steps = append(p.steps, "can "+stepSaid[h.said]+" in "+accounts[h.to]+", so as "+h.to)
+			where := " in " + accounts[h.to]
+			if h.said == saidKubelet {
+				where = "" // nodes are in no namespace
+			}
+			p.steps = append(p.steps, "can "+stepSaid[h.said]+where+", so as "+h.to)
 		}
 		out = append(out, p)
 	}
@@ -577,8 +661,10 @@ func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findi
 			Title:       route.start + " can reach control of the cluster",
 			ImpactLines: route.steps,
 			Verification: "Check each step against the bindings of the subject it starts from and of its ServiceAccount groups, " +
-				"and that the ServiceAccount exists. This is what the permissions allow: admission policies, webhooks and " +
-				"network rules were not judged. Powers limited by resourceNames were not followed, since the names are unknown.",
+				"that the ServiceAccount exists, and for exec or kubelet steps that a pod using it is still running. " +
+				"This is what the permissions allow: admission policies, webhooks and network rules were not judged, " +
+				"and cloud roles attached to accounts are not followed. " +
+				"Powers limited by resourceNames were not followed, since the names are unknown.",
 			Remediation: findings.Remediation{General: "Break a step: remove the permission it uses, or the powers of the account it reaches."},
 		})
 	}
