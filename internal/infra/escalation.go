@@ -870,7 +870,9 @@ func paths(snap K8sSnapshot, g []grant) []path {
 				case whyWildcard:
 					goal.fields["wildcard_rules"] = "true"
 				}
-				p.on = append(p.on, goal, snap.powers(how.on[1]))
+				half := snap.powers(how.on[1])
+				goal.keep, half.keep = true, true
+				p.on = append(p.on, goal, half)
 			}
 		}
 		out = append(out, p)

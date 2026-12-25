@@ -56,10 +56,10 @@ func checkEvidence(t *testing.T, raw []byte, list []findings.Finding) {
 						t.Errorf("%s: count %q with %d items", f.Key, got, len(f.Evidence))
 					}
 					continue
-				case k == "annotation.nginx":
+				case k == "annotation.nginx" || k == "annotation.alb":
 					obj, _ := at.(map[string]any)
 					obj, _ = obj["annotations"].(map[string]any)
-					v = strconv.FormatBool(hasAnnotationKey(obj, "nginx.ingress.kubernetes.io/"))
+					v = strconv.FormatBool(hasAnnotationKey(obj, strings.TrimPrefix(k, "annotation.")+".ingress.kubernetes.io/"))
 				case k == "value":
 					v = at
 				default:
@@ -539,8 +539,10 @@ func TestEscalationPathEvidenceIsBounded(t *testing.T) {
 		`],"rbac_bindings":[` + strings.Join(list, ",") + `]}`
 	const dev = "k8s-escalation-path:User:dev"
 	finds, got := k8sEvidence(t, raw)
-	if len(got[dev]) != 8 || dataOf(finds, dev, 0)["count"] != "9" {
-		t.Errorf("%v, first %v", got[dev], dataOf(finds, dev, 0))
+	wantPointers(t, got, dev, "/rbac_bindings/0", "/workloads/0", "/rbac_bindings/1", "/workloads/1",
+		"/rbac_bindings/2", "/workloads/2", "/rbac_bindings/3", "/rbac_bindings/4") // the goal stays
+	if d := dataOf(finds, dev, 0); d["count"] != "9" {
+		t.Errorf("first %v", d)
 	}
 }
 
@@ -576,4 +578,29 @@ func TestExposureEvidenceOmitsAbsentFields(t *testing.T) {
 	wantPointers(t, got, "k8s-plain-http-gateway:e/g:h", "/gateways/0")
 	wantPointers(t, got, "k8s-exposed-admin-ui:httproute:e/r:e/grafana", "/http_routes/0") // its gateway is not listed
 	wantPointers(t, got, "k8s-open-loadbalancer:e/s", "/services/0")
+}
+
+// Annotations alone can make an Ingress an ALB one, whatever its class.
+func TestIngressEvidenceShowsWhyItIsALB(t *testing.T) {
+	for _, annotation := range []string{"listen-ports", "target-type"} {
+		finds, _ := k8sEvidence(t, `{"ingresses":[{"namespace":"e","name":"i","class":"corp-lb","tls":false,
+			"annotations":{"alb.ingress.kubernetes.io/`+annotation+`":"[{\"HTTP\":80}]"},"backends":["grafana"]}]}`)
+		for _, key := range []string{"k8s-admin-ui-unknown-scheme:ingress:e/i:e/grafana", "k8s-plain-http-ingress:e/i"} {
+			if d := dataOf(finds, key, 0); d["class"] != "corp-lb" || d["annotation.alb"] != "true" {
+				t.Errorf("%s: %s: %v", annotation, key, d)
+			}
+		}
+	}
+}
+
+func TestIRSAEvidenceCountsEachAccountOnce(t *testing.T) {
+	names := strings.Repeat(`"a",`, 9) + `"b"`
+	finds, got := k8sEvidence(t, `{"workloads":[{"namespace":"e","name":"w","run_as_non_root":true,"service_account_names":[`+names+`]}],
+		"service_accounts":[{"namespace":"e","name":"a","role_arn":"arn:aws:iam::123456789012:role/app"},
+		{"namespace":"e","name":"b","role_arn":"arn:aws:iam::123456789012:role/app"}]}`)
+	const key = "k8s-irsa-role:arn:aws:iam::123456789012:role/app:e/w"
+	wantPointers(t, got, key, "/workloads/0", "/service_accounts/0", "/service_accounts/1")
+	if d := dataOf(finds, key, 0); d["count"] != "" {
+		t.Errorf("%v", d)
+	}
 }

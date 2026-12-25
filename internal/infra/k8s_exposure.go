@@ -144,7 +144,7 @@ func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 		// Replicas may use several service accounts, two of them with one role.
 		var arns []string
 		subjects := map[string][]string{}
-		accounts := map[string][]int{}
+		accounts, listed := map[string][]int{}, map[int]bool{}
 		for _, sa := range w.ServiceAccountNames {
 			j, ok := roles[w.Namespace+"/"+sa]
 			if !ok {
@@ -155,14 +155,15 @@ func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 				arns = append(arns, arn)
 			}
 			subjects[arn] = append(subjects[arn], "system:serviceaccount:"+w.Namespace+":"+sa)
-			accounts[arn] = append(accounts[arn], j)
+			if !listed[j] {
+				accounts[arn], listed[j] = append(accounts[arn], j), true
+			}
 		}
 		for _, arn := range arns {
 			refs := []ref{snap.workload(i, map[string]string{"service_account_names": strings.Join(w.ServiceAccountNames, ",")})}
 			for _, j := range firstOthers(refs[0], accounts[arn]) {
 				sa := snap.ServiceAccounts[j]
-				refs = append(refs, ref{at("/service_accounts", j),
-					map[string]string{"namespace": sa.Namespace, "name": sa.Name, "role_arn": sa.RoleARN}})
+				refs = append(refs, ref{pointer: at("/service_accounts", j), fields: map[string]string{"namespace": sa.Namespace, "name": sa.Name, "role_arn": sa.RoleARN}})
 			}
 			// The ARN comes first so that truncation of a long key cannot cut it.
 			n := len(out)
@@ -215,8 +216,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 	uiEvidence := func(namespace, service string, route []ref) []findings.Evidence {
 		if !isAdminUI(service, nil) {
 			i := services[namespace+"/"+service]
-			route = append(slices.Clone(route), ref{at("/services", i),
-				map[string]string{"namespace": namespace, "name": service, "images": strings.Join(snap.Services[i].Images, ",")}})
+			route = append(slices.Clone(route), ref{pointer: at("/services", i), fields: map[string]string{"namespace": namespace, "name": service, "images": strings.Join(snap.Services[i].Images, ",")}})
 		}
 		return snap.src.items(route...)
 	}
@@ -283,16 +283,19 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 		group := in.Annotations[albPrefix+"group.name"]
 		if servesPlainHTTP(in) && !(isALB(in) && groupRedirect[group]) {
 			plain("k8s-plain-http-ingress:"+name, "Ingress "+name+" serves plain HTTP without a redirect", in.Namespace, "ingress",
-				ref{at("/ingresses", i), plainHTTPFields(in)})
+				ref{pointer: at("/ingresses", i), fields: plainHTTPFields(in)})
 		}
 		scheme := in.Annotations[albPrefix+"scheme"]
-		on := []ref{{at("/ingresses", i), annotated(map[string]string{
+		on := []ref{{pointer: at("/ingresses", i), fields: annotated(map[string]string{
 			"namespace": in.Namespace, "name": in.Name, "class": in.Class, "backends": strings.Join(in.Backends, ","),
 		}, in.Annotations, "kubernetes.io/ingress.class", albPrefix+"group.name", albPrefix+"scheme")}}
+		if hasAnnotationPrefix(in.Annotations, albPrefix) {
+			on[0].fields["annotation.alb"] = "true"
+		}
 		if s := groupScheme[group]; s != "" && s != scheme {
 			scheme = s
 			member := snap.Ingresses[schemeFrom[group]]
-			on = append(on, ref{at("/ingresses", schemeFrom[group]), annotated(map[string]string{
+			on = append(on, ref{pointer: at("/ingresses", schemeFrom[group]), fields: annotated(map[string]string{
 				"namespace": member.Namespace, "name": member.Name,
 			}, member.Annotations, albPrefix+"group.name", albPrefix+"scheme")})
 		}
@@ -313,7 +316,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			parents[i] = objectName(p.Namespace, p.Name, p.SectionName, p.Port)
 		}
 		fields["namespace"], fields["name"], fields["parents"] = r.Namespace, r.Name, strings.Join(parents, ",")
-		return ref{at("/http_routes", j), fields}
+		return ref{pointer: at("/http_routes", j), fields: fields}
 	}
 	for i, gw := range snap.Gateways {
 		name := gw.Namespace + "/" + gw.Name
@@ -340,7 +343,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 				}
 			}
 			if attached == 0 || len(lacking) > 0 {
-				on := []ref{{at("/gateways", i), map[string]string{
+				on := []ref{{pointer: at("/gateways", i), fields: map[string]string{
 					"namespace": gw.Namespace, "name": gw.Name, "listeners": joinListeners(gw)}}}
 				for _, j := range firstOthers(on[0], lacking) {
 					on = append(on, routeItem(j, map[string]string{"https_redirect": "false"}))
@@ -371,7 +374,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			external = true
 			if i, ok := gateways[ns+"/"+p.Name]; ok && on == nil {
 				gw := snap.Gateways[i]
-				on = []ref{{at("/gateways", i), annotated(map[string]string{
+				on = []ref{{pointer: at("/gateways", i), fields: annotated(map[string]string{
 					"namespace": gw.Namespace, "name": gw.Name, "class": gw.Class,
 				}, gw.Annotations, internalAnnotations...)}}
 			}
@@ -393,7 +396,7 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			continue
 		}
 		name := s.Namespace + "/" + s.Name
-		on := ref{at("/services", i), annotated(annotated(map[string]string{
+		on := ref{pointer: at("/services", i), fields: annotated(annotated(map[string]string{
 			"namespace": s.Namespace, "name": s.Name, "type": s.Type, "load_balancer_class": s.LoadBalancerClass,
 			"source_ranges": strings.Join(s.SourceRanges, ","),
 		}, s.Annotations, internalAnnotations...), s.Annotations, awsLB+"type", sourceRangesAnnotation)}
@@ -486,6 +489,9 @@ func plainHTTPFields(in k8sIngress) map[string]string {
 		"traefik.ingress.kubernetes.io/router.entrypoints", albPrefix+"actions.ssl-redirect", albPrefix+"certificate-arn",
 		albPrefix+"group.name", albPrefix+"listen-ports", albPrefix+"scheme", albPrefix+"ssl-redirect",
 		nginxPrefix+"force-ssl-redirect", nginxPrefix+"ssl-redirect")
+	if hasAnnotationPrefix(in.Annotations, albPrefix) {
+		fields["annotation.alb"] = "true"
+	}
 	if hasAnnotationPrefix(in.Annotations, nginxPrefix) {
 		fields["annotation.nginx"] = "true"
 	}

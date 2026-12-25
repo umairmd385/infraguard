@@ -54,26 +54,33 @@ func (s source) item(pointer string, fields map[string]string) []findings.Eviden
 type ref struct {
 	pointer string
 	fields  map[string]string
+	keep    bool // it is shown even where not all fit
 }
 
 // maxItems is the most evidence a finding may carry.
 const maxItems = 8
 
-// items is the evidence for refs, one item per pointer. Past maxItems the first
-// carries the count of them all.
+// items is the evidence for refs, one item per pointer. Where more than maxItems
+// apply, the last that need not be kept are left out and the first carries the
+// count of them all.
 func (s source) items(refs ...ref) []findings.Evidence {
 	var list []ref
 	for _, r := range refs {
 		i := slices.IndexFunc(list, func(have ref) bool { return have.pointer == r.pointer })
 		if i < 0 {
 			i = len(list)
-			list = append(list, ref{r.pointer, map[string]string{}})
+			list = append(list, ref{pointer: r.pointer, fields: map[string]string{}})
 		}
 		maps.Copy(list[i].fields, r.fields)
+		list[i].keep = list[i].keep || r.keep
 	}
-	if len(list) > maxItems {
-		list[0].fields["count"] = strconv.Itoa(len(list))
-		list = list[:maxItems]
+	if total := len(list); total > maxItems {
+		for i := total - 1; i > 0 && len(list) > maxItems; i-- {
+			if !list[i].keep {
+				list = slices.Delete(list, i, i+1)
+			}
+		}
+		list[0].fields["count"] = strconv.Itoa(total)
 	}
 	var out []findings.Evidence
 	for _, r := range list {
@@ -103,11 +110,11 @@ func (s source) lookup(pointer string) any {
 	return v
 }
 
-// has reports whether field k of the item at target comes from the file. count
-// and annotation.nginx are derived from it rather than copied.
+// has reports whether field k of the item at target comes from the file. count,
+// annotation.alb and annotation.nginx are derived from it rather than copied.
 func has(target any, k string) bool {
 	switch k {
-	case "count", "annotation.nginx":
+	case "count", "annotation.alb", "annotation.nginx":
 		return true
 	case "value":
 		return target != nil
@@ -180,7 +187,7 @@ func annotated(fields, annotations map[string]string, names ...string) map[strin
 func (snap K8sSnapshot) workload(i int, fields map[string]string) ref {
 	w := snap.Workloads[i]
 	fields["namespace"], fields["name"] = w.Namespace, w.Name
-	return ref{at("/workloads", i), fields}
+	return ref{pointer: at("/workloads", i), fields: fields}
 }
 
 // binding is RBAC binding i, with the fields a rule read beside its subject.
@@ -188,7 +195,7 @@ func (snap K8sSnapshot) binding(i int, fields map[string]string) ref {
 	b := snap.RBACBindings[i]
 	fields["name"], fields["subject"] = b.Name, b.Subject
 	fields["system_subject"] = strconv.FormatBool(b.SystemSubject)
-	return ref{at("/rbac_bindings", i), fields}
+	return ref{pointer: at("/rbac_bindings", i), fields: fields}
 }
 
 // powers is RBAC binding i as the escalation rules read it.

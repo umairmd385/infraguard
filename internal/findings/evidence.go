@@ -56,9 +56,9 @@ var evidenceFields = map[string][]string{
 		// Docker and host
 		"unencrypted_tcp", "icc_enabled", "no_new_privileges", "docker_socket_mounted",
 		"kptr_restrict", "suid_dumpable", "permit_root_login", "password_authentication",
-		// Annotations, only those a rule reads; annotation.nginx says that
-		// some nginx annotation is present.
-		"annotation.nginx",
+		// Annotations, only those a rule reads; annotation.alb and
+		// annotation.nginx say that some annotation of theirs is present.
+		"annotation.alb", "annotation.nginx",
 		"annotation.kubernetes.io/ingress.allow-http",
 		"annotation.kubernetes.io/ingress.class",
 		"annotation.traefik.ingress.kubernetes.io/router.entrypoints",
