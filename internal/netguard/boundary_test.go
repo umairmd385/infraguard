@@ -13,7 +13,8 @@ import (
 )
 
 // ADR-0002: only netguard reaches the network. A development safeguard, not a
-// sandbox; dependencies are reviewed separately.
+// sandbox; dependencies are reviewed separately. ADR-0015: internal/collect may
+// also import os/exec, to run the built-in collectors for `scan`.
 func TestOnlyNetguardImportsNetworking(t *testing.T) {
 	refused := []string{"net", "net/http", "crypto/tls", "os/exec", "github.com/miekg/dns"}
 	calls := []string{"Socket", "Socketpair", "Connect", "Bind", "Sendto", "Sendmsg"}
@@ -33,7 +34,7 @@ func TestOnlyNetguardImportsNetworking(t *testing.T) {
 		}
 		checked++
 		for _, imp := range file.Imports {
-			if name, _ := strconv.Unquote(imp.Path.Value); slices.Contains(refused, name) {
+			if name, _ := strconv.Unquote(imp.Path.Value); slices.Contains(refused, name) && !(name == "os/exec" && filepath.ToSlash(filepath.Dir(path)) == "../../internal/collect") {
 				t.Errorf("%s imports %s", path, name)
 			}
 		}

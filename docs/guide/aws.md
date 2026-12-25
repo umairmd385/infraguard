@@ -31,7 +31,7 @@ Every enabled region is read. If one cannot be reached or is denied, the run is 
 INFRAGUARD_AWS_REGIONS=us-east-1,eu-west-1 ~/ig-aws/run.sh
 ```
 
-Regions you leave out are not checked, and the report does not warn about them. `diff` shows their earlier findings as indeterminate, not fixed.
+Regions you leave out are not checked; the run and the report name them. `diff` shows their earlier findings as indeterminate, not fixed.
 
 ## Limits
 

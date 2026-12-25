@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -130,6 +131,10 @@ func runInit(f initFlags, env Env, out, diag *output.Sink) int {
 	}
 	if err != nil {
 		diag.Line("init: %s", err)
+		if dir := unsafeFolder(err.Error(), o.Dir); dir != "" {
+			diag.Line("the folder is: %s", dir)
+			diag.Line("if it is yours, run: chmod go-w '%s'", strings.ReplaceAll(dir, "'", `'\''`))
+		}
 		switch {
 		case errors.Is(err, bootstrap.ErrInput):
 			return ExitInvalid
@@ -215,4 +220,21 @@ func perProjectDir(env Env, project string) string {
 	}
 	sum := sha256.Sum256([]byte(project))
 	return filepath.Join(home, "infraguard-workspaces", fmt.Sprintf("%s-%x", bootstrap.ProjectName(project), sum[:3]))
+}
+
+var unsafeLevel = regexp.MustCompile(`\(level (\d+) below /\)`)
+
+// unsafeFolder turns "level N below /" in a refusal about path into the folder
+// it means, or "" when the refusal names none.
+func unsafeFolder(refusal, path string) string {
+	m := unsafeLevel.FindStringSubmatch(refusal)
+	if m == nil || !filepath.IsAbs(path) {
+		return ""
+	}
+	level, err := strconv.Atoi(m[1])
+	parts := strings.Split(strings.Trim(filepath.Clean(path), "/"), "/")
+	if err != nil || level > len(parts) {
+		return ""
+	}
+	return "/" + strings.Join(parts[:level], "/")
 }

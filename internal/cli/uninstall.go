@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/umairmd385/infraguard/internal/output"
 )
@@ -67,6 +68,7 @@ func uninstall(env Env, out, diag *output.Sink) int {
 	}
 	out.Line("removed %s", path)
 	if home, ok := env.LookupEnv("HOME"); ok && filepath.IsAbs(home) {
+		removeCompletions(home, out)
 		for _, dir := range []string{"infraguard-workspace", "infraguard-workspaces", ".config/infraguard", "infraguard-config"} {
 			p := filepath.Join(home, dir)
 			if _, err := os.Lstat(p); err == nil {
@@ -76,4 +78,26 @@ func uninstall(env Env, out, diag *output.Sink) int {
 	}
 	out.Line("Workspaces hold reports and audit logs. Delete them yourself if you no longer need them, including any made with --dir.")
 	return ExitOK
+}
+
+// removeCompletions deletes the completion files that hold our own script, in
+// the two places the installer writes them.
+func removeCompletions(home string, out *output.Sink) {
+	for shell, name := range map[string]string{
+		"bash": ".local/share/bash-completion/completions/infraguard",
+		"fish": ".config/fish/completions/infraguard.fish",
+	} {
+		p := filepath.Join(home, name)
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<16 {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || !strings.HasPrefix(string(data), "# "+shell+" completion for infraguard\n") {
+			continue
+		}
+		if os.Remove(p) == nil {
+			out.Line("removed %s", p)
+		}
+	}
 }

@@ -9,6 +9,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | Command | What it does | Group |
 |---|---|---|
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
+| [`scan`](#scan) | Check a cluster, AWS account or host, with no configuration. | Start here |
 | [`discover-script`](#discover-script) | Print a script that suggests your init command. | Start here |
 | [`doctor`](#doctor) | Check that this machine can run InfraGuard. | Start here |
 | [`validate`](#validate) | Check that a configuration and its approval are accepted. | Run a check |
@@ -62,6 +63,34 @@ infraguard init
 infraguard init --domain example.com,api.example.com
 infraguard init --cluster prod --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 30
 infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-document ticket.pdf --approved-by 'A. Lead' --reference CHG-1 --valid-days 7
+```
+
+## `scan`
+
+**Check a cluster, AWS account or host, with no configuration.**
+
+Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, most severe first, then what was not checked. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind. For k8s without --context it also asks kubectl for the current context, which --show-script does not print. INFRAGUARD_AWS_REGIONS narrows the regions an AWS scan reads. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It keeps no file unless you give --out DIR (it works in a temporary directory that it removes). Saved and JSON reports are marked quick_scan (report schema 1.8) and work with report, diff and correlate as unverified input. A report that cannot be saved exits 1. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.
+
+- **Usage:** `infraguard scan k8s|aws|host... [--context NAME] [--snapshot FILE] [--fail-on SEVERITY] [--all] [--out DIR] [--format text|json] [--show-script KIND]`
+- **Network:** None by InfraGuard; kubectl and aws connect with your credentials
+- **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--context NAME` | No | The kubectl context to read instead of the current one. k8s only. |
+| `--snapshot FILE` | No | Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only. |
+| `--fail-on SEVERITY` | No | critical, high, medium, low, info or never. Default high. |
+| `--all` | No | List low and info findings too; otherwise they are only counted. |
+| `--out DIR` | No | Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it). |
+| `--format FORMAT` | No | text or json. json prints an array of reports to standard output and everything else to standard error. Default text. |
+| `--show-script KIND` | No | Print the collector script for k8s, aws or host, and do nothing else. |
+
+```sh
+infraguard scan k8s
+infraguard scan k8s aws
+infraguard scan k8s --out reports
+infraguard scan host --snapshot host.json --fail-on medium --all
+infraguard scan --show-script k8s
 ```
 
 ## `discover-script`
@@ -162,7 +191,7 @@ Prints to standard output, so redirect it to a file. HTML adds related findings 
 
 | Flag | Required | Description |
 |---|---|---|
-| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, or v1.5). |
+| `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, or v1.8). |
 | `--format FORMAT` | Yes | Output format. html or sarif. |
 
 ```sh

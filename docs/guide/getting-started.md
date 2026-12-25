@@ -29,6 +29,26 @@ Other ways to install:
 
 ## 2. Your first check
 
+### Quick scan
+
+One command, with no configuration:
+
+```bash
+infraguard scan k8s                  # current kubectl context
+infraguard scan k8s --context NAME
+infraguard scan aws                  # current AWS credentials
+infraguard scan host                 # this machine (Linux only)
+infraguard scan k8s aws              # both, and attack paths across them
+```
+
+It needs `bash` and `python3`, plus `kubectl` or `aws`. It says what it is about to read, prints findings, most severe first, then what was not checked. Low and info findings are only counted unless you add `--all`. `--out DIR` saves JSON, HTML and SARIF reports; `diff`, `report` and `correlate` refuse files in a directory other users can write to (`chmod go-w` fixes it). Without `--out` it keeps no file (it works in a temporary directory that it removes).
+
+For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `INFRAGUARD_AWS_REGIONS=us-east-1,eu-west-1` narrows an AWS scan; the regions left out are listed as not checked. An installed release may not have `scan` yet.
+
+A quick scan records no approval and its result is not tamper-evident; see [what else it does not do](../reference/LIMITATIONS.md#quick-scan-scan). Scan only systems you are authorized to assess.
+
+### Audit
+
 This checks the machine you are on. It needs `python3`.
 
 ```bash
@@ -68,6 +88,8 @@ InfraGuard records it in `grants.yaml` and refuses to run once it expires or the
 
 ## Tab completion
 
+The installer sets it up for bash, and for fish if you have it; open a new shell. To do it by hand:
+
 ```bash
 mkdir -p ~/.local/share/bash-completion/completions && infraguard completion bash > ~/.local/share/bash-completion/completions/infraguard
 ```
@@ -80,10 +102,10 @@ Bash needs the `bash-completion` package. Zsh: add `source <(infraguard completi
 infraguard uninstall
 ```
 
-Your workspaces and reports are kept. To also delete those in your home folder, which cannot be undone:
+This also removes the completion files. Your workspaces and reports are kept. To also delete those in your home folder, which cannot be undone:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/uninstall.sh | bash -s -- --purge
 ```
 
-Workspaces inside project folders are never deleted, and completion files stay; remove them yourself. If you installed into another directory, put `BINDIR=DIR` before `bash`.
+Workspaces inside project folders are never deleted; remove them yourself. If you installed into another directory, put `BINDIR=DIR` before `bash`.

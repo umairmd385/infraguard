@@ -56,6 +56,16 @@ class Uninstall(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(self.run_sh.exists())
 
+    def test_removes_its_completion_files_only(self):
+        ours = self.home / ".local/share/bash-completion/completions/infraguard"
+        other = self.home / ".config/fish/completions/infraguard.fish"
+        for path, text in ((ours, "# bash completion for infraguard\n"), (other, "mine\n")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.uninstall()
+        self.assertFalse(ours.exists())
+        self.assertTrue(other.exists())
+
     def test_removes_the_copy_in_gos_bin_directory(self):
         other = self.put("go/bin/infraguard")
         code, out = self.uninstall()

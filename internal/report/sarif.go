@@ -228,7 +228,7 @@ func writeSARIF(w io.Writer, rep findings.Report, notices ...string) error {
 	}
 
 	ok, notes := sarifNotes(rep)
-	for _, n := range notices {
+	for _, n := range quickNotices(rep, notices) {
 		notes = append(notes, sarifNotification{"warning", sarifText{n}})
 	}
 	enc := json.NewEncoder(w)

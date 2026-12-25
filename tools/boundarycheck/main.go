@@ -4,7 +4,7 @@
 //
 // It inspects source for every supported release configuration; the dependency
 // check is scripts/release/verify-boundary.sh, because ADR-0002 keeps os/exec out
-// of every non-test file. It does not rely on symbol names in a binary (inlining
+// of every non-test file but those of internal/collect (ADR-0015). It does not rely on symbol names in a binary (inlining
 // can remove them) and performs no network I/O. It is syntactic: reflection,
 // unsafe and wrapper packages are P7. Usage:
 //

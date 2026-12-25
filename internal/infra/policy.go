@@ -59,6 +59,8 @@ type SnapshotMetadata struct {
 	// Incomplete names the sections the collector could not read in full.
 	Incomplete []string `json:"incomplete,omitempty"`
 	Regions    []string `json:"regions,omitempty"`
+	// RegionsExcluded are enabled regions a narrowed collection did not read.
+	RegionsExcluded []string `json:"regions_excluded,omitempty"`
 	// TrailListRead says that, although cloud_trails is incomplete, some region
 	// listed its trails and every multi-region trail's status was read.
 	TrailListRead bool `json:"trail_list_read,omitempty"`

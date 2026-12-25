@@ -65,6 +65,27 @@ class InstallDownload(Install):
         self.assertIn(b"fake infraguard doctor", got.stdout)
         self.assertNotIn(b"nuclei", got.stdout.lower() + got.stderr.lower())
 
+    def completing_release(self):
+        fake = b'#!/bin/sh\nif [ "$1" = completion ]; then echo "# $2 completion for infraguard"; else echo "fake infraguard $1"; fi\n'
+        (self.release / ASSET).write_bytes(fake)
+        self.sums(hashlib.sha256(fake).hexdigest() + "  " + ASSET)
+        return self.root / ".local/share/bash-completion/completions/infraguard"
+
+    def test_sets_up_completion_and_overwrites_only_its_own(self):
+        bash = self.completing_release()
+        fish = self.root / ".config/fish/completions/infraguard.fish"
+        (self.root / ".config/fish").mkdir(parents=True)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(bash.read_text(), "# bash completion for infraguard\n")
+        self.assertEqual(fish.read_text(), "# fish completion for infraguard\n")
+        bash.write_text("mine\n")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(bash.read_text(), "mine\n")
+
+    def test_a_release_without_completion_leaves_no_file(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse((self.root / ".local/share/bash-completion/completions/infraguard").exists())
+
     def test_refuses_an_unknown_option(self):
         got = self.install("--with-nucle")
         self.assertNotEqual(got.returncode, 0, got.stdout)

@@ -10,6 +10,18 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 **Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md)
 
+## Why InfraGuard
+
+For when you have to show someone else what was assessed, with whose permission, and what was not seen. The scope, approval and record points below are about `audit`; the [quick scan](docs/reference/LIMITATIONS.md#quick-scan-scan) has none of them.
+
+- **It stays inside the scope you declare.** Nothing outside it is contacted.
+- **It asks for permission first.** This applies to `audit`: private, cloud, cluster and web-scan runs need a time-limited approval with its document.
+- **You can read what collects your data.** Cloud, cluster and host data comes from short read-only scripts; the program checks the saved file offline. `infraguard scan --show-script k8s` (or `aws`, `host`) prints the one `scan` runs.
+- **A gap is not a pass.** Data that could not be read is reported as `UNKNOWN`.
+- **It leaves a record.** Each run keeps its reports and a log of what was authorized and done, and you can compare it with the last one. To [show a run was not altered](docs/guide/results.md#show-a-run-was-not-altered), keep an `anchor` receipt somewhere else.
+
+The record is not signed: it catches mistakes and partial edits, not a forger with access to your files. InfraGuard is also not a broad cloud posture scanner.
+
 ## Install
 
 ```bash
@@ -20,7 +32,15 @@ Linux 5.6+ (`amd64` or `arm64`), with `ext4` for reports. No Go needed. On Windo
 
 ## Quick start
 
-Check the machine you are on (needs `python3`):
+Look at your current cluster, with no configuration (needs `bash`, `python3` and `kubectl`):
+
+```bash
+infraguard scan k8s              # also: scan aws, scan host (Linux), scan k8s aws
+```
+
+It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan. An installed release may not have `scan` yet.
+
+For an audit with an approval and a record, create a workspace. This one checks the machine you are on:
 
 ```bash
 mkdir -p ~/ig-first && cd ~/ig-first
@@ -65,11 +85,6 @@ flowchart TD
     class A,B,C,D,E,F,G,H,I core
     class R refuse
 ```
-
-- Nothing outside the scope you declare is contacted.
-- Private, cloud, cluster and web-scan runs need a time-limited approval with its document.
-- Cloud, cluster and host data is collected by short read-only scripts you can read; the program checks the file offline.
-- Data that could not be read is reported as `UNKNOWN`, not `PASS`.
 
 ## Limitations
 

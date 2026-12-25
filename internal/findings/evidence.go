@@ -33,6 +33,51 @@ var evidenceFields = map[string][]string{
 	"cookie_attributes": {"name", "secure", "httponly", "samesite", "domain", "path", "expires"},
 	"certificate":       {"subject", "issuer", "not_before", "not_after", "dns_names", "serial", "sha256"},
 	"tls_result":        {"version", "result"},
+	// The fields the infrastructure rules read, spelled as in the snapshot;
+	// those of nested objects are flat keys.
+	"snapshot_item": {
+		"input", "pointer", "value", "count",
+		// AWS
+		"root_mfa_enabled", "root_access_keys_active", "iam_users", "wildcard_admin",
+		"iam_escalation_paths", "principal", "action", "iam_admin_roles",
+		"ec2_instances", "id", "imdsv1_enabled", "public_ip",
+		"s3_buckets", "name", "public_access_block", "public_policy",
+		"security_groups", "default_vpc", "ingress_world", "ports", "port_ranges",
+		"protocol", "from", "to", "all_ports", "interfaces", "public_interfaces",
+		"cloud_trails", "multi_region", "log_file_validation", "is_logging",
+		// Kubernetes
+		"namespace", "replicas", "privileged", "host_namespace", "run_as_non_root",
+		"host_path_mounts", "automount_sa_token", "writable_rootfs", "exposed_ai_port",
+		"service_account_names", "subject", "system_subject", "cluster_admin",
+		"wildcard_rules", "grants_secrets", "policy_count", "pod_security_enforce",
+		"role_arn", "class", "tls", "backends", "listeners", "port", "parents",
+		"section_name", "https_redirect", "type", "load_balancer_class",
+		"source_ranges", "images",
+		// Docker and host
+		"unencrypted_tcp", "icc_enabled", "no_new_privileges", "docker_socket_mounted",
+		"kptr_restrict", "suid_dumpable", "permit_root_login", "password_authentication",
+		// Annotations, only those a rule reads; annotation.nginx says that
+		// some nginx annotation is present.
+		"annotation.nginx",
+		"annotation.kubernetes.io/ingress.allow-http",
+		"annotation.kubernetes.io/ingress.class",
+		"annotation.traefik.ingress.kubernetes.io/router.entrypoints",
+		"annotation.alb.ingress.kubernetes.io/actions.ssl-redirect",
+		"annotation.alb.ingress.kubernetes.io/certificate-arn",
+		"annotation.alb.ingress.kubernetes.io/group.name",
+		"annotation.alb.ingress.kubernetes.io/listen-ports",
+		"annotation.alb.ingress.kubernetes.io/scheme",
+		"annotation.alb.ingress.kubernetes.io/ssl-redirect",
+		"annotation.nginx.ingress.kubernetes.io/force-ssl-redirect",
+		"annotation.nginx.ingress.kubernetes.io/ssl-redirect",
+		"annotation.service.beta.kubernetes.io/aws-load-balancer-internal",
+		"annotation.service.beta.kubernetes.io/aws-load-balancer-scheme",
+		"annotation.service.beta.kubernetes.io/aws-load-balancer-type",
+		"annotation.service.beta.kubernetes.io/azure-load-balancer-internal",
+		"annotation.service.beta.kubernetes.io/load-balancer-source-ranges",
+		"annotation.networking.gke.io/load-balancer-type",
+		"annotation.cloud.google.com/load-balancer-type",
+	},
 }
 
 // requiredIdentifying is the one field, per evidence type, that identifies
@@ -44,6 +89,7 @@ var requiredIdentifying = map[string]string{
 	"cookie_attributes": "name",
 	"certificate":       "sha256",
 	"tls_result":        "version",
+	"snapshot_item":     "pointer",
 }
 
 var (
@@ -54,7 +100,8 @@ var (
 	urlQuery = regexp.MustCompile(`((?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^\s?#<>"']*)[?#][^\s<>"']*`)
 )
 
-// Evidence is one redacted observation.
+// Evidence is one redacted observation. A snapshot_item (schema 1.7) is what a
+// snapshot says at pointer; it does not show that the provider said it.
 type Evidence struct {
 	Type       string            `json:"type"`
 	Data       map[string]string `json:"data"`

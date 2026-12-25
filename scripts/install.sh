@@ -141,6 +141,20 @@ install_nuclei() {
   echo "Installed: $target"
 }
 
+# write_completion BINARY SHELL FILE. Tab completion is a convenience: nothing
+# here fails the install, and a file that is not ours is left alone.
+write_completion() {
+  local header="# $2 completion for infraguard" first="" script
+  if [ -e "$3" ]; then
+    IFS= read -r first <"$3" || true
+    [ "$first" = "$header" ] || return 0
+  fi
+  script="$("$1" completion "$2" 2>/dev/null)" || return 0
+  [ "${script%%$'\n'*}" = "$header" ] || return 0 # an older release has no completion
+  mkdir -p -- "${3%/*}" 2>/dev/null && printf '%s\n' "$script" >"$3" 2>/dev/null || return 0
+  echo "Tab completion ($2): $3"
+}
+
 main() {
   local with_nuclei=0 nuclei_rc=0 arg
   for arg in "$@"; do
@@ -199,6 +213,10 @@ main() {
   mv -f -- "$work/infraguard" "$bindir/infraguard"
   echo "Installed: $bindir/infraguard"
   [ "$with_nuclei" -eq 0 ] || install_nuclei "$arch" "$work" || nuclei_rc=1
+  write_completion "$bindir/infraguard" bash "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/infraguard"
+  if [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/fish" ]; then
+    write_completion "$bindir/infraguard" fish "${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/infraguard.fish"
+  fi
 
   local doc_rc=0
   "$bindir/infraguard" doctor || doc_rc=$?

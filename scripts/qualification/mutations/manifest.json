@@ -2493,8 +2493,8 @@
       "milestone": "M2-0-P5",
       "invariant": "a report names an approved trust source",
       "file": "internal/findings/report.go",
-      "original": "r.SchemaVersion != SchemaVersion || !ValidTrustSource(r.TrustStore) ||",
-      "mutated": "r.SchemaVersion != SchemaVersion ||",
+      "original": "} else if !ValidTrustSource(r.TrustStore) || !sha256Hex.MatchString(r.TrustStoreSHA256) {",
+      "mutated": "} else if !sha256Hex.MatchString(r.TrustStoreSHA256) {",
       "detecting_test": "TestReportRequiresTrustIdentity",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "no longer holds: a report names an approved trust source"
@@ -2504,8 +2504,8 @@
       "milestone": "M2-0-P5",
       "invariant": "a report carries the snapshot digest",
       "file": "internal/findings/report.go",
-      "original": "||\n\t\t!sha256Hex.MatchString(r.TrustStoreSHA256) {",
-      "mutated": "{",
+      "original": "} else if !ValidTrustSource(r.TrustStore) || !sha256Hex.MatchString(r.TrustStoreSHA256) {",
+      "mutated": "} else if !ValidTrustSource(r.TrustStore) {",
       "detecting_test": "TestReportRequiresTrustIdentity",
       "detecting_package": "./internal/findings/...",
       "expected_failure_mode": "no longer holds: a report carries the snapshot digest"
