@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 
@@ -48,7 +49,7 @@ func ParseHostSnapshot(raw []byte) (HostSnapshot, error) {
 	if err := dec.Decode(&s); err != nil {
 		return HostSnapshot{}, fmt.Errorf("%w: %v", ErrSnapshot, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return HostSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, hostRequired)

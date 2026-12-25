@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,7 +79,7 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 	if err := dec.Decode(&s); err != nil {
 		return K8sSnapshot{}, fmt.Errorf("%w: %v", ErrSnapshot, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return K8sSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, k8sRequired)

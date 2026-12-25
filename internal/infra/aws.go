@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -82,7 +83,7 @@ func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
 	if err := dec.Decode(&s); err != nil {
 		return AWSSnapshot{}, fmt.Errorf("%w: %v", ErrSnapshot, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, awsRequired)
