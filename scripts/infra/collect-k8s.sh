@@ -161,10 +161,13 @@ RBAC, CERTS = "rbac.authorization.k8s.io", "certificates.k8s.io"
 WRITE = "create update patch"
 # Permissions that lead to more permissions: (power, API group, verbs, resources).
 POWERS = (
-    ("exec", "", "create", "pods/exec pods/attach"),
-    ("exec", "", "patch update", "pods/ephemeralcontainers"),
+    # get: websocket exec needs no create before 1.35.
+    ("exec", "", "get create", "pods/exec pods/attach"),
+    # Patching a pod can change its image.
+    ("exec", "", "patch update", "pods pods/ephemeralcontainers"),
     ("run-workloads", "", "create", "pods"),
-    ("run-workloads", "apps", WRITE, "deployments statefulsets daemonsets"),
+    ("run-workloads", "", WRITE, "replicationcontrollers"),
+    ("run-workloads", "apps", WRITE, "deployments statefulsets daemonsets replicasets"),
     ("run-workloads", "batch", WRITE, "jobs cronjobs"),
     ("mint-tokens", "", "create", "serviceaccounts/token"),
     ("impersonate", "", "impersonate", "users groups serviceaccounts"),
@@ -174,17 +177,20 @@ POWERS = (
     ("write-roles", RBAC, WRITE, "roles clusterroles"),
     ("kubelet", "", "get create", "nodes/proxy"),
     ("approve", CERTS, "update patch", "certificatesigningrequests/approval"),
+    # "sign" is the approve verb on signers.
     ("sign", CERTS, "approve", "signers"),
     ("admission", "admissionregistration.k8s.io", WRITE,
      "validatingwebhookconfigurations mutatingwebhookconfigurations"),
 )
 
-# What a RoleBinding cannot grant, whatever its role says. bind and escalate on
-# clusterroles stay: they are checked in the binding's namespace.
+# What a RoleBinding cannot grant, whatever its role says. bind on clusterroles
+# stays: it is checked in the binding's namespace. escalate is checked on the
+# role write, which for a ClusterRole has no namespace.
 CLUSTER_SCOPED = {
     "impersonate": {"users", "groups"},
     "write-bindings": {"clusterrolebindings"},
     "write-roles": {"clusterroles"},
+    "escalate": {"clusterroles"},
     "kubelet": {"nodes/proxy"},
     "approve": {"certificatesigningrequests/approval"},
     "sign": {"signers"},
@@ -201,19 +207,43 @@ def resource_matches(granted, wanted):
     subresource = wanted.partition("/")[2]
     return bool(subresource) and "*/" + subresource in granted
 
+def covers(rule, group, resource):
+    return (matches(rule.get("apiGroups") or [], group)
+            and resource_matches(rule.get("resources") or [], resource))
+
+def can_apply(rules, group, resource, names):
+    """Whether one of names can be created by patching or updating it."""
+    return any(covers(r, group, resource)
+               and any(matches(r.get("verbs") or [], v) for v in ("patch", "update"))
+               and (not r.get("resourceNames") or set(names) & set(r["resourceNames"]))
+               for r in rules)
+
 def powers_of(rules, namespaced):
     """A power is limited only if every rule granting it names resourceNames."""
+    rules = rules or []
     limited = {}
-    for rule in rules or []:
-        groups = rule.get("apiGroups") or []
-        verbs = rule.get("verbs") or []
-        resources = rule.get("resources") or []
-        for power, group, want_verbs, want_resources in POWERS:
-            if (matches(groups, group)
-                    and any(matches(verbs, v) for v in want_verbs.split())
-                    and any(resource_matches(resources, r) for r in want_resources.split()
-                            if not (namespaced and r in CLUSTER_SCOPED.get(power, ())))):
-                limited[power] = limited.get(power, True) and bool(rule.get("resourceNames"))
+    impersonates_identity = False
+    for power, group, verbs, resources in POWERS:
+        for resource in resources.split():
+            if namespaced and resource in CLUSTER_SCOPED.get(power, ()):
+                continue
+            for rule in rules:
+                if not covers(rule, group, resource):
+                    continue
+                names = rule.get("resourceNames")
+                # A plain create carries no name, so a rule naming some grants
+                # it only on a subresource, or through server-side apply.
+                if not any(matches(rule.get("verbs") or [], v)
+                           and (v != "create" or not names or "/" in resource
+                                or can_apply(rules, group, resource, names))
+                           for v in verbs.split()):
+                    continue
+                limited[power] = limited.get(power, True) and bool(names)
+                if power == "impersonate" and resource != "groups":
+                    impersonates_identity = True
+    # A group can only be impersonated along with a user.
+    if not impersonates_identity:
+        limited.pop("impersonate", None)
     return [{"power": p, "limited": limited[p]} for p in sorted(limited)]
 
 def analyze_rules(rules):

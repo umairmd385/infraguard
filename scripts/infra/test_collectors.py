@@ -328,13 +328,15 @@ class Collectors(unittest.TestCase):
     def test_k8s_records_each_power(self):
         rbac, certs, hooks = "rbac.authorization.k8s.io", "certificates.k8s.io", "admissionregistration.k8s.io"
         rows = [
-            ("exec", "create", "pods/exec pods/attach", ""),
+            ("exec", "get create", "pods/exec pods/attach", ""),
+            ("exec", "patch update", "pods", ""),
             ("exec", "patch update", "pods/ephemeralcontainers", ""),
             ("run-workloads", "create", "pods", ""),
-            ("run-workloads", "create update patch", "deployments statefulsets daemonsets", "apps"),
+            ("run-workloads", "create update patch", "deployments statefulsets daemonsets replicasets", "apps"),
+            ("run-workloads", "create update patch", "replicationcontrollers", ""),
             ("run-workloads", "create update patch", "jobs cronjobs", "batch"),
             ("mint-tokens", "create", "serviceaccounts/token", ""),
-            ("impersonate", "impersonate", "users groups serviceaccounts", ""),
+            ("impersonate", "impersonate", "users serviceaccounts", ""),
             ("bind", "bind", "roles clusterroles", rbac),
             ("escalate", "escalate", "roles clusterroles", rbac),
             ("write-bindings", "create update patch", "rolebindings clusterrolebindings", rbac),
@@ -379,14 +381,15 @@ class Collectors(unittest.TestCase):
             "validating": (self.rule("create", "validatingwebhookconfigurations", hooks), "admission", None),
             "mutating": (self.rule("create", "mutatingwebhookconfigurations", hooks), "admission", None),
             "users": (self.rule("impersonate", "users"), "impersonate", None),
-            "groups": (self.rule("impersonate", "groups"), "impersonate", None),
+            "groups": (self.rule("impersonate", "users groups"), "impersonate", None),
             "accounts": (self.rule("impersonate", "serviceaccounts"), "impersonate", "impersonate"),
             "clusterroles": (self.rule("create", "clusterroles", rbac), "write-roles", None),
             "roles": (self.rule("create", "roles", rbac), "write-roles", "write-roles"),
             "clusterrolebindings": (self.rule("create", "clusterrolebindings", rbac), "write-bindings", None),
             "rolebindings": (self.rule("create", "rolebindings", rbac), "write-bindings", "write-bindings"),
             "bind": (self.rule("bind", "clusterroles", rbac), "bind", "bind"),
-            "escalate": (self.rule("escalate", "clusterroles", rbac), "escalate", "escalate"),
+            "escalate": (self.rule("escalate", "clusterroles", rbac), "escalate", None),
+            "escalate-roles": (self.rule("escalate", "roles", rbac), "escalate", "escalate"),
         }
         rules = {n: [row[0]] for n, row in rows.items()}
         for namespaced, column in ((False, 1), (True, 2)):
@@ -400,13 +403,16 @@ class Collectors(unittest.TestCase):
 
     def test_k8s_power_near_misses(self):
         rules = {
-            "get-exec": [self.rule("get", "pods/exec")],
+            "list-exec": [self.rule("list", "pods/exec")],
+            "groups-only": [self.rule("impersonate", "groups")],
+            "apps-rc": [self.rule("create", "replicationcontrollers", "apps")],
+            "core-replicasets": [self.rule("create", "replicasets")],
             "wrong-group": [self.rule("create", "pods", "example.com")],
             "list-bindings": [self.rule("list", "rolebindings", "rbac.authorization.k8s.io")],
             "core-deployments": [self.rule("create", "deployments")],
             "parent-only": [self.rule("create", "serviceaccounts nodes")],
             "subresource-only": [self.rule("create", "pods/log */status pods/exec/x")],
-            "patch-pods": [self.rule("patch", "pods")],
+            "get-pods": [self.rule("get", "pods")],
             "approve-elsewhere": [self.rule("approve", "signers")],
             "no-group": [{"resources": ["pods"], "verbs": ["create"]}],
             "urls": [{"nonResourceURLs": ["*"], "verbs": ["get"]}],
@@ -420,11 +426,53 @@ class Collectors(unittest.TestCase):
             "both": [named, self.rule("create", "pods/attach")],
             "other-order": [self.rule("create", "pods/attach"), named],
             "two-limited": [named, self.rule("patch", "pods/ephemeralcontainers", names=["y"])],
-            # create is kept although resourceNames cannot really restrict it.
-            "create": [self.rule("create", "pods", names=["x"])],
         })
         self.assertEqual(got, {"limited": [("exec", True)], "both": [("exec", False)], "other-order": [("exec", False)],
-                               "two-limited": [("exec", True)], "create": [("run-workloads", True)]})
+                               "two-limited": [("exec", True)]})
+
+    def test_k8s_named_create(self):
+        rbac, hooks = "rbac.authorization.k8s.io", "admissionregistration.k8s.io"
+        def named(verbs, resources, group="", name="x"):
+            return self.rule(verbs, resources, group, [name])
+        got = self.powers({
+            # A plain create carries no name, so resourceNames never grants it.
+            "pods": [named("create", "pods")],
+            "deployments": [named("create", "deployments", "apps")],
+            "rolebindings": [named("create", "rolebindings", rbac)],
+            "roles": [named("create", "roles", rbac)],
+            "webhooks": [named("create", "validatingwebhookconfigurations", hooks)],
+            "exec": [named("create", "pods/exec")],
+            "attach": [named("create", "pods/attach")],
+            "token": [named("create", "serviceaccounts/token")],
+            "proxy": [named("create", "nodes/proxy")],
+            # Server-side apply creates under the name the patch names.
+            "apply": [named("create", "pods"), named("patch", "pods")],
+            "apply-one-rule": [named("create update", "pods")],
+            "apply-open-patch": [named("create", "pods"), self.rule("patch", "pods")],
+            "other-name": [named("create", "pods"), named("patch", "pods", name="y")],
+            "other-resource": [named("create", "pods"), named("patch", "pods/status")],
+            "other-group": [named("create", "pods"), named("patch", "pods", "example.com")],
+        })
+        apply = [("exec", True), ("run-workloads", True)]
+        self.assertEqual(got, {
+            "pods": [], "deployments": [], "rolebindings": [], "roles": [], "webhooks": [],
+            "exec": [("exec", True)], "attach": [("exec", True)], "token": [("mint-tokens", True)],
+            "proxy": [("kubelet", True)], "apply": apply, "apply-one-rule": apply,
+            "apply-open-patch": [("exec", False), ("run-workloads", True)],
+            "other-name": [("exec", True)], "other-resource": [], "other-group": []})
+
+    def test_k8s_impersonating_groups_needs_a_user(self):
+        groups = self.rule("impersonate", "groups")
+        got = self.powers({
+            "alone": [groups],
+            "with-named-user": [self.rule("impersonate", "users", names=["x"]), groups],
+            "named-both": [self.rule("impersonate", "users groups", names=["x"])],
+            "with-account": [groups, self.rule("impersonate", "serviceaccounts", names=["x"])],
+        })
+        self.assertEqual(got, {"alone": [], "with-named-user": [("impersonate", False)],
+                               "named-both": [("impersonate", True)], "with-account": [("impersonate", False)]})
+        got = self.powers({"user-is-cluster-scoped": [self.rule("impersonate", "users groups")]}, namespaced=True)
+        self.assertEqual(got, {"user-is-cluster-scoped": []})
 
     def test_k8s_rolebinding_powers_come_from_its_role(self):
         roles = [{"metadata": {"name": "r", "namespace": "a"}, "rules": [self.rule("create", "pods/exec")]},
