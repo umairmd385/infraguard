@@ -259,6 +259,9 @@ func printSummary(out *output.Sink, run *authz.Run, s engine.Summary, got engine
 		out.Line("checks %s: %d", key, counts[key])
 	}
 	out.Line("findings: %d, omitted: %d", len(got.Findings), got.Omitted.Findings)
+	if got.Omitted.Evidence > 0 {
+		out.Line("evidence items omitted: %d", got.Omitted.Evidence)
+	}
 	accepted := 0
 	for _, f := range got.Findings {
 		if f.Acceptance != nil {

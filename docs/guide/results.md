@@ -7,6 +7,7 @@ Each audit writes a folder `reports/<name>/<run_id>/` inside the workspace, wher
 - `report.html`: open it in a browser. It is not verified against anything; regenerate it from `report.json` if in doubt.
 - `report.json`: the same results for tools.
 - `audit.jsonl`: the log of what was authorized and done.
+- `input-snapshot.json` (`cloud`, `kubernetes` and `host` audits): the snapshot the run read, **not redacted**. It lists your inventory; do not share it by accident.
 
 ## What the states mean
 
@@ -35,6 +36,19 @@ Also read the **coverage** line. A run can have no findings and still have check
 | `7` | Complete, but too few checks were conclusive |
 
 `fail_on` is set under `policy` in the config file.
+
+## See what a finding rests on
+
+A cloud, Kubernetes or host finding has `evidence` items in `report.json`. Each has a `pointer` into the snapshot and the values the rule read there. To print the snapshot's item, from the run folder:
+
+```bash
+python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for p in sys.argv[2].strip("/").split("/"): d=d[int(p)] if isinstance(d,list) else d[p]
+print(json.dumps(d,indent=2))' input-snapshot.json /security_groups/3
+```
+
+`scan` keeps no copy of the snapshot. With `scan --snapshot`, use your own file.
 
 ## Fix, then prove it
 

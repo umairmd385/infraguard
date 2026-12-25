@@ -67,7 +67,7 @@ func noteAttachment(found []findings.Finding, interfaces *int, public int) {
 // sensitive port in them, and one of lower severity for each span that also
 // covers a port other than those, 80 and 443. ok is false for a span that is
 // not a valid TCP or UDP range.
-func portFindings(asset findings.Asset, group string, singles []int, spans []PortRange) (out []findings.Finding, ok bool) {
+func portFindings(asset findings.Asset, group string, singles []int, spans []PortRange, ev []findings.Evidence) (out []findings.Finding, ok bool) {
 	ok = true
 	seen := map[string]bool{}
 	add := func(key, severity string, state findings.State, title, impact, fix string, cmd []string) {
@@ -79,6 +79,7 @@ func portFindings(asset findings.Asset, group string, singles []int, spans []Por
 			CheckID: "aws.vpc", CheckVersion: "1", Key: key, Asset: asset,
 			State: state, Severity: severity, Confidence: "high", Title: title, Impact: impact,
 			Verification: "Verify DescribeSecurityGroups ingress rules on " + group + ".",
+			Evidence:     ev,
 			Remediation:  findings.Remediation{General: fix, PlatformSpecific: cmd},
 		}); err == nil {
 			out = append(out, f)

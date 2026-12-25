@@ -41,7 +41,8 @@ type Result struct {
 	// PowersUnrecorded says a k8s snapshot came from a collector that did not
 	// record what bindings permit. It is not part of the report.
 	PowersUnrecorded bool
-	// Internal says a finding was refused as invalid.
+	// Internal says a finding was refused as invalid, or that its evidence
+	// could not be captured.
 	Internal bool
 	// SnapshotSHA256 is the digest of exactly the bytes judged.
 	SnapshotSHA256 string
@@ -117,8 +118,7 @@ func Judge(k Kind, raw []byte) (Result, error) {
 	}
 
 	checks, finds := evaluate(target)
-	var collector findings.Collector
-	internal := collector.AddRun(finds)
+	collector, internal := collect(finds)
 	sum := sha256.Sum256(raw)
 	return Result{
 		Kind: k, Target: target, CollectedAt: meta.ExportedAt, PowersUnrecorded: unrecorded,
@@ -129,4 +129,11 @@ func Judge(k Kind, raw []byte) (Result, error) {
 		Internal:       internal,
 		SnapshotSHA256: hex.EncodeToString(sum[:]),
 	}, nil
+}
+
+// collect applies the limits. internal is Result.Internal, decided on what was
+// found: the collector may leave evidence out on purpose.
+func collect(found []findings.Finding) (c findings.Collector, internal bool) {
+	internal = c.AddRun(found) || infra.LacksEvidence(found)
+	return c, internal
 }

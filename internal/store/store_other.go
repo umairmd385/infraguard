@@ -23,6 +23,9 @@ func (*Run) Publish(findings.Report) (string, error) { return "", ErrUnsupported
 // AddEvidence refuses.
 func (*Run) AddEvidence(findings.Evidence) error { return ErrUnsupported }
 
+// AddInput refuses.
+func (*Run) AddInput([]byte) error { return ErrUnsupported }
+
 // Distrust does nothing: no Run can exist here.
 func (*Run) Distrust(error) {}
 

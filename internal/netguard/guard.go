@@ -34,6 +34,7 @@ type ledger interface {
 	Err() error
 	Distrust(cause error)
 	AddEvidence(findings.Evidence) error
+	AddInput(raw []byte) error
 	Publish(findings.Report) (string, error)
 	Close() error
 }

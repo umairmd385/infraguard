@@ -36,6 +36,7 @@ type fakeStore struct {
 
 // Publication is tested over the real store, in the engine package.
 func (f *fakeStore) AddEvidence(findings.Evidence) error { return f.fail }
+func (f *fakeStore) AddInput([]byte) error               { return f.fail }
 func (f *fakeStore) Publish(r findings.Report) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
