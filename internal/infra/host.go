@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/umairmd385/infraguard/internal/findings"
 )
@@ -33,6 +34,7 @@ type HostSnapshot struct {
 	} `json:"ssh"`
 
 	unproven map[string]bool
+	src      source
 }
 
 // ParseHostSnapshot strictly decodes an offline Docker/host snapshot JSON blob.
@@ -50,6 +52,7 @@ func ParseHostSnapshot(raw []byte) (HostSnapshot, error) {
 		return HostSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, hostRequired)
+	s.src = newSource(raw, s.Metadata)
 	return s, nil
 }
 
@@ -75,6 +78,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "Docker daemon listens on unencrypted TCP socket (2375)",
 				Impact:       "Unauthenticated network callers can spawn privileged containers and take over the host.",
 				Verification: "Check /etc/docker/daemon.json hosts and systemd socket config.",
+				Evidence:     snap.src.item("/docker_daemon", map[string]string{"unencrypted_tcp": "true"}),
 				Remediation:  findings.Remediation{General: "Disable TCP listener or enforce mutual TLS with client certificates on port 2376."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -87,6 +91,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "Docker inter-container communication (icc) is enabled",
 				Impact:       "Containers on the default bridge can talk to each other freely without explicit links or networks.",
 				Verification: "Verify icc: false in /etc/docker/daemon.json.",
+				Evidence:     snap.src.item("/docker_daemon", map[string]string{"icc_enabled": "true"}),
 				Remediation:  findings.Remediation{General: "Set \"icc\": false on the default bridge and isolate services in dedicated networks."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -99,12 +104,13 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "Docker daemon default no-new-privileges is disabled",
 				Impact:       "Containers can acquire additional privileges via setuid binaries unless explicitly constrained.",
 				Verification: "Inspect no-new-privileges in /etc/docker/daemon.json.",
+				Evidence:     snap.src.item("/docker_daemon", map[string]string{"no_new_privileges": "false"}),
 				Remediation:  findings.Remediation{General: "Set \"no-new-privileges\": true in /etc/docker/daemon.json."},
 			}); err == nil {
 				mf = append(mf, f)
 			}
 		}
-		for _, c := range snap.Containers {
+		for i, c := range snap.Containers {
 			if c.Privileged || c.DockerSocket {
 				if f, err := findings.New(findings.Input{
 					CheckID: "host.docker", CheckVersion: "1", Key: "docker-socket-mounted:" + c.Name, Asset: asset,
@@ -112,7 +118,10 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 					Title:        "Container " + c.Name + " runs privileged or mounts docker.sock",
 					Impact:       "Control over docker.sock or privileged mode grants immediate root equivalence on the Docker host.",
 					Verification: "Inspect container " + c.Name + " mounts and HostConfig.Privileged.",
-					Remediation:  findings.Remediation{General: "Remove /var/run/docker.sock mounts and privileged flags from application containers."},
+					Evidence: snap.src.item(at("/containers", i), map[string]string{
+						"name": c.Name, "privileged": strconv.FormatBool(c.Privileged), "docker_socket_mounted": strconv.FormatBool(c.DockerSocket),
+					}),
+					Remediation: findings.Remediation{General: "Remove /var/run/docker.sock mounts and privileged flags from application containers."},
 				}); err == nil {
 					mf = append(mf, f)
 				}
@@ -131,6 +140,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "Kernel pointer hiding disabled (kernel.kptr_restrict=0)",
 				Impact:       "Exposed kernel pointers aid local privilege escalation exploits against KASLR.",
 				Verification: "Check sysctl kernel.kptr_restrict.",
+				Evidence:     snap.src.item("/sysctl", map[string]string{"kptr_restrict": "0"}),
 				Remediation:  findings.Remediation{General: "Set kernel.kptr_restrict = 2 in /etc/sysctl.d/."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -143,6 +153,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "Setuid core dumps enabled (fs.suid_dumpable!=0)",
 				Impact:       "Core dumps from privileged binaries may leak sensitive memory contents onto disk.",
 				Verification: "Check sysctl fs.suid_dumpable.",
+				Evidence:     snap.src.item("/sysctl", map[string]string{"suid_dumpable": strconv.Itoa(sc.SUIDDumpable)}),
 				Remediation:  findings.Remediation{General: "Set fs.suid_dumpable = 0 in /etc/sysctl.d/."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -161,6 +172,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "SSH PermitRootLogin is enabled",
 				Impact:       "Direct remote root login increases brute-force risk and obscures operator attribution.",
 				Verification: "Verify sshd -T reports permitrootlogin no.",
+				Evidence:     snap.src.item("/ssh", map[string]string{"permit_root_login": "true"}),
 				Remediation:  findings.Remediation{General: "Set PermitRootLogin no in /etc/ssh/sshd_config."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -173,6 +185,7 @@ func EvaluateHost(host string, modules []string, snap HostSnapshot) ([]findings.
 				Title:        "SSH PasswordAuthentication is enabled",
 				Impact:       "Password authentication exposes hosts to credential stuffing and brute-force attacks.",
 				Verification: "Verify sshd -T reports passwordauthentication no.",
+				Evidence:     snap.src.item("/ssh", map[string]string{"password_authentication": "true"}),
 				Remediation:  findings.Remediation{General: "Disable SSH PasswordAuthentication and enforce key or certificate authentication."},
 			}); err == nil {
 				mf = append(mf, f)

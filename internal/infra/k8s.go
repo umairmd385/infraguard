@@ -63,6 +63,7 @@ type K8sSnapshot struct {
 	unproven map[string]bool
 	// noReplicas says a workload does not tell whether a pod of it runs.
 	noReplicas bool
+	src        source
 }
 
 // ParseK8sSnapshot strictly decodes an offline Kubernetes snapshot JSON blob.
@@ -81,6 +82,7 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 	}
 	s.unproven = unprovenSections(raw, k8sRequired)
 	s.noReplicas = unprovenSections(raw, map[string]string{"workloads": "replicas"})["workloads"]
+	s.src = newSource(raw, s.Metadata)
 	return s, nil
 }
 
