@@ -160,10 +160,10 @@ func TestEscalationHalvesAreNothing(t *testing.T) {
 }
 
 func TestEscalationCombinesWithinAScope(t *testing.T) {
-	// Split over two bindings: the one that can write is named.
+	// Split over two bindings: each holds part of it, so each is named.
 	wantFindings(t, powersSnapshot(t,
 		[]string{"crb/b", "User:a", "bind"}, []string{"crb/w", "User:a", "write-bindings"}),
-		"critical k8s-power-grant:crb/w:User:a")
+		"critical k8s-power-grant:crb/b:User:a", "critical k8s-power-grant:crb/w:User:a")
 	// A cluster-wide half counts in every namespace.
 	wantFindings(t, powersSnapshot(t,
 		[]string{"crb/b", "User:a", "bind?"},
@@ -180,11 +180,12 @@ func TestEscalationCombinesWithinAScope(t *testing.T) {
 	// Across bindings only when that is less limited than any one of them.
 	wantFindings(t, powersSnapshot(t,
 		[]string{"crb/b", "User:a", "bind?", "write-bindings"}, []string{"crb/r", "User:a", "bind"}),
-		"critical k8s-power-grant:crb/b:User:a")
+		"critical k8s-power-grant:crb/b:User:a", "critical k8s-power-grant:crb/r:User:a")
 	wantFindings(t, powersSnapshot(t,
 		[]string{"crb/b", "User:a", "bind?", "write-bindings?"},
 		[]string{"crb/r", "User:a", "bind"}, []string{"crb/w", "User:a", "write-bindings"}),
-		"high k8s-power-grant:crb/b:User:a", "critical k8s-power-grant:crb/w:User:a")
+		"high k8s-power-grant:crb/b:User:a", "critical k8s-power-grant:crb/r:User:a",
+		"critical k8s-power-grant:crb/w:User:a")
 }
 
 func keys(t *testing.T, s infra.K8sSnapshot) []string {
@@ -263,8 +264,9 @@ func TestEscalationDropsWhatIsAlreadyCovered(t *testing.T) {
 	wantFindings(t, covering(t, "wildcard_rules",
 		[]string{"crb/some", "User:a", "exec?", "bind", "sign"},
 		[]string{"crb/w", "User:a", "write-bindings", "approve"}),
-		"medium k8s-power-exec:crb/some:User:a", "critical k8s-power-grant:crb/w:User:a",
-		"high k8s-power-approve-certs:crb/some:User:a")
+		"medium k8s-power-exec:crb/some:User:a",
+		"critical k8s-power-grant:crb/some:User:a", "critical k8s-power-grant:crb/w:User:a",
+		"high k8s-power-approve-certs:crb/some:User:a", "high k8s-power-approve-certs:crb/w:User:a")
 }
 
 func TestEscalationKeysDoNotCollide(t *testing.T) {
@@ -327,4 +329,18 @@ func TestEscalationIsUnknownWithoutRecordedPowers(t *testing.T) {
 			t.Errorf("%s: k8s.rbac = %s", name, byID["k8s.rbac"].State)
 		}
 	}
+}
+
+// A writer in a namespace must not take away what a binder there gives.
+func TestEscalationWriterDoesNotHideTheBinder(t *testing.T) {
+	// The writer is cluster-wide, then one is added beside the binder.
+	before := [][]string{{"crb/w", "User:a", "write-bindings"}, {"rb/x/b", "User:a", "bind"}}
+	wantFindings(t, powersSnapshot(t, before...), "medium k8s-power-grant:rb/x/b:User:a")
+	wantFindings(t, powersSnapshot(t, append(before, []string{"rb/x/w", "User:a", "write-bindings"})...),
+		"medium k8s-power-grant:rb/x/b:User:a", "medium k8s-power-grant:rb/x/w:User:a")
+	// A limited route must not replace an unlimited one.
+	wantFindings(t, powersSnapshot(t,
+		[]string{"crb/w", "User:a", "write-roles"}, []string{"rb/x/e", "User:a", "escalate"},
+		[]string{"crb/b", "User:a", "bind?"}, []string{"rb/x/w", "User:a", "write-bindings"}),
+		"medium k8s-power-grant:rb/x/e:User:a", "low k8s-power-grant:rb/x/w:User:a")
 }

@@ -186,7 +186,7 @@ func combined(list []grant) []grant {
 			}
 			// across combines each binding of the scope that holds one half
 			// with the best other half.
-			across := func(writing bool) (any bool) {
+			across := func(writing bool) {
 				for _, binding := range inScope[scope] {
 					for _, p := range powerPairs {
 						mine, other := p.first, p.second
@@ -201,7 +201,6 @@ func combined(list []grant) []grant {
 						if !ok {
 							continue
 						}
-						any = true
 						g := grant{subject: h.subject, binding: binding, namespace: scope, power: power,
 							limited: h.limited || o.limited}
 						if o.binding != binding {
@@ -212,13 +211,11 @@ func combined(list []grant) []grant {
 						}
 					}
 				}
-				return any
 			}
-			// The writing bindings are named; where only the cluster writes,
-			// the others are.
-			if !across(true) {
-				across(false)
-			}
+			// Bindings of either half are named, so that a new one of the other
+			// half moves no key and hides no route.
+			across(true)
+			across(false)
 		}
 	}
 	return out
