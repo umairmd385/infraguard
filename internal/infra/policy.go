@@ -67,6 +67,8 @@ type SnapshotMetadata struct {
 	// WorldPortsComplete says that security_groups records every port open to
 	// the world. Older collectors recorded a fixed list.
 	WorldPortsComplete bool `json:"world_ports_complete,omitempty"`
+	// PowersRecorded says that rbac_bindings records each binding's powers.
+	PowersRecorded bool `json:"powers_recorded,omitempty"`
 }
 
 // CheckTarget says why a snapshot may not be evaluated for target; "" means it

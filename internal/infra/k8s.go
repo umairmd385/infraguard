@@ -10,6 +10,13 @@ import (
 	"github.com/umairmd385/infraguard/internal/findings"
 )
 
+// k8sPower is a permission that leads to more permissions.
+type k8sPower struct {
+	Power string `json:"power"`
+	// Limited says every rule granting it names resourceNames.
+	Limited bool `json:"limited"`
+}
+
 // K8sSnapshot holds read-only Kubernetes cluster posture metadata (M8).
 type K8sSnapshot struct {
 	Metadata  *SnapshotMetadata `json:"metadata,omitempty"`
@@ -37,6 +44,8 @@ type K8sSnapshot struct {
 		WildcardRules  bool     `json:"wildcard_rules"`
 		GrantsSecrets  bool     `json:"grants_secrets"`
 		GrantedTargets []string `json:"granted_targets,omitempty"`
+		// Powers is absent from snapshots without metadata.powers_recorded.
+		Powers []k8sPower `json:"powers,omitempty"`
 	} `json:"rbac_bindings"`
 	NetworkPolicies []struct {
 		Namespace string `json:"namespace"`

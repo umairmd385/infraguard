@@ -157,6 +157,53 @@ for p in pods:
     add(p.get("metadata", {}).get("namespace", "default"), okind, oname, p.get("spec", {}), 1)
 
 
+RBAC, CERTS = "rbac.authorization.k8s.io", "certificates.k8s.io"
+WRITE = "create update patch"
+# Permissions that lead to more permissions: (power, API group, verbs, resources).
+POWERS = (
+    ("exec", "", "create", "pods/exec pods/attach"),
+    ("exec", "", "patch update", "pods/ephemeralcontainers"),
+    ("run-workloads", "", "create", "pods"),
+    ("run-workloads", "apps", WRITE, "deployments statefulsets daemonsets"),
+    ("run-workloads", "batch", WRITE, "jobs cronjobs"),
+    ("mint-tokens", "", "create", "serviceaccounts/token"),
+    ("impersonate", "", "impersonate", "users groups serviceaccounts"),
+    ("bind", RBAC, "bind", "roles clusterroles"),
+    ("escalate", RBAC, "escalate", "roles clusterroles"),
+    ("write-bindings", RBAC, WRITE, "rolebindings clusterrolebindings"),
+    ("write-roles", RBAC, WRITE, "roles clusterroles"),
+    ("kubelet", "", "get create", "nodes/proxy"),
+    ("approve", CERTS, "update patch", "certificatesigningrequests/approval"),
+    ("sign", CERTS, "approve", "signers"),
+    ("admission", "admissionregistration.k8s.io", WRITE,
+     "validatingwebhookconfigurations mutatingwebhookconfigurations"),
+)
+
+def matches(granted, wanted):
+    return "*" in granted or wanted in granted
+
+def resource_matches(granted, wanted):
+    if matches(granted, wanted):
+        return True
+    res, _, subresource = wanted.partition("/")
+    # "pods/*" is broader than upstream RBAC, which knows only "*/exec":
+    # reporting it errs on the side of a finding.
+    return bool(subresource) and ("*/" + subresource in granted or res + "/*" in granted)
+
+def powers_of(rules):
+    """A power is limited only if every rule granting it names resourceNames."""
+    limited = {}
+    for rule in rules or []:
+        groups = rule.get("apiGroups") or []
+        verbs = rule.get("verbs") or []
+        resources = rule.get("resources") or []
+        for power, group, want_verbs, want_resources in POWERS:
+            if (matches(groups, group)
+                    and any(matches(verbs, v) for v in want_verbs.split())
+                    and any(resource_matches(resources, r) for r in want_resources.split())):
+                limited[power] = limited.get(power, True) and bool(rule.get("resourceNames"))
+    return [{"power": p, "limited": limited[p]} for p in sorted(limited)]
+
 def analyze_rules(rules):
     wildcard = False
     secrets = False
@@ -166,7 +213,8 @@ def analyze_rules(rules):
         api_groups = rule.get("apiGroups") or []
         if "*" in verbs or "*" in resources or "*" in api_groups:
             wildcard = True
-        if ("secrets" in resources or "*" in resources) and any(v in verbs for v in ("get", "list", "watch", "*")):
+        if (matches(api_groups, "") and matches(resources, "secrets") and not rule.get("resourceNames")
+                and any(matches(verbs, v) for v in ("get", "list", "watch"))):
             secrets = True
     return wildcard, secrets
 
@@ -177,6 +225,7 @@ for b in crbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else []
     wildcard, secrets = analyze_rules(rules)
+    powers = powers_of(rules)
     cadmin = rr.get("kind") == "ClusterRole" and rname == "cluster-admin"
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
@@ -189,6 +238,7 @@ for b in crbs:
             "cluster_admin": cadmin,
             "wildcard_rules": wildcard,
             "grants_secrets": secrets,
+            "powers": powers,
         })
 
 for b in rbs:
@@ -198,9 +248,12 @@ for b in rbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else role_map.get((bns, rname), [])
     wildcard, secrets = analyze_rules(rules)
+    powers = powers_of(rules)
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
         sns = s.get("namespace", "")
+        if not sns and s.get("kind") == "ServiceAccount":
+            sns = bns
         subj = f"{s.get('kind', 'Unknown')}:{sns + '/' if sns else ''}{sname}"
         rbac_bindings.append({
             "name": f"rb/{bns}/{bname}",
@@ -209,6 +262,7 @@ for b in rbs:
             "cluster_admin": False,
             "wildcard_rules": wildcard,
             "grants_secrets": secrets,
+            "powers": powers,
         })
 
 np_counts = {ns["metadata"]["name"]: 0 for ns in namespaces}
@@ -354,7 +408,8 @@ if items is not None:
             r, parents=parents, https_redirect=bool(rules) and all(redirects_https(x) for x in rules),
             backends=[{"namespace": n, "name": s} for n, s in backends]))
 
-metadata = {"exported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+metadata = {"exported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "powers_recorded": True}
 # The name this cluster has in scope.clusters; kubectl context names differ.
 if os.environ.get("INFRAGUARD_CLUSTER"):
     metadata["target"] = os.environ["INFRAGUARD_CLUSTER"]

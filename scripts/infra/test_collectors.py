@@ -304,6 +304,135 @@ class Collectors(unittest.TestCase):
         for section in missing:
             self.assertNotIn(section, s)
 
+    def rbac(self, rules, namespaced=False):
+        """Binds one ClusterRole per entry to its own user; returns the bindings by entry name."""
+        roles = [{"metadata": {"name": n}, "rules": r} for n, r in rules.items()]
+        bindings = [{"metadata": dict({"name": n}, **({"namespace": "a"} if namespaced else {})),
+                     "roleRef": {"kind": "ClusterRole", "name": n},
+                     "subjects": [{"kind": "User", "name": n}]} for n in rules]
+        self.fake_kubectl({"clusterroles": roles, "rolebindings" if namespaced else "clusterrolebindings": bindings})
+        s = self.collect("collect-k8s.sh")
+        self.assertIs(s["metadata"].get("powers_recorded"), True)
+        return {b["name"].split("/")[-1]: b for b in s["rbac_bindings"]}
+
+    def powers(self, rules, **kw):
+        return {n: [(p["power"], p["limited"]) for p in b["powers"]] for n, b in self.rbac(rules, **kw).items()}
+
+    @staticmethod
+    def rule(verbs, resources, group="", names=None):
+        r = {"apiGroups": [group], "resources": resources.split(), "verbs": verbs.split()}
+        if names:
+            r["resourceNames"] = names
+        return r
+
+    def test_k8s_records_each_power(self):
+        rbac, certs, hooks = "rbac.authorization.k8s.io", "certificates.k8s.io", "admissionregistration.k8s.io"
+        rows = [
+            ("exec", "create", "pods/exec pods/attach", ""),
+            ("exec", "patch update", "pods/ephemeralcontainers", ""),
+            ("run-workloads", "create", "pods", ""),
+            ("run-workloads", "create update patch", "deployments statefulsets daemonsets", "apps"),
+            ("run-workloads", "create update patch", "jobs cronjobs", "batch"),
+            ("mint-tokens", "create", "serviceaccounts/token", ""),
+            ("impersonate", "impersonate", "users groups serviceaccounts", ""),
+            ("bind", "bind", "roles clusterroles", rbac),
+            ("escalate", "escalate", "roles clusterroles", rbac),
+            ("write-bindings", "create update patch", "rolebindings clusterrolebindings", rbac),
+            ("write-roles", "create update patch", "roles clusterroles", rbac),
+            ("kubelet", "get create", "nodes/proxy", ""),
+            ("approve", "update patch", "certificatesigningrequests/approval", certs),
+            ("sign", "approve", "signers", certs),
+            ("admission", "create update patch", "validatingwebhookconfigurations mutatingwebhookconfigurations", hooks),
+        ]
+        rules, want = {}, {}
+        for power, verbs, resources, group in rows:
+            for verb in verbs.split():
+                for resource in resources.split():
+                    name = f"{power}-{verb}-{resource.replace('/', '-')}"
+                    rules[name] = [self.rule(verb, resource, group)]
+                    want[name] = [(power, False)]
+        self.assertEqual(self.powers(rules), want)
+
+    def test_k8s_power_wildcards(self):
+        everything = ["admission", "approve", "bind", "escalate", "exec", "impersonate", "kubelet", "mint-tokens",
+                      "run-workloads", "sign", "write-bindings", "write-roles"]
+        got = self.powers({
+            "all": [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}],
+            "pods-sub": [self.rule("create", "pods/*")],
+            "any-exec": [self.rule("create", "*/exec")],
+            "any-group": [self.rule("create", "deployments", "*")],
+            "any-verb": [self.rule("*", "serviceaccounts/token")],
+            "none": [],
+        })
+        self.assertEqual({n: [p for p, _ in v] for n, v in got.items()}, {
+            "all": everything, "pods-sub": ["exec"], "any-exec": ["exec"], "any-group": ["run-workloads"],
+            "any-verb": ["mint-tokens"], "none": []})
+
+    def test_k8s_power_near_misses(self):
+        rules = {
+            "get-exec": [self.rule("get", "pods/exec")],
+            "wrong-group": [self.rule("create", "pods", "example.com")],
+            "list-bindings": [self.rule("list", "rolebindings", "rbac.authorization.k8s.io")],
+            "core-deployments": [self.rule("create", "deployments")],
+            "parent-only": [self.rule("create", "serviceaccounts nodes")],
+            "subresource-only": [self.rule("create", "pods/log */status pods/exec/x")],
+            "patch-pods": [self.rule("patch", "pods")],
+            "approve-elsewhere": [self.rule("approve", "signers")],
+            "no-group": [{"resources": ["pods"], "verbs": ["create"]}],
+            "urls": [{"nonResourceURLs": ["*"], "verbs": ["get"]}],
+        }
+        self.assertEqual(self.powers(rules), {n: [] for n in rules})
+
+    def test_k8s_limited_power(self):
+        named = self.rule("create", "pods/exec", names=["x"])
+        got = self.powers({
+            "limited": [named],
+            "both": [named, self.rule("create", "pods/attach")],
+            "other-order": [self.rule("create", "pods/attach"), named],
+            "two-limited": [named, self.rule("patch", "pods/ephemeralcontainers", names=["y"])],
+            # create is kept although resourceNames cannot really restrict it.
+            "create": [self.rule("create", "pods", names=["x"])],
+        })
+        self.assertEqual(got, {"limited": [("exec", True)], "both": [("exec", False)], "other-order": [("exec", False)],
+                               "two-limited": [("exec", True)], "create": [("run-workloads", True)]})
+
+    def test_k8s_rolebinding_powers_come_from_its_role(self):
+        roles = [{"metadata": {"name": "r", "namespace": "a"}, "rules": [self.rule("create", "pods/exec")]},
+                 {"metadata": {"name": "r", "namespace": "b"}, "rules": [self.rule("create", "pods")]}]
+        self.fake_kubectl({"roles": roles, "rolebindings": [
+            {"metadata": {"name": "rb", "namespace": "a"}, "roleRef": {"kind": "Role", "name": "r"},
+             "subjects": [{"kind": "User", "name": "u"}]}]})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual(s["rbac_bindings"][0]["powers"], [{"power": "exec", "limited": False}])
+        got = self.powers({"cr": [self.rule("create", "pods")]}, namespaced=True)
+        self.assertEqual(got, {"cr": [("run-workloads", False)]})
+
+    def test_k8s_subject_namespace_defaults_to_the_bindings(self):
+        subjects = [{"kind": "ServiceAccount", "name": "own"},
+                    {"kind": "ServiceAccount", "name": "other", "namespace": "b"},
+                    {"kind": "User", "name": "u"}, {"kind": "Group", "name": "g"}]
+        ref = {"kind": "ClusterRole", "name": "r"}
+        self.fake_kubectl({
+            "rolebindings": [{"metadata": {"name": "rb", "namespace": "a"}, "roleRef": ref, "subjects": subjects}],
+            "clusterrolebindings": [{"metadata": {"name": "crb"}, "roleRef": ref, "subjects": subjects[:1]}],
+        })
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual([b["subject"] for b in s["rbac_bindings"]], [
+            "ServiceAccount:own", "ServiceAccount:a/own", "ServiceAccount:b/other", "User:u", "Group:g"])
+
+    def test_k8s_secrets_need_the_core_group(self):
+        got = self.rbac({
+            "core": [self.rule("get", "secrets")],
+            "any-group": [self.rule("list", "secrets", "*")],
+            "any-resource": [self.rule("watch", "*")],
+            "other-group": [self.rule("get", "secrets", "example.com")],
+            "other-group-any": [self.rule("get", "*", "apps")],
+            "named": [self.rule("get", "secrets", names=["x"])],
+            "named-and-open": [self.rule("get", "secrets", names=["x"]), self.rule("get", "secrets")],
+        })
+        self.assertEqual({n for n, b in got.items() if b["grants_secrets"]},
+                         {"core", "any-group", "any-resource", "named-and-open"})
+
     def host_files(self, sshd="", daemon=None):
         write(os.path.join(self.root, "etc/ssh/sshd_config"), sshd)
         if daemon is not None:
