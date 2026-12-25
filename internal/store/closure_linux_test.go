@@ -221,7 +221,7 @@ func TestQualifyFullReportLifecycle(t *testing.T) {
 func TestCeilingsCannotReachTheDiskBudgetEvenWithLeftovers(t *testing.T) {
 	const slack = maxEvidence * 4096      // one filesystem block per evidence file
 	leftover := int64(findings.MaxReport) // one abandoned report that stayed
-	worst := int64(findings.MaxEvidenceTotal) + findings.MaxReport + audit.MaxSize + reserveSize + slack + leftover
+	worst := int64(findings.MaxEvidenceTotal) + maxInput + findings.MaxReport + audit.MaxSize + reserveSize + slack + leftover
 	if worst >= MaxDisk {
 		t.Fatalf("worst case %d bytes can reach the %d byte budget", worst, int64(MaxDisk))
 	}

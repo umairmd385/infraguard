@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
@@ -140,6 +142,134 @@ func TestG5ReportRecordsSnapshotDigest(t *testing.T) {
 	sum := sha256.Sum256([]byte(gateSnapshot))
 	if got := gateDecode(t, path).Digests["snapshot"]; got != hex.EncodeToString(sum[:]) {
 		t.Errorf("snapshot digest %q", got)
+	}
+}
+
+func TestSnapshotCopyIsKeptAndChecked(t *testing.T) {
+	_, path := gateRun(t)
+	kept := filepath.Join(filepath.Dir(path), "input-snapshot.json")
+	if b, err := os.ReadFile(kept); err != nil || string(b) != gateSnapshot {
+		t.Fatalf("%v %q", err, b)
+	}
+	html := func() (int, string) {
+		code, _, errs := run(env(nil), "report", "--input", path, "--format", "html")
+		return code, errs
+	}
+	if code, errs := html(); code == ExitInvalid {
+		t.Fatalf("untouched run: exit %d, %s", code, errs)
+	}
+	if err := os.WriteFile(kept, []byte(strings.Replace(gateSnapshot, "2", "1", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, errs := html(); code != ExitInvalid || !strings.Contains(errs, "does not verify") {
+		t.Errorf("report: exit %d, %q", code, errs)
+	}
+	if _, out, _ := run(env(nil), "history", "--dir", filepath.Dir(filepath.Dir(path))); !strings.Contains(out, "UNVERIFIED") {
+		t.Errorf("history: %s", out)
+	}
+}
+
+// gateRerun audits the gateRun folder again, with the given snapshot, any more
+// infra settings, and calling
+// started, if any, once the run folder exists and before any check. It returns
+// the exit code, the report and the run folder.
+func gateRerun(t *testing.T, snapshot, infra string, started func(runDir string), e Env) (int, findings.Report, string) {
+	t.Helper()
+	dir, _ := gateRun(t)
+	reports := filepath.Join(dir, "reports")
+	if err := os.RemoveAll(reports); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "host.json"), []byte(snapshot), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "host.yaml")
+	body, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(strings.Replace(string(body), "host.json", "host.json"+infra, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := func() string {
+		m, _ := filepath.Glob(filepath.Join(reports, "*"))
+		if len(m) != 1 {
+			t.Fatalf("run folders: %v", m)
+		}
+		return m[0]
+	}
+	var out strings.Builder
+	errs := writerFunc(func(p []byte) (int, error) {
+		if started != nil && strings.Contains(string(p), "audit started") {
+			started(folder())
+		}
+		return len(p), nil
+	})
+	code := Run([]string{"audit", "--config", config}, &out, errs, e)
+	return code, gateDecode(t, filepath.Join(folder(), "report.json")), folder()
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// allChecks says whether every check ended as an ERROR with this reason.
+func allChecks(rep findings.Report, reason string) bool {
+	for _, c := range rep.Checks {
+		if c.State != findings.Error || c.Reason != reason {
+			return false
+		}
+	}
+	return len(rep.Checks) > 0
+}
+
+func TestUnparsedSnapshotIsNotCopied(t *testing.T) {
+	_, rep, folder := gateRerun(t, "aws_secret_access_key = x", "", nil, env(nil))
+	if !allChecks(rep, "snapshot_invalid") || rep.Digests["snapshot"] == "" {
+		t.Errorf("%+v %v", rep.Checks, rep.Digests)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "input-snapshot.json")); !os.IsNotExist(err) {
+		t.Errorf("copy of an unparsed snapshot: %v", err)
+	}
+}
+
+// A snapshot that parses is what the run read, even when it is too old to judge.
+func TestStaleSnapshotIsCopied(t *testing.T) {
+	stale := `{"metadata":{"exported_at":"2001-01-01T00:00:00Z"},"sysctl":{"kptr_restrict":2}}`
+	_, rep, folder := gateRerun(t, stale, ", max_snapshot_age: 24h", nil, env(nil))
+	if len(rep.Checks) == 0 || rep.Checks[0].Reason != "snapshot_stale" {
+		t.Errorf("%+v", rep.Checks)
+	}
+	if b, err := os.ReadFile(filepath.Join(folder, "input-snapshot.json")); err != nil || string(b) != stale {
+		t.Errorf("%v %q", err, b)
+	}
+}
+
+func TestSnapshotThatCannotBeKeptIsNotJudged(t *testing.T) {
+	code, rep, _ := gateRerun(t, gateSnapshot, "", func(folder string) {
+		if err := os.WriteFile(filepath.Join(folder, "input-snapshot.json"), []byte("planted"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}, env(nil))
+	if code != ExitInternal || rep.Execution != "aborted" || !allChecks(rep, "snapshot_copy_failed") {
+		t.Errorf("exit %d, %s, %+v", code, rep.Execution, rep.Checks)
+	}
+}
+
+// A run cancelled before its snapshot is kept was cancelled; nothing failed.
+func TestCancelledBeforeTheSnapshotIsKept(t *testing.T) {
+	signals := make(chan os.Signal)
+	e := env(nil)
+	e.Signals = func() (<-chan os.Signal, func()) { return signals, func() {} }
+	code, rep, folder := gateRerun(t, gateSnapshot, "", func(string) {
+		signals <- syscall.SIGINT
+		time.Sleep(200 * time.Millisecond) // it cancels at once, then waits for this writer
+	}, e)
+	if code != engine.ExitIncomplete || rep.Execution != "aborted" || !allChecks(rep, "cancelled") {
+		t.Errorf("exit %d, %s, %+v", code, rep.Execution, rep.Checks)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "input-snapshot.json")); !os.IsNotExist(err) {
+		t.Errorf("copy after cancellation: %v", err)
 	}
 }
 

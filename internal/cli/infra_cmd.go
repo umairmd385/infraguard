@@ -66,6 +66,14 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	if err != nil {
 		return markAllInfra(plan, findings.Error, "snapshot_invalid", false)
 	}
+	// Kept once it is known to be a snapshot, so that a wrong snapshot_file is
+	// never copied.
+	if err := guard.AddInput(raw); err != nil {
+		if ctx.Err() != nil {
+			return markAllInfra(plan, findings.Error, "cancelled", false)
+		}
+		return markAllInfra(plan, findings.Error, "snapshot_copy_failed", true)
+	}
 	if meta == nil {
 		meta = &infra.SnapshotMetadata{}
 	}
