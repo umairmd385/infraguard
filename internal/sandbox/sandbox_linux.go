@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -360,6 +361,15 @@ func runInitChild() error {
 	}
 	limitCPUs(cfg.Limits.Procs)
 
+	// The memory limit counts this process too, so one that goes on running
+	// takes it here and one that only has to start the target takes it last.
+	if cfg.CanaryPort != 0 || cfg.LoopbackBridge {
+		lim := unix.Rlimit{Cur: uint64(cfg.Limits.MemoryBytes), Max: uint64(cfg.Limits.MemoryBytes)}
+		if err := unix.Setrlimit(unix.RLIMIT_DATA, &lim); err != nil {
+			return fmt.Errorf("setrlimit %d: %w", unix.RLIMIT_DATA, err)
+		}
+	}
+
 	if cfg.CanaryPort != 0 {
 		return runCanaryProbes(cfg.CanaryPort)
 	}
@@ -427,7 +437,34 @@ func runInitChild() error {
 	if err := dropPrivileges(families); err != nil {
 		return err
 	}
-	return unix.Exec("/bin/target", cfg.Argv, cfg.Env)
+	return execUnderMemoryLimit("/bin/target", cfg.Argv, cfg.Env, uint64(cfg.Limits.MemoryBytes))
+}
+
+// execUnderMemoryLimit applies the memory limit and becomes the program at
+// path; it returns only on failure. Nothing between the two may allocate: this
+// process is a Go program whose data can already be near a small limit, and a
+// heap that then has to grow is fatal. So everything the call needs is built
+// first, and execve is made directly.
+func execUnderMemoryLimit(path string, argv, env []string, limit uint64) error {
+	name, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	args, err := syscall.SlicePtrFromStrings(argv)
+	if err != nil {
+		return err
+	}
+	vars, err := syscall.SlicePtrFromStrings(env)
+	if err != nil {
+		return err
+	}
+	lim := unix.Rlimit{Cur: limit, Max: limit}
+	if err := unix.Setrlimit(unix.RLIMIT_DATA, &lim); err != nil {
+		return fmt.Errorf("setrlimit %d: %w", unix.RLIMIT_DATA, err)
+	}
+	_, _, errno := syscall.RawSyscall(syscall.SYS_EXECVE, uintptr(unsafe.Pointer(name)),
+		uintptr(unsafe.Pointer(&args[0])), uintptr(unsafe.Pointer(&vars[0])))
+	return fmt.Errorf("execve %s: %w", path, errno)
 }
 
 func bindReadOnlyDir(src, dst string) error {
@@ -441,7 +478,8 @@ func bindReadOnlyDir(src, dst string) error {
 	})
 }
 
-// setRLimits applies hard limits the target cannot raise. RLIMIT_NPROC bounds
+// setRLimits applies hard limits the target cannot raise, all but the memory
+// limit, which runInitChild applies itself. RLIMIT_NPROC bounds
 // tasks for the whole sandbox: since Linux 5.14 the kernel counts them per user
 // namespace and UID, and each run has its own namespace. Older kernels count all
 // tasks of the host UID, so there forks fail sooner than Procs, never later.
@@ -453,7 +491,6 @@ func setRLimits(l Limits, cpuSec uint64) error {
 		res int
 		val uint64
 	}{
-		{unix.RLIMIT_DATA, uint64(l.MemoryBytes)},
 		{unix.RLIMIT_FSIZE, uint64(l.ScratchBytes)},
 		{unix.RLIMIT_CPU, cpuSec},
 		{unix.RLIMIT_NOFILE, MaxFDCount},
