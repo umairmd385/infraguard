@@ -5,6 +5,7 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,11 @@ const gateSnapshot = `{"sysctl":{"kptr_restrict":2,"suid_dumpable":0}}`
 // gateRun audits a host snapshot without an SSH section, so one check is UNKNOWN.
 func gateRun(t *testing.T) (dir, reportPath string) {
 	t.Helper()
+	return gateRunOn(t, gateSnapshot, "host-sysctl, host-ssh")
+}
+
+func gateRunOn(t *testing.T, snapshot, modules string) (dir, reportPath string) {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,10 +34,10 @@ func gateRun(t *testing.T) (dir, reportPath string) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"host.json": gateSnapshot, "host.yaml": `version: 1
+	for name, body := range map[string]string{"host.json": snapshot, "host.yaml": `version: 1
 project: {name: gates, environment: production}
 scope: {hosts: [node-1]}
-assessment: {activity: host, network: local, modules: [host-sysctl, host-ssh]}
+assessment: {activity: host, network: local, modules: [` + modules + `]}
 infra: {snapshot_file: host.json}
 reporting: {output_directory: ./reports, formats: [json]}
 `} {
@@ -332,4 +338,49 @@ passive: {providers: [shodan]}
 reporting: {output_directory: ./reports, formats: [json]}
 `)
 	gatePanic(t, "discovery.shodan", "audit", "--config", p)
+}
+
+func TestSnapshotFindingsCarryEvidenceEndToEnd(t *testing.T) {
+	_, path := gateRunOn(t, `{"sysctl":{"kptr_restrict":0,"suid_dumpable":0}}`, "host-sysctl")
+	rep := gateDecode(t, path)
+	if rep.SchemaVersion != findings.SchemaVersion || len(rep.Findings) != 1 || len(rep.Findings[0].Evidence) != 1 {
+		t.Fatalf("schema %s, findings %+v", rep.SchemaVersion, rep.Findings)
+	}
+	data := rep.Findings[0].Evidence[0].Data
+	if data["pointer"] != "/sysctl" || data["input"] != rep.Digests["snapshot"] {
+		t.Errorf("evidence %v, snapshot digest %q", data, rep.Digests["snapshot"])
+	}
+}
+
+func TestFindingWithoutEvidenceIsSeen(t *testing.T) {
+	with := findings.Finding{Evidence: []findings.Evidence{{}}}
+	if lacksEvidence(nil) || lacksEvidence([]findings.Finding{with}) {
+		t.Error("reported as lacking")
+	}
+	if !lacksEvidence([]findings.Finding{with, {}}) {
+		t.Error("missing evidence not seen")
+	}
+}
+
+// Evidence must not push findings over a limit of the run or the report.
+func TestFindingLimitPublishesWithEvidence(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"containers":[`)
+	for i := range findings.MaxFindings {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"name":"c%04d","privileged":true}`, i)
+	}
+	b.WriteString(`]}`)
+	_, path := gateRunOn(t, b.String(), "docker-daemon")
+	rep := gateDecode(t, path)
+	if len(rep.Findings) != findings.MaxFindings || rep.Omitted.Findings != 0 || rep.Omitted.Evidence != 0 {
+		t.Fatalf("%d findings, omitted %+v", len(rep.Findings), rep.Omitted)
+	}
+	for _, f := range rep.Findings {
+		if len(f.Evidence) != 1 {
+			t.Fatalf("%s: %d evidence items", f.Title, len(f.Evidence))
+		}
+	}
 }
