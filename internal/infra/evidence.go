@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +48,38 @@ func (s source) item(pointer string, fields map[string]string) []findings.Eviden
 		return nil
 	}
 	return []findings.Evidence{e}
+}
+
+// ref is an item of the snapshot that a finding rests on.
+type ref struct {
+	pointer string
+	fields  map[string]string
+}
+
+// maxItems is the most evidence a finding may carry.
+const maxItems = 8
+
+// items is the evidence for refs, one item per pointer. Past maxItems the first
+// carries the count of them all.
+func (s source) items(refs ...ref) []findings.Evidence {
+	var list []ref
+	for _, r := range refs {
+		i := slices.IndexFunc(list, func(have ref) bool { return have.pointer == r.pointer })
+		if i < 0 {
+			i = len(list)
+			list = append(list, ref{r.pointer, map[string]string{}})
+		}
+		maps.Copy(list[i].fields, r.fields)
+	}
+	if len(list) > maxItems {
+		list[0].fields["count"] = strconv.Itoa(len(list))
+		list = list[:maxItems]
+	}
+	var out []findings.Evidence
+	for _, r := range list {
+		out = append(out, s.item(r.pointer, r.fields)...)
+	}
+	return out
 }
 
 // lookup returns what the file holds at pointer, nil if nothing. The pointers
@@ -104,4 +138,60 @@ func joinRanges(ranges []PortRange) string {
 		out[i] = fmt.Sprintf("%s:%d-%d", r.Protocol, r.From, r.To)
 	}
 	return strings.Join(out, ",")
+}
+
+// joinPowers writes each power as its name, with :limited if it is.
+func joinPowers(powers []k8sPower) string {
+	out := make([]string, len(powers))
+	for i, p := range powers {
+		out[i] = p.Power
+		if p.Limited {
+			out[i] += ":limited"
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// objectName writes a parent or backend as [namespace/]name[#section][@port].
+func objectName(namespace, name, section string, port int) string {
+	if namespace != "" {
+		name = namespace + "/" + name
+	}
+	if section != "" {
+		name += "#" + section
+	}
+	if port != 0 {
+		name += "@" + strconv.Itoa(port)
+	}
+	return name
+}
+
+// annotated adds to fields those of names that annotations has.
+func annotated(fields, annotations map[string]string, names ...string) map[string]string {
+	for _, name := range names {
+		if v, ok := annotations[name]; ok {
+			fields["annotation."+name] = v
+		}
+	}
+	return fields
+}
+
+// workload is workload i, with the fields a rule read beside its name.
+func (snap K8sSnapshot) workload(i int, fields map[string]string) ref {
+	w := snap.Workloads[i]
+	fields["namespace"], fields["name"] = w.Namespace, w.Name
+	return ref{at("/workloads", i), fields}
+}
+
+// binding is RBAC binding i, with the fields a rule read beside its subject.
+func (snap K8sSnapshot) binding(i int, fields map[string]string) ref {
+	b := snap.RBACBindings[i]
+	fields["name"], fields["subject"] = b.Name, b.Subject
+	fields["system_subject"] = strconv.FormatBool(b.SystemSubject)
+	return ref{at("/rbac_bindings", i), fields}
+}
+
+// powers is RBAC binding i as the escalation rules read it.
+func (snap K8sSnapshot) powers(i int) ref {
+	return snap.binding(i, map[string]string{"powers": joinPowers(snap.RBACBindings[i].Powers)})
 }

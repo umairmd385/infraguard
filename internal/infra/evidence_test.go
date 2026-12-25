@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +16,8 @@ import (
 )
 
 // checkEvidence resolves every pointer in raw and compares the copied values.
-// "input", "pointer" and "count" are not fields of the item.
+// "input", "pointer" and "count" are not fields of the item: a count is of the
+// list it points to, or, on another item, of more than the finding could show.
 func checkEvidence(t *testing.T, raw []byte, list []findings.Finding) {
 	t.Helper()
 	sum := sha256.Sum256(raw)
@@ -46,8 +48,18 @@ func checkEvidence(t *testing.T, raw []byte, list []findings.Finding) {
 				case k == "input" || k == "pointer":
 					continue
 				case k == "count":
-					a, isList := at.([]any)
-					v, found = json.Number(strconv.Itoa(len(a))), isList
+					if a, isList := at.([]any); isList {
+						v = json.Number(strconv.Itoa(len(a)))
+						break
+					}
+					if n, err := strconv.Atoi(got); err != nil || n < 8 || len(f.Evidence) != 8 {
+						t.Errorf("%s: count %q with %d items", f.Key, got, len(f.Evidence))
+					}
+					continue
+				case k == "annotation.nginx":
+					obj, _ := at.(map[string]any)
+					obj, _ = obj["annotations"].(map[string]any)
+					v = strconv.FormatBool(hasAnnotationKey(obj, "nginx.ingress.kubernetes.io/"))
 				case k == "value":
 					v = at
 				default:
@@ -92,8 +104,18 @@ func resolve(doc any, pointer string) (any, bool) {
 	return doc, true
 }
 
-// evidenceValue formats a snapshot value as evidence copies it. A port range
-// is protocol:from-to.
+func hasAnnotationKey(annotations map[string]any, prefix string) bool {
+	for k := range annotations {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// evidenceValue formats a snapshot value as evidence copies it. A port range is
+// protocol:from-to, a power name[:limited], a listener protocol:port:name, and a
+// parent or backend [namespace/]name[#section][@port].
 func evidenceValue(v any) string {
 	switch v := v.(type) {
 	case []any:
@@ -103,7 +125,28 @@ func evidenceValue(v any) string {
 		}
 		return strings.Join(parts, ",")
 	case map[string]any:
-		return fmt.Sprintf("%v:%v-%v", v["protocol"], v["from"], v["to"])
+		switch {
+		case v["power"] != nil:
+			if v["limited"] == true {
+				return fmt.Sprint(v["power"], ":limited")
+			}
+			return fmt.Sprint(v["power"])
+		case v["from"] != nil:
+			return fmt.Sprintf("%v:%v-%v", v["protocol"], v["from"], v["to"])
+		case v["protocol"] != nil:
+			return fmt.Sprintf("%v:%v:%v", v["protocol"], v["port"], v["name"])
+		}
+		out := fmt.Sprint(v["name"])
+		if v["namespace"] != nil {
+			out = fmt.Sprint(v["namespace"], "/", out)
+		}
+		if v["section_name"] != nil {
+			out += fmt.Sprint("#", v["section_name"])
+		}
+		if v["port"] != nil {
+			out += fmt.Sprint("@", v["port"])
+		}
+		return out
 	default:
 		return fmt.Sprint(v)
 	}
@@ -274,4 +317,263 @@ func TestEvidenceOmitsAbsentFields(t *testing.T) {
 	wantPrefixes(t, finds, "docker-unencrypted-tcp", "docker-no-new-privs-missing", "docker-socket-mounted",
 		"host-insecure-sysctl", "host-ssh-root-login")
 	checkEvidence(t, raw, finds)
+}
+
+// Every Kubernetes rule fires. The gateway has 10 routes without a redirect and
+// one with.
+func fullK8sSnapshot() string {
+	routes := []string{`{"namespace":"edge","name":"safe","https_redirect":true,"parents":[{"name":"gw"}],"backends":[]}`}
+	for i := range 10 {
+		routes = append(routes, fmt.Sprintf(`{"namespace":"web","name":"r%d","https_redirect":false,
+			"parents":[{"namespace":"edge","name":"gw","section_name":"http","port":80}],
+			"backends":[{"namespace":"web","name":"app"},{"namespace":"web","name":"grafana"}]}`, i))
+	}
+	return `{
+	"metadata": {"exported_at": "2026-12-24T09:00:00Z", "powers_recorded": true},
+	"workloads": [
+		{"namespace":"web","name":"ok","replicas":1,"privileged":false,"host_namespace":false,"run_as_non_root":true,
+		 "host_path_mounts":false,"automount_sa_token":false,"writable_rootfs":false,"exposed_ai_port":false,"service_account_names":[]},
+		{"namespace":"web","name":"bad","replicas":3,"privileged":true,"host_namespace":true,"run_as_non_root":false,
+		 "host_path_mounts":true,"automount_sa_token":true,"writable_rootfs":true,"exposed_ai_port":true,
+		 "service_account_names":["plain","s3","s3-old"]},
+		{"namespace":"ci","name":"runner","replicas":1,"privileged":false,"host_namespace":false,"run_as_non_root":true,
+		 "host_path_mounts":false,"automount_sa_token":true,"writable_rootfs":false,"exposed_ai_port":false,"service_account_names":["runner"]}
+	],
+	"namespaces": [{"name":"good","pod_security_enforce":"baseline"},{"name":"web","pod_security_enforce":""},
+		{"name":"legacy","pod_security_enforce":"privileged"}],
+	"service_accounts": [
+		{"namespace":"ci","name":"s3","role_arn":"arn:aws:iam::123456789012:role/other"},
+		{"namespace":"web","name":"s3","role_arn":"arn:aws:iam::123456789012:role/app"},
+		{"namespace":"web","name":"s3-old","role_arn":"arn:aws:iam::123456789012:role/app"}
+	],
+	"rbac_bindings": [
+		{"name":"crb/system","subject":"Group:system:masters","system_subject":true,"cluster_admin":true,"wildcard_rules":true,"grants_secrets":true,"powers":[]},
+		{"name":"crb/wide","subject":"User:other","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":true,"powers":[]},
+		{"name":"crb/wide","subject":"Group:admins","system_subject":false,"cluster_admin":true,"wildcard_rules":true,"grants_secrets":true,"powers":[{"power":"exec","limited":false}]},
+		{"name":"rb/ci/e","subject":"User:dev","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"exec","limited":false},{"power":"mint-tokens","limited":true}]},
+		{"name":"rb/ops/w","subject":"ServiceAccount:ci/runner","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"write-bindings","limited":false}]},
+		{"name":"rb/ops/b","subject":"Group:system:serviceaccounts:ci","system_subject":true,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"bind","limited":false}]},
+		{"name":"crb/i","subject":"ServiceAccount:ops/admin","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"impersonate","limited":false}]},
+		{"name":"crb/a","subject":"User:signer","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"approve","limited":false}]},
+		{"name":"crb/s","subject":"User:signer","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"sign","limited":true}]},
+		{"name":"rb/web/k","subject":"User:ops","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,
+		 "powers":[{"power":"kubelet","limited":false},{"power":"run-workloads","limited":true},{"power":"admission","limited":false}]}
+	],
+	"network_policies": [{"namespace":"good","policy_count":2},{"namespace":"web","policy_count":0}],
+	"services": [
+		{"namespace":"web","name":"app","type":"ClusterIP","load_balancer_class":"","source_ranges":[],"annotations":{},"images":["example/app:1"]},
+		{"namespace":"web","name":"console","type":"ClusterIP","load_balancer_class":"","source_ranges":[],"annotations":{},"images":["example/sidecar:1","dpage/pgadmin4:8"]},
+		{"namespace":"web","name":"db","type":"LoadBalancer","load_balancer_class":"","source_ranges":["10.0.0.0/8","0.0.0.0/0"],
+		 "annotations":{"service.beta.kubernetes.io/aws-load-balancer-type":"external","service.beta.kubernetes.io/aws-load-balancer-scheme":"internet-facing"},
+		 "images":["adminer:4"]}
+	],
+	"ingresses": [
+		{"namespace":"web","name":"nginx","class":"nginx","tls":true,"annotations":{"nginx.ingress.kubernetes.io/ssl-redirect":"false"},"backends":["app","console"]},
+		{"namespace":"web","name":"member","class":"alb","tls":true,"annotations":{"alb.ingress.kubernetes.io/group.name":"g"},"backends":["grafana"]},
+		{"namespace":"edge","name":"leader","class":"alb","tls":true,"annotations":{"alb.ingress.kubernetes.io/group.name":"g","alb.ingress.kubernetes.io/scheme":"internet-facing"},"backends":[]},
+		{"namespace":"web","name":"unsaid","class":"alb","tls":true,"annotations":{},"backends":["console"]}
+	],
+	"gateways": [
+		{"namespace":"edge","name":"inside","class":"gke-l7-rilb","annotations":{},"listeners":[{"name":"https","protocol":"HTTPS","port":443}]},
+		{"namespace":"edge","name":"gw","class":"istio","annotations":{},"listeners":[{"name":"https","protocol":"HTTPS","port":443},{"name":"http","protocol":"HTTP","port":80}]}
+	],
+	"http_routes": [` + strings.Join(routes, ",") + `]
+}`
+}
+
+var k8sModules = []string{"k8s-workloads", "k8s-rbac", "k8s-network"}
+
+// k8sEvidence evaluates raw, checks all evidence, and returns the pointers of
+// each finding by key.
+func k8sEvidence(t *testing.T, raw string) ([]findings.Finding, map[string][]string) {
+	t.Helper()
+	snap, err := ParseK8sSnapshot([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds := EvaluateK8s("prod", k8sModules, snap)
+	checkEvidence(t, []byte(raw), finds)
+	pointers := map[string][]string{}
+	for _, f := range finds {
+		for _, e := range f.Evidence {
+			pointers[f.Key] = append(pointers[f.Key], e.Data["pointer"])
+		}
+	}
+	return finds, pointers
+}
+
+func wantPointers(t *testing.T, got map[string][]string, key string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got[key], want) {
+		t.Errorf("%s: pointers %v, want %v", key, got[key], want)
+	}
+}
+
+func dataOf(list []findings.Finding, key string, i int) map[string]string {
+	for _, f := range list {
+		if f.Key == key && i < len(f.Evidence) {
+			return f.Evidence[i].Data
+		}
+	}
+	return nil
+}
+
+func TestK8sFindingsCarryEvidence(t *testing.T) {
+	finds, got := k8sEvidence(t, fullK8sSnapshot())
+	wantPrefixes(t, finds, "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
+		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service", "k8s-psa-missing",
+		"k8s-psa-privileged", "k8s-irsa-role", "k8s-rbac-wildcard", "k8s-cluster-admin-binding",
+		"k8s-rbac-secrets-access", "k8s-default-allow-namespace", "k8s-exposed-admin-ui",
+		"k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer",
+		"k8s-escalation-path", "k8s-power-exec", "k8s-power-mint-tokens", "k8s-power-grant", "k8s-power-impersonate",
+		"k8s-power-approve-certs", "k8s-power-kubelet", "k8s-power-run-workloads", "k8s-power-admission")
+
+	wantPointers(t, got, "k8s-privileged-pod:web/bad", "/workloads/1")
+	wantPointers(t, got, "k8s-psa-missing:web", "/namespaces/1")
+	wantPointers(t, got, "k8s-irsa-role:arn:aws:iam::123456789012:role/app:web/bad",
+		"/workloads/1", "/service_accounts/1", "/service_accounts/2")
+	wantPointers(t, got, "k8s-cluster-admin-binding:crb/wide:Group:admins", "/rbac_bindings/2")
+	wantPointers(t, got, "k8s-default-allow-namespace:web", "/network_policies/1")
+
+	// Matched by image, by name, and through the group member that says the scheme.
+	wantPointers(t, got, "k8s-exposed-admin-ui:ingress:web/nginx:web/console", "/ingresses/0", "/services/1")
+	wantPointers(t, got, "k8s-exposed-admin-ui:ingress:web/member:web/grafana", "/ingresses/1", "/ingresses/2")
+	wantPointers(t, got, "k8s-admin-ui-unknown-scheme:ingress:web/unsaid:web/console", "/ingresses/3", "/services/1")
+	wantPointers(t, got, "k8s-exposed-admin-ui:httproute:web/r0:web/grafana", "/http_routes/1", "/gateways/1")
+	const db = "k8s-exposed-admin-ui:service:web/db:web/db"
+	wantPointers(t, got, db, "/services/2")
+	if d := dataOf(finds, db, 0); d["images"] != "adminer:4" || d["source_ranges"] != "10.0.0.0/8,0.0.0.0/0" {
+		t.Errorf("%s: %v", db, d)
+	}
+
+	const gateway = "k8s-plain-http-gateway:edge/gw:http"
+	wantPointers(t, got, gateway, "/gateways/1", "/http_routes/1", "/http_routes/2", "/http_routes/3", "/http_routes/4",
+		"/http_routes/5", "/http_routes/6", "/http_routes/7")
+	if d := dataOf(finds, gateway, 0); d["count"] != "10" || d["listeners"] != "HTTPS:443:https,HTTP:80:http" {
+		t.Errorf("%s: %v", gateway, d)
+	}
+
+	// Two permissions of one subject, and one inherited from a group.
+	wantPointers(t, got, "k8s-power-approve-certs:crb/a:User:signer", "/rbac_bindings/7", "/rbac_bindings/8")
+	wantPointers(t, got, "k8s-power-approve-certs:crb/s:User:signer", "/rbac_bindings/8", "/rbac_bindings/7")
+	wantPointers(t, got, "k8s-power-grant:rb/ops/w:ServiceAccount:ci/runner", "/rbac_bindings/4", "/rbac_bindings/5")
+	wantPointers(t, got, "k8s-power-exec:rb/ci/e:User:dev", "/rbac_bindings/3")
+	if d := dataOf(finds, "k8s-power-exec:rb/ci/e:User:dev", 0); d["powers"] != "exec,mint-tokens:limited" {
+		t.Errorf("powers: %v", d)
+	}
+
+	// The step, the pod it runs in, the two halves of the next, and the goal.
+	wantPointers(t, got, "k8s-escalation-path:User:dev", "/rbac_bindings/3", "/workloads/2",
+		"/rbac_bindings/4", "/rbac_bindings/5", "/rbac_bindings/6")
+}
+
+func binding(name, subject, extra string) string {
+	return fmt.Sprintf(`{"name":%q,"subject":%q,%s}`, name, subject, extra)
+}
+
+func bindings(list ...string) string {
+	return `{"metadata":{"powers_recorded":true},"workloads":[],"rbac_bindings":[` + strings.Join(list, ",") + `]}`
+}
+
+func power(names ...string) string {
+	var list []string
+	for _, name := range names {
+		name, limited := strings.CutSuffix(name, "?")
+		list = append(list, fmt.Sprintf(`{"power":%q,"limited":%t}`, name, limited))
+	}
+	return `"powers":[` + strings.Join(list, ",") + `]`
+}
+
+func TestEscalationEvidenceIsWhatTheDecisionRestedOn(t *testing.T) {
+	const all, dev = "Group:system:serviceaccounts", "k8s-escalation-path:User:dev"
+	// One name, several entries of the subject: the unlimited one granted it.
+	_, got := k8sEvidence(t, bindings(binding("crb/x", "User:b", power("exec")), binding("crb/x", "User:a", power("exec?")),
+		binding("crb/x", "User:a", power("exec"))))
+	wantPointers(t, got, "k8s-power-exec:crb/x:User:a", "/rbac_bindings/2")
+
+	// The last account controls the cluster by cluster-admin, or by wildcard rules.
+	for _, field := range []string{"cluster_admin", "wildcard_rules"} {
+		finds, got := k8sEvidence(t, bindings(binding("rb/ops/m", "User:dev", power("mint-tokens")),
+			binding("crb/g", "ServiceAccount:ops/a", `"`+field+`":true,`+power("run-workloads"))))
+		wantPointers(t, got, dev, "/rbac_bindings/0", "/rbac_bindings/1")
+		if d := dataOf(finds, dev, 1); d[field] != "true" {
+			t.Errorf("%s: %v", field, d)
+		}
+	}
+
+	// It holds one half itself, cluster-wide, and all accounts the other: in one
+	// namespace, then cluster-wide.
+	_, got = k8sEvidence(t, bindings(binding("rb/ci/m", "User:dev", power("mint-tokens")),
+		binding("crb/w1", "ServiceAccount:other/w", power("write-bindings")),
+		binding("crb/w2", "ServiceAccount:ci/w", power("write-bindings")),
+		binding("rb/ops/b", all, power("bind")), binding("crb/i", "ServiceAccount:ops/a", power("impersonate"))))
+	wantPointers(t, got, dev, "/rbac_bindings/0", "/rbac_bindings/2", "/rbac_bindings/3", "/rbac_bindings/4")
+	wantPointers(t, got, "k8s-escalation-path:ServiceAccount:other/w", "/rbac_bindings/1", "/rbac_bindings/3", "/rbac_bindings/4")
+	_, got = k8sEvidence(t, bindings(binding("rb/ci/m", "User:dev", power("mint-tokens")),
+		binding("crb/w", "ServiceAccount:ci/w", power("write-bindings")), binding("crb/b", all, power("bind"))))
+	wantPointers(t, got, dev, "/rbac_bindings/0", "/rbac_bindings/1", "/rbac_bindings/2")
+
+	// An account only a workload names.
+	_, got = k8sEvidence(t, `{"metadata":{"powers_recorded":true},"workloads":[{"namespace":"ci","name":"w",
+		"service_account_names":["quiet"]}],"rbac_bindings":[`+binding("rb/ci/r", "User:dev", power("run-workloads"))+","+
+		binding("crb/i", "User:system:serviceaccount:ci:quiet", power("impersonate"))+`]}`)
+	wantPointers(t, got, dev, "/rbac_bindings/0", "/rbac_bindings/1")
+	_, got = k8sEvidence(t, `{"metadata":{"powers_recorded":true},"workloads":[{"namespace":"ci","name":"w",
+		"service_account_names":["quiet"]}],"rbac_bindings":[`+binding("crb/r", "User:dev", power("run-workloads"))+","+
+		binding("crb/i", all+":ci", power("impersonate"))+`]}`)
+	wantPointers(t, got, dev, "/rbac_bindings/0", "/workloads/0", "/rbac_bindings/1")
+}
+
+// Four exec steps rest on nine items: eight are shown, with the total.
+func TestEscalationPathEvidenceIsBounded(t *testing.T) {
+	var workloads, list []string
+	subject := "User:dev"
+	for i := range 4 {
+		list = append(list, binding(fmt.Sprintf("rb/n%d/e", i), subject, power("exec")))
+		workloads = append(workloads, fmt.Sprintf(`{"namespace":"n%d","name":"w","replicas":1,"automount_sa_token":true,
+			"service_account_names":["a"]}`, i))
+		subject = fmt.Sprintf("ServiceAccount:n%d/a", i)
+	}
+	list = append(list, binding("crb/i", subject, power("impersonate")))
+	raw := `{"metadata":{"powers_recorded":true},"workloads":[` + strings.Join(workloads, ",") +
+		`],"rbac_bindings":[` + strings.Join(list, ",") + `]}`
+	const dev = "k8s-escalation-path:User:dev"
+	finds, got := k8sEvidence(t, raw)
+	if len(got[dev]) != 8 || dataOf(finds, dev, 0)["count"] != "9" {
+		t.Errorf("%v, first %v", got[dev], dataOf(finds, dev, 0))
+	}
+}
+
+// Among equal ways the evidence must not depend on map order.
+func TestEscalationEvidenceIsTheSameEveryTime(t *testing.T) {
+	list := []string{binding("rb/ci/m", "User:dev", power("mint-tokens"))}
+	for i, group := range []string{"ServiceAccount:ci/a", "User:system:serviceaccount:ci:a", "Group:system:serviceaccounts:ci",
+		"Group:system:serviceaccounts", "Group:system:authenticated"} {
+		list = append(list, binding(fmt.Sprintf("rb/ops/m%d", i), group, power("mint-tokens")),
+			binding(fmt.Sprintf("crb/m%d", i), group, power("mint-tokens", "bind")),
+			binding(fmt.Sprintf("rb/ops/w%d", i), group, power("write-bindings")))
+	}
+	for i := range 3 {
+		list = append(list, binding(fmt.Sprintf("crb/i%d", i), "ServiceAccount:ops/z", power("impersonate")))
+	}
+	_, want := k8sEvidence(t, bindings(list...))
+	for range 30 {
+		if _, got := k8sEvidence(t, bindings(list...)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%v, then %v", want, got)
+		}
+	}
+}
+
+func TestExposureEvidenceOmitsAbsentFields(t *testing.T) {
+	_, got := k8sEvidence(t, `{
+		"namespaces": [{"name":"a"}],
+		"gateways": [{"namespace":"e","name":"g","listeners":[{"name":"h","protocol":"HTTP","port":80}]}],
+		"http_routes": [{"namespace":"e","name":"r","parents":[{"name":"gone"}],"backends":[{"namespace":"e","name":"grafana"}]}],
+		"ingresses": [{"namespace":"e","name":"i","backends":["grafana"]}],
+		"services": [{"namespace":"e","name":"s","type":"LoadBalancer"}],
+		"workloads": [{"namespace":"e","name":"w"}]
+	}`)
+	wantPointers(t, got, "k8s-plain-http-gateway:e/g:h", "/gateways/0")
+	wantPointers(t, got, "k8s-exposed-admin-ui:httproute:e/r:e/grafana", "/http_routes/0") // its gateway is not listed
+	wantPointers(t, got, "k8s-open-loadbalancer:e/s", "/services/0")
 }

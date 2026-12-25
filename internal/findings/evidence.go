@@ -50,7 +50,7 @@ var evidenceFields = map[string][]string{
 		"host_path_mounts", "automount_sa_token", "writable_rootfs", "exposed_ai_port",
 		"service_account_names", "subject", "system_subject", "cluster_admin",
 		"wildcard_rules", "grants_secrets", "policy_count", "pod_security_enforce",
-		"role_arn", "class", "tls", "backends", "listeners", "port", "parents",
+		"powers", "role_arn", "class", "tls", "backends", "listeners", "port", "parents",
 		"section_name", "https_redirect", "type", "load_balancer_class",
 		"source_ranges", "images",
 		// Docker and host

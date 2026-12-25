@@ -105,7 +105,7 @@ func k8sFinding(out *[]findings.Finding, checkID string, asset findings.Asset, i
 
 func admissionFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding {
 	var out []findings.Finding
-	for _, ns := range snap.Namespaces {
+	for i, ns := range snap.Namespaces {
 		if systemTag(ns.Name) != "" || ns.Enforce != "" && ns.Enforce != "privileged" {
 			continue
 		}
@@ -119,6 +119,7 @@ func admissionFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findin
 			Impact: "Privileged and host-namespace pods can be created in this namespace.",
 			Verification: "Inspect the namespace's pod-security.kubernetes.io/enforce label; cluster-wide admission defaults " +
 				"and policy engines are not visible to this check.",
+			Evidence: snap.src.item(at("/namespaces", i), map[string]string{"name": ns.Name, "pod_security_enforce": ns.Enforce}),
 			Remediation: findings.Remediation{
 				General:          "Enforce the baseline or restricted Pod Security level, after checking existing pods with a server dry run.",
 				PlatformSpecific: command("kubectl label --dry-run=server --overwrite ns "+ns.Name+" pod-security.kubernetes.io/enforce=baseline", ns.Name),
@@ -131,38 +132,48 @@ func admissionFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findin
 var roleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\w+=,.@/-]+$`)
 
 func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding {
-	roles := map[string]string{}
-	for _, sa := range snap.ServiceAccounts {
+	roles := map[string]int{} // position in snap.ServiceAccounts
+	for i, sa := range snap.ServiceAccounts {
 		if roleARN.MatchString(sa.RoleARN) {
-			roles[sa.Namespace+"/"+sa.Name] = sa.RoleARN
+			roles[sa.Namespace+"/"+sa.Name] = i
 		}
 	}
 	var out []findings.Finding
-	for _, w := range snap.Workloads {
-		ref := w.Namespace + "/" + w.Name
+	for i, w := range snap.Workloads {
+		name := w.Namespace + "/" + w.Name
 		// Replicas may use several service accounts, two of them with one role.
 		var arns []string
 		subjects := map[string][]string{}
+		accounts := map[string][]int{}
 		for _, sa := range w.ServiceAccountNames {
-			arn := roles[w.Namespace+"/"+sa]
-			if arn == "" {
+			j, ok := roles[w.Namespace+"/"+sa]
+			if !ok {
 				continue
 			}
+			arn := snap.ServiceAccounts[j].RoleARN
 			if subjects[arn] == nil {
 				arns = append(arns, arn)
 			}
 			subjects[arn] = append(subjects[arn], "system:serviceaccount:"+w.Namespace+":"+sa)
+			accounts[arn] = append(accounts[arn], j)
 		}
 		for _, arn := range arns {
+			refs := []ref{snap.workload(i, map[string]string{"service_account_names": strings.Join(w.ServiceAccountNames, ",")})}
+			for _, j := range firstOthers(refs[0], accounts[arn]) {
+				sa := snap.ServiceAccounts[j]
+				refs = append(refs, ref{at("/service_accounts", j),
+					map[string]string{"namespace": sa.Namespace, "name": sa.Name, "role_arn": sa.RoleARN}})
+			}
 			// The ARN comes first so that truncation of a long key cannot cut it.
 			n := len(out)
 			k8sFinding(&out, "k8s.identity", asset, findings.Input{
-				Key: "k8s-irsa-role:" + arn + ":" + ref, State: findings.Warning, Severity: "info", Confidence: "high",
-				Title: systemTag(w.Namespace) + "Workload " + ref + " is annotated with IAM role " + arn[strings.LastIndex(arn, "/")+1:],
+				Key: "k8s-irsa-role:" + arn + ":" + name, State: findings.Warning, Severity: "info", Confidence: "high",
+				Title: systemTag(w.Namespace) + "Workload " + name + " is annotated with IAM role " + arn[strings.LastIndex(arn, "/")+1:],
 				Impact: "If the role's trust policy allows this ServiceAccount, code running in the workload holds the role's AWS permissions. " +
 					"The trust policy is not read by this check.",
 				Verification: "Inspect the eks.amazonaws.com/role-arn annotation on the workload's ServiceAccount. " +
 					"EKS Pod Identity associations are not visible from the cluster API and are not listed.",
+				Evidence:    snap.src.items(refs...),
 				Remediation: findings.Remediation{General: "Keep the role's policies limited to what this workload needs."},
 			})
 			if len(out) > n {
@@ -173,18 +184,44 @@ func identityFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 	return out
 }
 
+// firstOthers is as many of the other items a finding rests on as fit beside
+// main, which then carries their count.
+func firstOthers(main ref, others []int) []int {
+	if len(others) < maxItems {
+		return others
+	}
+	main.fields["count"] = strconv.Itoa(len(others))
+	return others[:maxItems-1]
+}
+
 func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding {
 	var out []findings.Finding
-	images := map[string][]string{}
-	for _, s := range snap.Services {
-		images[s.Namespace+"/"+s.Name] = s.Images
+	services := map[string]int{} // position in snap.Services
+	for i, s := range snap.Services {
+		services[s.Namespace+"/"+s.Name] = i
 	}
 	seen := map[string]bool{}
 	isNew := func(key, namespace, service string) bool {
-		return !seen[key] && isAdminUI(service, images[namespace+"/"+service])
+		if seen[key] {
+			return false
+		}
+		if isAdminUI(service, nil) {
+			return true
+		}
+		i, ok := services[namespace+"/"+service]
+		return ok && isAdminUI(service, snap.Services[i].Images)
+	}
+	// uiEvidence is the route's, and the service where its image was what matched.
+	uiEvidence := func(namespace, service string, route []ref) []findings.Evidence {
+		if !isAdminUI(service, nil) {
+			i := services[namespace+"/"+service]
+			route = append(slices.Clone(route), ref{at("/services", i),
+				map[string]string{"namespace": namespace, "name": service, "images": strings.Join(snap.Services[i].Images, ",")}})
+		}
+		return snap.src.items(route...)
 	}
 	// unknownScheme is never a pass: the route may well be public.
-	unknownScheme := func(route, namespace, service string) {
+	unknownScheme := func(route, namespace, service string, on ...ref) {
 		key := "k8s-admin-ui-unknown-scheme:ingress:" + route + ":" + namespace + "/" + service
 		if !isNew(key, namespace, service) {
 			return
@@ -196,10 +233,11 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			Impact: "The ALB scheme is not declared on the Ingress; IngressClassParams, which is not collected, can make it internet-facing.",
 			Verification: "Check spec.scheme of the IngressClassParams of this Ingress's class, and the scheme of the load balancer in AWS. " +
 				"The default is internal.",
+			Evidence:    uiEvidence(namespace, service, on),
 			Remediation: findings.Remediation{General: "Set alb.ingress.kubernetes.io/scheme or IngressClassParams spec.scheme explicitly, and keep the console internal."},
 		})
 	}
-	adminUI := func(kind, route, namespace, service string) {
+	adminUI := func(kind, route, namespace, service string, on ...ref) {
 		key := "k8s-exposed-admin-ui:" + kind + ":" + route + ":" + namespace + "/" + service
 		if !isNew(key, namespace, service) {
 			return
@@ -210,15 +248,17 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 			Title:        "Admin or database UI " + namespace + "/" + service + " is routed externally by " + kind + " " + route,
 			Impact:       "An administration console reachable from outside invites credential guessing and exploitation.",
 			Verification: "Confirm from outside the network whether the route answers and requires strong authentication.",
+			Evidence:     uiEvidence(namespace, service, on),
 			Remediation:  findings.Remediation{General: "Remove the external route, or put it behind a VPN or an authenticating proxy."},
 		})
 	}
-	plain := func(key, title, namespace, resource string) {
+	plain := func(key, title, namespace, resource string, on ...ref) {
 		k8sFinding(&out, "k8s.exposure", asset, findings.Input{
 			Key: key, Severity: "medium", Confidence: "medium", Title: title,
 			Impact: "Credentials and session cookies can be read or altered in transit.",
 			Verification: verification("Request the listener over http:// and check for a redirect to https://.",
 				"kubectl get "+resource+" -n "+namespace+" -o yaml", namespace, resource),
+			Evidence:    snap.src.items(on...),
 			Remediation: findings.Remediation{General: "Serve only HTTPS, or redirect every HTTP request to HTTPS."},
 		})
 	}
@@ -226,10 +266,11 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 	// An ALB IngressGroup is one load balancer: its scheme and ssl-redirect
 	// apply to every member.
 	groupScheme, groupRedirect := map[string]string{}, map[string]bool{}
-	for _, in := range snap.Ingresses {
+	schemeFrom := map[string]int{} // the member, by position in snap.Ingresses
+	for i, in := range snap.Ingresses {
 		if g := in.Annotations[albPrefix+"group.name"]; g != "" {
 			if s := in.Annotations[albPrefix+"scheme"]; s != "" && groupScheme[g] != "internet-facing" {
-				groupScheme[g] = s
+				groupScheme[g], schemeFrom[g] = s, i
 			}
 			if _, ok := in.Annotations[albPrefix+"ssl-redirect"]; ok {
 				groupRedirect[g] = true
@@ -237,34 +278,52 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 		}
 	}
 
-	for _, in := range snap.Ingresses {
-		ref := in.Namespace + "/" + in.Name
+	for i, in := range snap.Ingresses {
+		name := in.Namespace + "/" + in.Name
 		group := in.Annotations[albPrefix+"group.name"]
 		if servesPlainHTTP(in) && !(isALB(in) && groupRedirect[group]) {
-			plain("k8s-plain-http-ingress:"+ref, "Ingress "+ref+" serves plain HTTP without a redirect", in.Namespace, "ingress")
+			plain("k8s-plain-http-ingress:"+name, "Ingress "+name+" serves plain HTTP without a redirect", in.Namespace, "ingress",
+				ref{at("/ingresses", i), plainHTTPFields(in)})
 		}
 		scheme := in.Annotations[albPrefix+"scheme"]
-		if s := groupScheme[group]; s != "" {
+		on := []ref{{at("/ingresses", i), annotated(map[string]string{
+			"namespace": in.Namespace, "name": in.Name, "class": in.Class, "backends": strings.Join(in.Backends, ","),
+		}, in.Annotations, "kubernetes.io/ingress.class", albPrefix+"group.name", albPrefix+"scheme")}}
+		if s := groupScheme[group]; s != "" && s != scheme {
 			scheme = s
+			member := snap.Ingresses[schemeFrom[group]]
+			on = append(on, ref{at("/ingresses", schemeFrom[group]), annotated(map[string]string{
+				"namespace": member.Namespace, "name": member.Name,
+			}, member.Annotations, albPrefix+"group.name", albPrefix+"scheme")})
 		}
 		for _, b := range in.Backends {
 			switch {
 			case !isALB(in) || scheme == "internet-facing":
-				adminUI("ingress", ref, in.Namespace, b)
+				adminUI("ingress", name, in.Namespace, b, on...)
 			case scheme == "":
-				unknownScheme(ref, in.Namespace, b)
+				unknownScheme(name, in.Namespace, b, on...)
 			}
 		}
 	}
 
-	for _, gw := range snap.Gateways {
-		ref := gw.Namespace + "/" + gw.Name
+	routeItem := func(j int, fields map[string]string) ref {
+		r := snap.HTTPRoutes[j]
+		parents := make([]string, len(r.Parents))
+		for i, p := range r.Parents {
+			parents[i] = objectName(p.Namespace, p.Name, p.SectionName, p.Port)
+		}
+		fields["namespace"], fields["name"], fields["parents"] = r.Namespace, r.Name, strings.Join(parents, ",")
+		return ref{at("/http_routes", j), fields}
+	}
+	for i, gw := range snap.Gateways {
+		name := gw.Namespace + "/" + gw.Name
 		for _, l := range gw.Listeners {
 			if l.Protocol != "HTTP" {
 				continue
 			}
-			attached, redirects := 0, 0
-			for _, r := range snap.HTTPRoutes {
+			attached := 0
+			var lacking []int // the attached routes without a redirect
+			for j, r := range snap.HTTPRoutes {
 				for _, p := range r.Parents {
 					ns := p.Namespace
 					if ns == "" {
@@ -273,56 +332,92 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 					if ns == gw.Namespace && p.Name == gw.Name &&
 						(p.SectionName == "" || p.SectionName == l.Name) && (p.Port == 0 || p.Port == l.Port) {
 						attached++
-						if r.HTTPSRedirect {
-							redirects++
+						if !r.HTTPSRedirect {
+							lacking = append(lacking, j)
 						}
 						break
 					}
 				}
 			}
-			if attached == 0 || redirects < attached {
-				plain("k8s-plain-http-gateway:"+ref+":"+l.Name,
-					"Gateway "+ref+" listener "+l.Name+" serves plain HTTP without a redirect", gw.Namespace, "gateways.gateway.networking.k8s.io")
+			if attached == 0 || len(lacking) > 0 {
+				on := []ref{{at("/gateways", i), map[string]string{
+					"namespace": gw.Namespace, "name": gw.Name, "listeners": joinListeners(gw)}}}
+				for _, j := range firstOthers(on[0], lacking) {
+					on = append(on, routeItem(j, map[string]string{"https_redirect": "false"}))
+				}
+				plain("k8s-plain-http-gateway:"+name+":"+l.Name,
+					"Gateway "+name+" listener "+l.Name+" serves plain HTTP without a redirect", gw.Namespace, "gateways.gateway.networking.k8s.io", on...)
 			}
 		}
 	}
 
 	internal := map[string]bool{}
-	for _, gw := range snap.Gateways {
+	gateways := map[string]int{} // position in snap.Gateways
+	for i, gw := range snap.Gateways {
+		gateways[gw.Namespace+"/"+gw.Name] = i
 		internal[gw.Namespace+"/"+gw.Name] = slices.Contains(internalGatewayClasses, gw.Class) || internalLoadBalancer(gw.Annotations)
 	}
-	for _, r := range snap.HTTPRoutes {
+	for j, r := range snap.HTTPRoutes {
 		external := false
+		var on []ref // the first gateway listed that is not internal
 		for _, p := range r.Parents {
 			ns := p.Namespace
 			if ns == "" {
 				ns = r.Namespace
 			}
-			external = external || !internal[ns+"/"+p.Name]
+			if internal[ns+"/"+p.Name] {
+				continue
+			}
+			external = true
+			if i, ok := gateways[ns+"/"+p.Name]; ok && on == nil {
+				gw := snap.Gateways[i]
+				on = []ref{{at("/gateways", i), annotated(map[string]string{
+					"namespace": gw.Namespace, "name": gw.Name, "class": gw.Class,
+				}, gw.Annotations, internalAnnotations...)}}
+			}
 		}
 		if external {
+			backends := make([]string, len(r.Backends))
+			for i, b := range r.Backends {
+				backends[i] = objectName(b.Namespace, b.Name, "", 0)
+			}
+			on = append([]ref{routeItem(j, map[string]string{"backends": strings.Join(backends, ",")})}, on...)
 			for _, b := range r.Backends {
-				adminUI("httproute", r.Namespace+"/"+r.Name, b.Namespace, b.Name)
+				adminUI("httproute", r.Namespace+"/"+r.Name, b.Namespace, b.Name, on...)
 			}
 		}
 	}
 
-	for _, s := range snap.Services {
+	for i, s := range snap.Services {
 		if s.Type != "LoadBalancer" || !openToWorld(s) {
 			continue
 		}
-		ref := s.Namespace + "/" + s.Name
+		name := s.Namespace + "/" + s.Name
+		on := ref{at("/services", i), annotated(annotated(map[string]string{
+			"namespace": s.Namespace, "name": s.Name, "type": s.Type, "load_balancer_class": s.LoadBalancerClass,
+			"source_ranges": strings.Join(s.SourceRanges, ","),
+		}, s.Annotations, internalAnnotations...), s.Annotations, awsLB+"type", sourceRangesAnnotation)}
 		k8sFinding(&out, "k8s.exposure", asset, findings.Input{
-			Key: "k8s-open-loadbalancer:" + ref, Severity: "high", Confidence: "medium",
-			Title:  systemTag(s.Namespace) + "LoadBalancer service " + ref + " is open to 0.0.0.0/0",
+			Key: "k8s-open-loadbalancer:" + name, Severity: "high", Confidence: "medium",
+			Title:  systemTag(s.Namespace) + "LoadBalancer service " + name + " is open to 0.0.0.0/0",
 			Impact: "Every port of the service is offered to the Internet.",
 			Verification: verification("Check the service's source ranges and the cloud load balancer's scheme and firewall.",
 				"kubectl get svc -n "+s.Namespace+" "+s.Name+" -o yaml", s.Namespace, s.Name),
+			Evidence:    snap.src.items(on),
 			Remediation: findings.Remediation{General: "Set spec.loadBalancerSourceRanges, or make the load balancer internal."},
 		})
-		adminUI("service", ref, s.Namespace, s.Name)
+		adminUI("service", name, s.Namespace, s.Name, on)
 	}
 	return out
+}
+
+// joinListeners writes each listener as protocol:port:name.
+func joinListeners(gw k8sGateway) string {
+	out := make([]string, len(gw.Listeners))
+	for i, l := range gw.Listeners {
+		out[i] = l.Protocol + ":" + strconv.Itoa(l.Port) + ":" + l.Name
+	}
+	return strings.Join(out, ",")
 }
 
 func isAdminUI(service string, images []string) bool {
@@ -383,6 +478,20 @@ func servesPlainHTTP(in k8sIngress) bool {
 	return true
 }
 
+// plainHTTPFields are the fields servesPlainHTTP reads.
+func plainHTTPFields(in k8sIngress) map[string]string {
+	fields := annotated(map[string]string{
+		"namespace": in.Namespace, "name": in.Name, "class": in.Class, "tls": strconv.FormatBool(in.TLS),
+	}, in.Annotations, "kubernetes.io/ingress.allow-http", "kubernetes.io/ingress.class",
+		"traefik.ingress.kubernetes.io/router.entrypoints", albPrefix+"actions.ssl-redirect", albPrefix+"certificate-arn",
+		albPrefix+"group.name", albPrefix+"listen-ports", albPrefix+"scheme", albPrefix+"ssl-redirect",
+		nginxPrefix+"force-ssl-redirect", nginxPrefix+"ssl-redirect")
+	if hasAnnotationPrefix(in.Annotations, nginxPrefix) {
+		fields["annotation.nginx"] = "true"
+	}
+	return fields
+}
+
 // internalGatewayClasses never face the Internet.
 var internalGatewayClasses = []string{
 	"amazon-vpc-lattice", "gke-l7-cross-regional-internal-managed",
@@ -390,6 +499,14 @@ var internalGatewayClasses = []string{
 }
 
 const awsLB = "service.beta.kubernetes.io/aws-load-balancer-"
+
+const sourceRangesAnnotation = "service.beta.kubernetes.io/load-balancer-source-ranges"
+
+// internalAnnotations are those internalLoadBalancer reads.
+var internalAnnotations = []string{
+	awsLB + "scheme", awsLB + "internal", "service.beta.kubernetes.io/azure-load-balancer-internal",
+	"networking.gke.io/load-balancer-type", "cloud.google.com/load-balancer-type",
+}
 
 // internalLoadBalancer reports whether annotations ask for an internal one.
 func internalLoadBalancer(a map[string]string) bool {
@@ -411,7 +528,7 @@ func openToWorld(s k8sService) bool {
 	}
 	ranges := s.SourceRanges
 	if len(ranges) == 0 {
-		if v := a["service.beta.kubernetes.io/load-balancer-source-ranges"]; v != "" {
+		if v := a[sourceRangesAnnotation]; v != "" {
 			ranges = strings.Split(v, ",")
 		}
 	}
