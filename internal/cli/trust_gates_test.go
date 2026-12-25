@@ -15,6 +15,8 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/history"
+	"github.com/umairmd385/infraguard/internal/scan"
 )
 
 const gateSnapshot = `{"sysctl":{"kptr_restrict":2,"suid_dumpable":0}}`
@@ -352,16 +354,6 @@ func TestSnapshotFindingsCarryEvidenceEndToEnd(t *testing.T) {
 	}
 }
 
-func TestFindingWithoutEvidenceIsSeen(t *testing.T) {
-	with := findings.Finding{Evidence: []findings.Evidence{{}}}
-	if lacksEvidence(nil) || lacksEvidence([]findings.Finding{with}) {
-		t.Error("reported as lacking")
-	}
-	if !lacksEvidence([]findings.Finding{with, {}}) {
-		t.Error("missing evidence not seen")
-	}
-}
-
 // Evidence must not push findings over a limit of the run or the report.
 func TestFindingLimitPublishesWithEvidence(t *testing.T) {
 	var b strings.Builder
@@ -382,5 +374,49 @@ func TestFindingLimitPublishesWithEvidence(t *testing.T) {
 		if len(f.Evidence) != 1 {
 			t.Fatalf("%s: %d evidence items", f.Title, len(f.Evidence))
 		}
+	}
+}
+
+// Large evidence is left out of findings, never the findings themselves, and the
+// report that says so is published, valid and comparable.
+func TestLargeEvidenceCostsNoFinding(t *testing.T) {
+	const n = 800
+	// Every listener's finding shows its Gateway and seven routes, all cut to 8 KiB.
+	var listeners, routes []string
+	for i := range n {
+		listeners = append(listeners, fmt.Sprintf(`{"name":"listener-%04d","protocol":"HTTP","port":80}`, i))
+	}
+	parents := strings.Repeat(`{"name":"some-other-gateway"},`, 600) + `{"name":"g"}`
+	for i := range 7 {
+		routes = append(routes, fmt.Sprintf(`{"namespace":"a","name":"r%d","parents":[%s]}`, i, parents))
+	}
+	body := fmt.Sprintf(`{"metadata":{"target":"c1","exported_at":"%s"},"gateways":[{"namespace":"a","name":"g","listeners":[%s]}],"http_routes":[%s]}`,
+		time.Now().UTC().Format(time.RFC3339), strings.Join(listeners, ","), strings.Join(routes, ","))
+	code, path := auditK8s(t, body, "k8s-network")
+	rep := gateDecode(t, path)
+	without := 0
+	for _, f := range rep.Findings {
+		if len(f.Evidence) == 0 {
+			without++
+		} else if len(f.Evidence) != 8 {
+			t.Fatalf("%s: %d items: evidence is left out whole", f.Title, len(f.Evidence))
+		}
+	}
+	if len(rep.Findings) != n || rep.Omitted.Findings != 0 || without == 0 || rep.Omitted.Evidence != 8*without {
+		t.Fatalf("%d findings, %d without evidence, omitted %+v", len(rep.Findings), without, rep.Omitted)
+	}
+	// Incomplete, not an internal error: nothing failed to be captured.
+	if rep.Execution != "incomplete" || rep.Outcome != "findings" || code != engine.ExitFindings && code != engine.ExitIncomplete {
+		t.Errorf("exit %d, %s, %s", code, rep.Execution, rep.Outcome)
+	}
+	r, err := scan.Judge(scan.K8s, []byte(body))
+	if err != nil || r.Internal || len(r.Findings) != n || r.Omitted.Evidence != rep.Omitted.Evidence {
+		t.Errorf("scan: %v, internal %v, %d findings, omitted %+v", err, r.Internal, len(r.Findings), r.Omitted)
+	}
+	again := rep
+	again.RunID = strings.Repeat("a", 32)
+	c, err := history.Compare(rep, again)
+	if err != nil || c.Summary.New != 0 || c.Summary.Fixed != 0 || c.Summary.Indeterminate != 0 || c.Summary.Regression {
+		t.Errorf("diff: %v %+v", err, c.Summary)
 	}
 }

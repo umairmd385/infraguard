@@ -136,15 +136,9 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 		Checks:   checks,
 		Findings: collector.Findings(),
 		Omitted:  collector.Omitted(),
-		Internal: internal || lacksEvidence(found) || isolation.Panicked(),
+		Internal: internal || infra.LacksEvidence(found) || isolation.Panicked(),
 		Aborted:  ctx.Err() != nil || run.Check() != nil,
 	}
-}
-
-// lacksEvidence reports a finding whose evidence could not be captured. It is
-// kept, and the run has an internal error.
-func lacksEvidence(found []findings.Finding) bool {
-	return slices.ContainsFunc(found, func(f findings.Finding) bool { return len(f.Evidence) == 0 })
 }
 
 func addCollectedFindings(c *findings.Collector, internal *bool, list []findings.Finding) {

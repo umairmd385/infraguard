@@ -205,11 +205,17 @@ evidence. Accepted findings carry none. It is embedded in `report.json`; no
 An item holds `input` (the SHA-256 of the snapshot, as in `digests.snapshot`), `pointer` (a
 JSON Pointer, RFC 6901, into the snapshot) and the fields the rule read there, under their
 snapshot names, as strings. A field the snapshot does not have there is left out.
-`observed_at` is `metadata.exported_at`, or the zero time when that is absent or unreadable.
+`observed_at` is `metadata.exported_at`, or the zero time when that is absent or unreadable
+(or in UTC outside the years 0 to 9999).
 A finding has at most 8 items. A record over 8 KiB has its longest values cut and
 `truncated` set, so a long port or range list can lack the entry the finding is about. A
-finding whose evidence cannot be captured is kept without it, and an audit then ends with an
-internal error.
+finding whose evidence cannot be captured is kept without it, and the audit or `scan` then
+ends with an internal error.
+
+Snapshot evidence never costs a finding: one whose items would pass the 32 MiB of evidence per
+run is kept without any of them, and they are counted in `omitted.evidence`. The run is then
+`incomplete`. A finding with evidence of another type is omitted whole, as before, and counted
+in `omitted.findings`.
 
 | Value | Format |
 |---|---|

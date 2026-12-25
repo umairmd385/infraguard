@@ -64,3 +64,20 @@ func TestJudgeRefusesBadInput(t *testing.T) {
 		t.Error("unknown kind accepted")
 	}
 }
+
+// The finding is kept, and the scan has an internal error, as an audit has.
+func TestFindingWithoutEvidenceIsInternal(t *testing.T) {
+	r, err := Judge(Host, []byte(`{"sysctl":{"kptr_restrict":0,"suid_dumpable":0}}`))
+	if err != nil || r.Internal || len(r.Findings) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, internal := collect(r.Findings); internal {
+		t.Error("evidence was there")
+	}
+	bare := r.Findings[0]
+	bare.Evidence = nil
+	c, internal := collect([]findings.Finding{bare})
+	if !internal || len(c.Findings()) != 1 {
+		t.Errorf("internal %v, %d findings", internal, len(c.Findings()))
+	}
+}
