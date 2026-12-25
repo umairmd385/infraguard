@@ -54,6 +54,14 @@ var ruleTitles = map[string]string{
 	"k8s-privileged-pod":          "Privileged workload",
 	"k8s-psa-missing":             "Namespace has no Pod Security enforcement",
 	"k8s-psa-privileged":          "Namespace enforces only the privileged level",
+	"k8s-power-admission":         "Binding can change admission control",
+	"k8s-power-approve-certs":     "Binding can approve certificates",
+	"k8s-power-exec":              "Binding can exec into pods",
+	"k8s-power-grant":             "Binding can grant itself roles",
+	"k8s-power-impersonate":       "Binding can impersonate",
+	"k8s-power-kubelet":           "Binding can reach the kubelet",
+	"k8s-power-mint-tokens":       "Binding can mint ServiceAccount tokens",
+	"k8s-power-run-workloads":     "Binding can run workloads",
 	"k8s-rbac-secrets-access":     "Binding grants access to Secrets",
 	"k8s-rbac-wildcard":           "Binding grants wildcard rules",
 	"k8s-root-container":          "Workload may run as root",
@@ -181,7 +189,22 @@ var openToAnyone = regexp.MustCompile(`\b(?:User|Group):system:(?:unauthenticate
 
 var subjectStart = regexp.MustCompile(`:(ServiceAccount|User|Group):`)
 
+// powerSaid is what the short view says of each power of a k8s-power- rule.
+var powerSaid = map[string]string{
+	"grant":         "grant itself roles",
+	"impersonate":   "impersonate",
+	"kubelet":       "reach the kubelet",
+	"exec":          "exec into pods",
+	"run-workloads": "run workloads",
+	"mint-tokens":   "mint tokens",
+	"approve-certs": "approve certificates",
+	"admission":     "change admission",
+}
+
 func bindingRule(rule string) bool {
+	if power, ok := strings.CutPrefix(rule, "k8s-power-"); ok {
+		return powerSaid[power] != ""
+	}
 	switch rule {
 	case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
 		return true
@@ -189,9 +212,13 @@ func bindingRule(rule string) bool {
 	return false
 }
 
+// What the title of a binding finding can say is granted.
+const grantedWhat = `(?:wildcard rules|Secrets access|role granting|impersonation|kubelet access|exec into pods|` +
+	`workload creation|token minting|certificate approval|admission control changes)`
+
 var (
-	grantPhrase = regexp.MustCompile(` grants (?:wildcard rules|Secrets access) to `)
-	grantTitle  = regexp.MustCompile(`^RBAC binding (.+?) grants (?:wildcard rules|Secrets access) to (.+)$`)
+	grantPhrase = regexp.MustCompile(` grants ` + grantedWhat + ` to `)
+	grantTitle  = regexp.MustCompile(`^RBAC binding (.+?) grants ` + grantedWhat + ` to (.+)$`)
 	// The closing bracket may have gone with what redaction took.
 	adminTitle = regexp.MustCompile(`^Subject (.+?) bound to cluster-admin \((.+?)\)?$`)
 	// The whole of a system ServiceAccount, so that nothing forged around it
@@ -278,14 +305,7 @@ func objectName(rule, rest string) string {
 func platformObject(rule, rest string) bool {
 	var namespace string
 	var found bool
-	switch rule {
-	case "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
-		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service",
-		"k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer":
-		namespace, _, found = strings.Cut(rest, "/")
-	case "k8s-psa-missing", "k8s-psa-privileged", "k8s-default-allow-namespace":
-		namespace, found = rest, true
-	case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
+	if bindingRule(rule) {
 		// A user or group name may itself contain ":ServiceAccount:", and
 		// redaction may take the ":User:" or ":Group:" before it.
 		if strings.Contains(rest, ":User:") || strings.Contains(rest, ":Group:") || strings.Contains(rest, "[REDACTED]") {
@@ -295,6 +315,15 @@ func platformObject(rule, rest string) bool {
 		if i := strings.LastIndex(rest, account); i >= 0 {
 			namespace, _, found = strings.Cut(rest[i+len(account):], "/")
 		}
+		return found && systemNamespace(namespace)
+	}
+	switch rule {
+	case "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
+		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service",
+		"k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer":
+		namespace, _, found = strings.Cut(rest, "/")
+	case "k8s-psa-missing", "k8s-psa-privileged", "k8s-default-allow-namespace":
+		namespace, found = rest, true
 	case "k8s-irsa-role", "k8s-exposed-admin-ui", "k8s-admin-ui-unknown-scheme":
 		parts := strings.Split(rest, ":")
 		// An admin UI key is kind:route:service. Cut short, its last part is

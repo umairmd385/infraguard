@@ -138,11 +138,14 @@ func TestEveryRuleHasATitle(t *testing.T) {
 	}`))
 	parse(err)
 	k8s, err := infra.ParseK8sSnapshot([]byte(`{
+		"metadata": {"powers_recorded": true},
 		"workloads": [{"namespace": "a", "name": "w", "privileged": true, "host_namespace": true,
 			"host_path_mounts": true, "automount_sa_token": true, "writable_rootfs": true,
 			"exposed_ai_port": true, "service_account_names": ["s"]}],
 		"rbac_bindings": [{"name": "crb/b", "subject": "User:u", "cluster_admin": true,
-			"wildcard_rules": true, "grants_secrets": true}],
+			"wildcard_rules": true, "grants_secrets": true, "powers": [{"power": "exec"}, {"power": "run-workloads"},
+			{"power": "mint-tokens"}, {"power": "impersonate"}, {"power": "bind"}, {"power": "write-bindings"},
+			{"power": "kubelet"}, {"power": "approve"}, {"power": "sign"}, {"power": "admission"}]}],
 		"network_policies": [{"namespace": "a", "policy_count": 0}],
 		"namespaces": [{"name": "a"}, {"name": "p", "pod_security_enforce": "privileged"}],
 		"service_accounts": [{"namespace": "a", "name": "s", "role_arn": "arn:aws:iam::123456789012:role/r"}],
@@ -178,6 +181,8 @@ func TestEveryRuleHasATitle(t *testing.T) {
 		"k8s-cluster-admin-binding", "k8s-rbac-secrets-access", "k8s-default-allow-namespace",
 		"k8s-psa-missing", "k8s-psa-privileged", "k8s-irsa-role", "k8s-exposed-admin-ui",
 		"k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer",
+		"k8s-power-exec", "k8s-power-run-workloads", "k8s-power-mint-tokens", "k8s-power-impersonate",
+		"k8s-power-grant", "k8s-power-kubelet", "k8s-power-approve-certs", "k8s-power-admission",
 
 		"docker-unencrypted-tcp", "docker-icc-enabled", "docker-no-new-privs-missing", "docker-socket-mounted",
 		"host-insecure-sysctl", "host-ssh-root-login", "host-ssh-password-auth",

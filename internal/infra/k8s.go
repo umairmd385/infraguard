@@ -254,6 +254,19 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			}
 		}
 		addCheck("k8s.rbac", map[string]bool{"rbac_bindings": snap.RBACBindings != nil}, mf)
+
+		// An older snapshot says nothing of powers, which is not "none".
+		recorded := snap.Metadata != nil && snap.Metadata.PowersRecorded
+		complete := recorded && snap.RBACBindings != nil
+		for _, b := range snap.RBACBindings {
+			complete = complete && b.Powers != nil
+		}
+		var escalations []findings.Finding
+		if recorded {
+			escalations = escalationFindings(asset, snap)
+		}
+		// Under the section's own name, so that metadata.incomplete applies.
+		addCheck("k8s.escalation", map[string]bool{"rbac_bindings": complete}, escalations)
 	}
 
 	if slices.Contains(modules, "k8s-network") {

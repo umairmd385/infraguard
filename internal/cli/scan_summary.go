@@ -20,6 +20,8 @@ const (
 	// Names are cut so that what follows them stays on the line.
 	maxSummaryName    = 100
 	maxSummaryBinding = 60
+	// What is said of one thing runs on to more lines past this.
+	maxSummarySaid = 600
 )
 
 // summaryLine is one thing and everything found about it.
@@ -88,41 +90,16 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			continue
 		}
 		rule, rest, _ := strings.Cut(f.Key, ":")
+		if bindingRule(rule) {
+			if !addControl(control, f, rule) {
+				other = append(other, f)
+			}
+			continue
+		}
 		switch rule {
 		case "k8s-exposed-admin-ui", "k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress",
 			"k8s-plain-http-gateway", "k8s-open-loadbalancer":
 			addRoute(reach, f, rule, rest)
-		case "k8s-rbac-wildcard", "k8s-cluster-admin-binding", "k8s-rbac-secrets-access":
-			bound, subject, ok := binding(f)
-			if !ok {
-				other = append(other, f)
-				continue
-			}
-			order, said := 0, "everything"
-			switch rule {
-			case "k8s-cluster-admin-binding":
-				order, said = 1, "cluster-admin"
-			case "k8s-rbac-secrets-access":
-				order, said = 2, "reads Secrets"
-			}
-			// A RoleBinding holds only in its namespace.
-			if rest, namespaced := strings.CutPrefix(bound, "rb/"); namespaced {
-				namespace, _, _ := strings.Cut(rest, "/")
-				said += " in " + namespace
-			}
-			// Two redacted subjects may read the same and not be the same.
-			id := subject
-			redacted := strings.Contains(subject, "[REDACTED]")
-			if redacted {
-				id += "\x00" + bound
-			}
-			l := control.add(id, subject, f.Severity, said, order)
-			// Neither redacted text nor a cut key is trusted to say that it
-			// is a service account.
-			l.person = redacted || cutKey(f.Key) || !strings.HasPrefix(subject, "ServiceAccount:")
-			if !slices.Contains(l.bindings, bound) {
-				l.bindings = append(l.bindings, bound)
-			}
 		case "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-hostpath-mount":
 			name := rest + podCount.FindString(f.Title)
 			if strings.Contains(rest, "[REDACTED]") {
@@ -159,7 +136,8 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			width = max(width, len(short(l.name, maxSummaryName)))
 		}
 		for _, l := range shown {
-			name, said, bound := short(l.name, maxSummaryName), strings.Join(l.all(), ", "), ""
+			pieces := wrap(l.all())
+			name, bound := short(l.name, maxSummaryName), ""
 			if len(l.bindings) > 0 {
 				var names []string
 				for _, b := range l.bindings[:min(len(l.bindings), maxSummaryBindings)] {
@@ -175,10 +153,24 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			// The sink redacts to the end of a line, so a name that was
 			// redacted goes after what is said of it.
 			if strings.Contains(l.name, "[REDACTED]") {
-				out.Line("  %-8s  %s  %s%s", severity, said, name, bound)
+				for _, more := range pieces[:len(pieces)-1] {
+					out.Line("  %-8s  %s", severity, more)
+					severity = ""
+				}
+				out.Line("  %-8s  %s  %s%s", severity, pieces[len(pieces)-1], name, bound)
 				continue
 			}
-			out.Line("  %-8s  %-*s  %s%s", severity, min(width, 60), name, said, bound)
+			// The bindings end the last line.
+			for i, piece := range pieces {
+				if i == len(pieces)-1 {
+					piece += bound
+				}
+				if i == 0 {
+					out.Line("  %-8s  %-*s  %s", severity, min(width, 60), name, piece)
+				} else {
+					out.Line("  %-8s  %-*s  %s", "", min(width, 60), "", piece)
+				}
+			}
 		}
 		if n := len(lines) - len(shown); n > 0 {
 			out.Line("  +%d more", n)
@@ -206,7 +198,7 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 		}
 		// Whoever can do everything somewhere can read Secrets there too.
 		full := slices.Concat(l.said[0], l.said[1])
-		l.said[2] = slices.DeleteFunc(l.said[2], func(v string) bool {
+		l.said[3] = slices.DeleteFunc(l.said[3], func(v string) bool {
 			where := strings.TrimPrefix(v, "reads Secrets")
 			return slices.ContainsFunc(full, func(f string) bool {
 				return f == "everything" || f == "cluster-admin" || f == "everything"+where || f == "cluster-admin"+where
@@ -238,6 +230,64 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 		out.Line("")
 	}
 	return len(list) > 0
+}
+
+// addControl files a binding finding under its subject, or says it cannot tell
+// the subject.
+func addControl(control summaryLines, f findings.Finding, rule string) bool {
+	bound, subject, ok := binding(f)
+	if !ok {
+		return false
+	}
+	order, said := 0, "everything"
+	switch rule {
+	case "k8s-cluster-admin-binding":
+		order, said = 1, "cluster-admin"
+	case "k8s-rbac-secrets-access":
+		order, said = 3, "reads Secrets"
+	}
+	if power, ok := strings.CutPrefix(rule, "k8s-power-"); ok {
+		order, said = 2, powerSaid[power]
+	}
+	// A RoleBinding holds only in its namespace.
+	if rest, namespaced := strings.CutPrefix(bound, "rb/"); namespaced {
+		namespace, _, _ := strings.Cut(rest, "/")
+		said += " in " + namespace
+	}
+	// Two redacted subjects may read the same and not be the same.
+	id := subject
+	redacted := strings.Contains(subject, "[REDACTED]")
+	if redacted {
+		id += "\x00" + bound
+	}
+	l := control.add(id, subject, f.Severity, said, order)
+	// Neither redacted text nor a cut key is trusted to say that it is a
+	// service account.
+	l.person = redacted || cutKey(f.Key) || !strings.HasPrefix(subject, "ServiceAccount:")
+	if !slices.Contains(l.bindings, bound) {
+		l.bindings = append(l.bindings, bound)
+	}
+	return true
+}
+
+// wrap joins what is said into pieces short enough that the sink, which cuts a
+// long line, loses none of it.
+func wrap(said []string) []string {
+	var out []string
+	for _, s := range said {
+		if n := len(out) - 1; n >= 0 && len(out[n])+len(s) < maxSummarySaid {
+			out[n] += ", " + s
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	for i := range out[:len(out)-1] {
+		out[i] += ","
+	}
+	return out
 }
 
 // addRoute files a finding about something reachable under its route.

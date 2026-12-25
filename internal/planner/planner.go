@@ -76,6 +76,7 @@ var cloudCatalogue = []Check{
 var k8sCatalogue = []Check{
 	{ID: "k8s.workloads", Module: "k8s-workloads"},
 	{ID: "k8s.rbac", Module: "k8s-rbac"},
+	{ID: "k8s.escalation", Module: "k8s-rbac"},
 	{ID: "k8s.network", Module: "k8s-network"},
 	{ID: "k8s.admission", Module: "k8s-workloads"},
 	{ID: "k8s.identity", Module: "k8s-workloads"},

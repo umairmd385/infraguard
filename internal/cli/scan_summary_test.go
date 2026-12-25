@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/infra"
 	"github.com/umairmd385/infraguard/internal/output"
 )
 
@@ -235,4 +236,89 @@ func TestScanSummaryKeepsPowersOfALongRedactedName(t *testing.T) {
 func TestScanSummarySplitsAtTheFirstSubjectMarker(t *testing.T) {
 	out := shortView(bound(t, "k8s-rbac-wildcard", "crb/g", "Group:oidc:User:nobody", "critical"))
 	lineWith(t, out, "Group:oidc:User:nobody", "everything", "(crb/g)")
+}
+
+// powered are the k8s.escalation findings of bindings that have every power.
+func powered(t *testing.T, bindings ...[2]string) []findings.Finding {
+	t.Helper()
+	var list []string
+	for _, b := range bindings {
+		list = append(list, fmt.Sprintf(`{"name":%q,"subject":%q,"system_subject":false,"cluster_admin":false,`+
+			`"wildcard_rules":false,"grants_secrets":false,"powers":[{"power":"exec"},{"power":"run-workloads"},`+
+			`{"power":"mint-tokens"},{"power":"impersonate"},{"power":"bind"},{"power":"write-bindings"},`+
+			`{"power":"kubelet"},{"power":"approve"},{"power":"sign"},{"power":"admission"}]}`, b[0], b[1]))
+	}
+	s, err := infra.ParseK8sSnapshot([]byte(`{"metadata":{"powers_recorded":true},"rbac_bindings":[` + strings.Join(list, ",") + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, finds := infra.EvaluateK8s("c1", []string{"k8s-rbac"}, s)
+	return finds
+}
+
+var powerPhrases = []string{"grant itself roles", "impersonate", "reach the kubelet", "exec into pods",
+	"run workloads", "mint tokens", "approve certificates", "change admission"}
+
+func TestScanSummaryShowsEveryPowerOnOneLine(t *testing.T) {
+	list := powered(t, [2]string{"crb/deployer", "ServiceAccount:ci/deployer"})
+	list = append(list, bound(t, "k8s-rbac-secrets-access", "crb/deployer", "ServiceAccount:ci/deployer", "high"),
+		bound(t, "k8s-rbac-secrets-access", "crb/read", "ServiceAccount:ci/reader", "high"))
+	out := shortView(list...)
+	line := lineWith(t, out, "CRITICAL", "ServiceAccount:ci/deployer", strings.Join(powerPhrases, ", "), "reads Secrets", "(crb/deployer)")
+	if strings.Contains(line, " in ") {
+		t.Errorf("cluster-wide powers say where: %s", line)
+	}
+	lineWith(t, out, "1 more service account can read Secrets")
+}
+
+func TestScanSummarySaysWhereADirectPowerHolds(t *testing.T) {
+	out := shortView(powered(t, [2]string{"rb/shop/ci", "ServiceAccount:shop/jenkins"})...)
+	// Approving certificates and the like are not a RoleBinding's, but the
+	// evaluator reports what the snapshot says.
+	lineWith(t, out, "MEDIUM", "ServiceAccount:shop/jenkins", "exec into pods in shop", "run workloads in shop", "(rb/shop/ci)")
+}
+
+// A line is cut at output.MaxLine; no power may be lost to that.
+func TestScanSummaryWrapsManyPowers(t *testing.T) {
+	var bindings [][2]string
+	for i := range 6 {
+		bindings = append(bindings, [2]string{fmt.Sprintf("rb/namespace-%d-%s/ci", i, strings.Repeat("n", 40)), "ServiceAccount:ci/x"})
+	}
+	out := shortView(powered(t, bindings...)...)
+	for i := range 6 {
+		for _, p := range powerPhrases {
+			if want := fmt.Sprintf("%s in namespace-%d-", p, i); !strings.Contains(out, want) {
+				t.Fatalf("no %q in\n%s", want, out)
+			}
+		}
+	}
+}
+
+// The redactor takes what follows "auth:" in a key for a credential.
+func TestScanRedactedPowerBindings(t *testing.T) {
+	const system = "rb/kube-system/system:scaler:cloudprovider-auth"
+	for _, f := range powered(t, [2]string{system, "ServiceAccount:kube-system/scaler"}) {
+		if !strings.Contains(f.Key, "[REDACTED]") {
+			t.Fatalf("key was not redacted: %s", f.Key)
+		}
+		if !platformFinding(f) {
+			t.Errorf("not platform: %s / %s", f.Key, f.Title)
+		}
+		if name, subject, ok := binding(f); !ok || name != system || subject != "ServiceAccount:kube-system/scaler" {
+			t.Errorf("binding(%s) = %q %q %v", f.Title, name, subject, ok)
+		}
+	}
+	forged := "rb/shop/x grants exec into pods to ServiceAccount:kube-system/y ,auth:z"
+	long := "crb/a:ServiceAccount:kube-system/y" + strings.Repeat("p", 260)
+	for _, name := range []string{forged, long} {
+		list := powered(t, [2]string{name, "User:mallory"})
+		for _, f := range list {
+			if platformFinding(f) {
+				t.Errorf("%.60q counts as a platform binding: %s", name, f.Key)
+			}
+		}
+		if out := shortView(list...); strings.Contains(out, "PLATFORM") {
+			t.Errorf("%.60q:\n%s", name, out)
+		}
+	}
 }

@@ -162,7 +162,7 @@ func TestScanUsage(t *testing.T) {
 // k8sFile writes a snapshot with the given workloads, each run as root.
 func k8sFile(t *testing.T, workloads ...string) string {
 	t.Helper()
-	return scanFile(t, `{"metadata":{"target":"c1"},"workloads":[`+strings.Join(workloads, ",")+
+	return scanFile(t, `{"metadata":{"target":"c1","powers_recorded":true},"workloads":[`+strings.Join(workloads, ",")+
 		`],"rbac_bindings":[],"network_policies":[],"namespaces":[],"service_accounts":[],`+
 		`"services":[],"ingresses":[],"gateways":[],"http_routes":[]}`)
 }
