@@ -365,8 +365,38 @@ class Collectors(unittest.TestCase):
             "none": [],
         })
         self.assertEqual({n: [p for p, _ in v] for n, v in got.items()}, {
-            "all": everything, "pods-sub": ["exec"], "any-exec": ["exec"], "any-group": ["run-workloads"],
+            "all": everything, "pods-sub": [], "any-exec": ["exec"], "any-group": ["run-workloads"],
             "any-verb": ["mint-tokens"], "none": []})
+
+    def test_k8s_rolebinding_cannot_grant_cluster_scoped_powers(self):
+        rbac, certs, hooks = "rbac.authorization.k8s.io", "certificates.k8s.io", "admissionregistration.k8s.io"
+        # name: (rule, power from a ClusterRoleBinding, power from a RoleBinding)
+        rows = {
+            "kubelet": (self.rule("create", "nodes/proxy"), "kubelet", None),
+            "any-proxy": (self.rule("create", "*/proxy"), "kubelet", None),
+            "approve": (self.rule("update", "certificatesigningrequests/approval", certs), "approve", None),
+            "sign": (self.rule("approve", "signers", certs), "sign", None),
+            "validating": (self.rule("create", "validatingwebhookconfigurations", hooks), "admission", None),
+            "mutating": (self.rule("create", "mutatingwebhookconfigurations", hooks), "admission", None),
+            "users": (self.rule("impersonate", "users"), "impersonate", None),
+            "groups": (self.rule("impersonate", "groups"), "impersonate", None),
+            "accounts": (self.rule("impersonate", "serviceaccounts"), "impersonate", "impersonate"),
+            "clusterroles": (self.rule("create", "clusterroles", rbac), "write-roles", None),
+            "roles": (self.rule("create", "roles", rbac), "write-roles", "write-roles"),
+            "clusterrolebindings": (self.rule("create", "clusterrolebindings", rbac), "write-bindings", None),
+            "rolebindings": (self.rule("create", "rolebindings", rbac), "write-bindings", "write-bindings"),
+            "bind": (self.rule("bind", "clusterroles", rbac), "bind", "bind"),
+            "escalate": (self.rule("escalate", "clusterroles", rbac), "escalate", "escalate"),
+        }
+        rules = {n: [row[0]] for n, row in rows.items()}
+        for namespaced, column in ((False, 1), (True, 2)):
+            with self.subTest(namespaced=namespaced):
+                self.assertEqual(self.powers(rules, namespaced=namespaced), {
+                    n: [(row[column], False)] if row[column] else [] for n, row in rows.items()})
+        # A cluster-scoped grant must not make a namespaced one look unlimited.
+        got = self.powers({"mixed": [self.rule("impersonate", "users"),
+                                     self.rule("impersonate", "serviceaccounts", names=["x"])]}, namespaced=True)
+        self.assertEqual(got, {"mixed": [("impersonate", True)]})
 
     def test_k8s_power_near_misses(self):
         rules = {

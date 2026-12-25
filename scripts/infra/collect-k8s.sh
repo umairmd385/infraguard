@@ -179,18 +179,29 @@ POWERS = (
      "validatingwebhookconfigurations mutatingwebhookconfigurations"),
 )
 
+# What a RoleBinding cannot grant, whatever its role says. bind and escalate on
+# clusterroles stay: they are checked in the binding's namespace.
+CLUSTER_SCOPED = {
+    "impersonate": {"users", "groups"},
+    "write-bindings": {"clusterrolebindings"},
+    "write-roles": {"clusterroles"},
+    "kubelet": {"nodes/proxy"},
+    "approve": {"certificatesigningrequests/approval"},
+    "sign": {"signers"},
+    "admission": {"validatingwebhookconfigurations", "mutatingwebhookconfigurations"},
+}
+
 def matches(granted, wanted):
     return "*" in granted or wanted in granted
 
 def resource_matches(granted, wanted):
     if matches(granted, wanted):
         return True
-    res, _, subresource = wanted.partition("/")
-    # "pods/*" is broader than upstream RBAC, which knows only "*/exec":
-    # reporting it errs on the side of a finding.
-    return bool(subresource) and ("*/" + subresource in granted or res + "/*" in granted)
+    # As upstream RBAC: "*/exec" matches, "pods/*" does not.
+    subresource = wanted.partition("/")[2]
+    return bool(subresource) and "*/" + subresource in granted
 
-def powers_of(rules):
+def powers_of(rules, namespaced):
     """A power is limited only if every rule granting it names resourceNames."""
     limited = {}
     for rule in rules or []:
@@ -200,7 +211,8 @@ def powers_of(rules):
         for power, group, want_verbs, want_resources in POWERS:
             if (matches(groups, group)
                     and any(matches(verbs, v) for v in want_verbs.split())
-                    and any(resource_matches(resources, r) for r in want_resources.split())):
+                    and any(resource_matches(resources, r) for r in want_resources.split()
+                            if not (namespaced and r in CLUSTER_SCOPED.get(power, ())))):
                 limited[power] = limited.get(power, True) and bool(rule.get("resourceNames"))
     return [{"power": p, "limited": limited[p]} for p in sorted(limited)]
 
@@ -225,7 +237,7 @@ for b in crbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else []
     wildcard, secrets = analyze_rules(rules)
-    powers = powers_of(rules)
+    powers = powers_of(rules, False)
     cadmin = rr.get("kind") == "ClusterRole" and rname == "cluster-admin"
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
@@ -248,7 +260,7 @@ for b in rbs:
     rname = rr.get("name", "")
     rules = crole_map.get(rname, []) if rr.get("kind") == "ClusterRole" else role_map.get((bns, rname), [])
     wildcard, secrets = analyze_rules(rules)
-    powers = powers_of(rules)
+    powers = powers_of(rules, True)
     for s in b.get("subjects") or []:
         sname = s.get("name", "")
         sns = s.get("namespace", "")
