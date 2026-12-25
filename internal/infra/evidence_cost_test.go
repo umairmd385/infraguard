@@ -56,7 +56,7 @@ func entries(n int, format string) string {
 	return strings.Join(out, ",")
 }
 
-// The whole list was once copied, redacted and hashed for each backend: 51 s.
+// The whole list was once copied, redacted and hashed for each backend: 40 s or more.
 func TestIngressManyBackendsIsQuick(t *testing.T) {
 	const n = 20000
 	snap, err := ParseK8sSnapshot([]byte(`{"ingresses":[{"namespace":"a","name":"i","backends":[` + entries(n, `"b#-grafana"`) + `]}]}`))
@@ -65,7 +65,7 @@ func TestIngressManyBackendsIsQuick(t *testing.T) {
 	}
 	start := time.Now()
 	_, finds := EvaluateK8s("prod", []string{"k8s-network"}, snap)
-	if d := time.Since(start); d > 40*time.Second { // about 1 s without -race
+	if d := time.Since(start); d > 30*time.Second { // about 1 s without -race
 		t.Errorf("took %v", d)
 	}
 	if len(finds) != n+1 || LacksEvidence(finds) { // and one for plain HTTP
