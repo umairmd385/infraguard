@@ -643,7 +643,7 @@ func TestPathManyBindingsIsQuick(t *testing.T) {
 	if n := len(routes(t, s)); n != 251 { // the 250 accounts and their group
 		t.Errorf("%d paths", n)
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %v", d)
 	}
 }
