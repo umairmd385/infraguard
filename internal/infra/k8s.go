@@ -173,9 +173,9 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "high",
-					Title:        tag + "Workload " + label + " automatically mounts a ServiceAccount token",
-					Impact:       "Compromised application pods can query the Kubernetes API directly using mounted JWT tokens.",
-					Verification: "Inspect automountServiceAccountToken on " + ref + " and on its ServiceAccount.",
+					Title:        tag + "Workload " + label + " mounts a ServiceAccount token",
+					Impact:       "Compromised application pods may query the Kubernetes API directly using mounted JWT tokens.",
+					Verification: "Inspect automountServiceAccountToken on " + ref + " and on its ServiceAccount, and its projected serviceAccountToken volumes.",
 					Remediation:  findings.Remediation{General: "Disable automountServiceAccountToken unless the workload intentionally calls the Kubernetes API."},
 				}); err == nil {
 					mf = append(mf, f)

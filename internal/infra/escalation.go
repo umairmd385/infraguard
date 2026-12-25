@@ -114,6 +114,127 @@ func grants(snap K8sSnapshot) []grant {
 		}
 		out = append(out, combined(of[subject])...)
 	}
+	return append(out, inherited(subjects, of, out)...)
+}
+
+// lineage is a subject and the wider names it always also has, narrowest first.
+// Each is part of the next, so of any two halves the narrower holder has both.
+func lineage(subject string) []string {
+	const all, authenticated = "Group:system:serviceaccounts", "Group:system:authenticated"
+	if namespace, name, ok := accountName(subject); ok {
+		twin := "User:system:serviceaccount:" + namespace + ":" + name
+		if subject == twin {
+			twin = "ServiceAccount:" + namespace + "/" + name
+		}
+		return []string{subject, twin, all + ":" + namespace, all, authenticated}
+	}
+	switch {
+	case subject == authenticated, subject == "Group:system:unauthenticated":
+		return []string{subject}
+	case subject == "User:system:anonymous":
+		return []string{subject, "Group:system:unauthenticated"}
+	case strings.HasPrefix(subject, all+":"):
+		return []string{subject, all, authenticated}
+	}
+	return []string{subject, authenticated}
+}
+
+// maxGroupScopes bounds how many of a group's RoleBindings are named for one
+// member, so that a group bound everywhere does not multiply by its members.
+const maxGroupScopes = 100
+
+// inherited is the powers a subject has by one half of its own and the other of
+// a group it is always in. The finding names the binding that sets the scope:
+// its own, or the group's where only that one is a RoleBinding.
+func inherited(subjects []string, of map[string][]grant, have []grant) []grant {
+	type at struct{ subject, namespace, power string }
+	has := map[at]bool{} // unlimited
+	for _, g := range have {
+		has[at{g.subject, g.namespace, g.power}] = has[at{g.subject, g.namespace, g.power}] || !g.limited
+	}
+	halves := map[string]map[string][]grant{} // subject, permission: widest and unlimited first
+	for subject, list := range of {
+		halves[subject] = map[string][]grant{}
+		for _, g := range list {
+			halves[subject][g.power] = append(halves[subject][g.power], g)
+		}
+		for _, l := range halves[subject] {
+			slices.SortStableFunc(l, func(a, b grant) int {
+				if a.limited != b.limited {
+					if b.limited {
+						return -1
+					}
+					return 1
+				}
+				return cmp.Compare(a.namespace, b.namespace)
+			})
+		}
+	}
+	where := map[at]grant{} // the best half of a subject in one scope
+	for subject, by := range halves {
+		for power, l := range by {
+			for i := len(l) - 1; i >= 0; i-- {
+				where[at{subject, l[i].namespace, power}] = l[i]
+			}
+		}
+	}
+	best := map[[3]string]grant{} // subject, binding, power
+	var order [][3]string
+	for _, subject := range subjects {
+		line := lineage(subject)
+		for _, mine := range of[subject] {
+			for _, p := range powerPairs {
+				other := p.second
+				if mine.power == p.second {
+					other = p.first
+				} else if mine.power != p.first {
+					continue
+				}
+				for i, wider := range line[1:] {
+					// The two names of an account are one: report it once.
+					if i == 0 && strings.HasPrefix(subject, "User:system:serviceaccount:") && len(of[wider]) > 0 {
+						continue
+					}
+					// The group's RoleBindings, one for each namespace, each give
+					// the subject's cluster-wide half a place to be used.
+					var found []grant
+					for _, namespace := range []string{"", mine.namespace} {
+						if o, ok := where[at{wider, namespace, other}]; ok {
+							found = append(found, o)
+						}
+					}
+					if mine.namespace == "" {
+						l := halves[wider][other]
+						found = append(found, l[:min(len(l), maxGroupScopes)]...)
+					}
+					for _, o := range found {
+						g := mine
+						g.power, g.with, g.limited = p.power, o.binding, mine.limited || o.limited
+						if mine.namespace == "" && o.namespace != "" {
+							g.namespace, g.binding, g.with = o.namespace, o.binding, mine.binding
+						}
+						if slices.ContainsFunc(line, func(s string) bool {
+							return has[at{s, "", p.power}] || has[at{s, g.namespace, p.power}]
+						}) {
+							continue
+						}
+						key := [3]string{subject, g.binding, g.power}
+						old, ok := best[key]
+						if !ok {
+							order = append(order, key)
+						}
+						if !ok || severityRank(g.severity()) < severityRank(old.severity()) {
+							best[key] = g
+						}
+					}
+				}
+			}
+		}
+	}
+	var out []grant
+	for _, key := range order {
+		out = append(out, best[key])
+	}
 	return out
 }
 
@@ -299,6 +420,7 @@ const maxSteps = 4
 type path struct {
 	start string
 	steps []string
+	exec  bool // a step is exec into pods
 }
 
 // reach is a set of ServiceAccounts: those of a namespace (empty: all), or only
@@ -312,12 +434,32 @@ type reach struct {
 var stepSaid = []string{"grant itself roles", "reach the kubelet", "exec into pods", "run workloads", "mint tokens",
 	"impersonate ServiceAccounts"}
 
-const saidKubelet = 1
+const (
+	saidKubelet = 1
+	saidExec    = 2
+)
 
 // identity is what one name can do, as far as paths go.
 type identity struct {
 	control bool          // of the cluster, already
+	why     int           // then the index in whySaid of how
 	reaches map[reach]int // the index in stepSaid of the power
+}
+
+// How an identity controls the cluster, the most telling first.
+var whySaid = []string{"has cluster-admin", "has wildcard rules", "can grant itself roles", "can impersonate"}
+
+const (
+	whyAdmin = iota
+	whyWildcard
+	whyGrant
+	whyImpersonate
+)
+
+func (i *identity) take(why int) {
+	if !i.control || why < i.why {
+		i.control, i.why = true, why
+	}
 }
 
 func (i *identity) add(r reach, said int) {
@@ -350,9 +492,11 @@ func identities(snap K8sSnapshot, g []grant) map[string]*identity {
 		for _, p := range b.Powers {
 			unlimited[p.Power] = unlimited[p.Power] || !p.Limited
 		}
-		if b.ClusterAdmin || b.WildcardRules && (unlimited["run-workloads"] || unlimited["impersonate"] ||
+		if b.ClusterAdmin {
+			of(b.Subject).take(whyAdmin)
+		} else if b.WildcardRules && (unlimited["run-workloads"] || unlimited["impersonate"] ||
 			unlimited["bind"] && unlimited["write-bindings"] || unlimited["escalate"] && unlimited["write-roles"]) {
-			of(b.Subject).control = true
+			of(b.Subject).take(whyWildcard)
 		}
 	}
 	return out
@@ -361,8 +505,10 @@ func identities(snap K8sSnapshot, g []grant) map[string]*identity {
 // give adds what an unlimited power in a namespace (empty: the cluster) leads to.
 func (i *identity) give(power, namespace string) {
 	switch {
-	case (power == "grant" || power == "impersonate") && namespace == "":
-		i.control = true
+	case power == "grant" && namespace == "":
+		i.take(whyGrant)
+	case power == "impersonate" && namespace == "":
+		i.take(whyImpersonate)
 	case power == "grant":
 		i.add(reach{false, namespace}, 0)
 	case power == "kubelet" && namespace == "": // nodes are not namespaced
@@ -556,11 +702,15 @@ func paths(snap K8sSnapshot, g []grant) []path {
 	better := func(a, b hop) bool { return a.to < b.to || a.to == b.to && a.said < b.said }
 	next := map[string]hop{} // account -> its first step; zero steps in control
 	var frontier []string
+	why := map[string]int{} // of the accounts in control
 	for id, i := range powers {
 		if !i.control {
 			continue
 		}
 		for _, account := range members[id] {
+			if old, ok := why[account]; !ok || i.why < old {
+				why[account] = i.why
+			}
 			if _, ok := next[account]; !ok {
 				next[account] = hop{}
 				frontier = append(frontier, account)
@@ -643,6 +793,10 @@ func paths(snap K8sSnapshot, g []grant) []path {
 				where = "" // nodes are in no namespace
 			}
 			p.steps = append(p.steps, "can "+stepSaid[h.said]+where+", so as "+h.to)
+			p.exec = p.exec || h.said == saidExec
+			if h.steps == 1 {
+				p.steps[len(p.steps)-1] += ", which " + whySaid[why[h.to]]
+			}
 		}
 		out = append(out, p)
 	}
@@ -656,6 +810,11 @@ func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findi
 	all := grants(snap)
 	// First, so that the limit on findings keeps them.
 	for _, route := range paths(snap, all) {
+		caveat := ""
+		if route.exec {
+			caveat = " An exec step may rest on get on pods/exec, which allows exec only before Kubernetes 1.35" +
+				" (the cluster version is not collected)."
+		}
 		k8sFinding(&out, "k8s.escalation", asset, findings.Input{
 			Key: "k8s-escalation-path:" + route.start, State: findings.Fail, Severity: "critical", Confidence: "medium",
 			Title:       route.start + " can reach control of the cluster",
@@ -664,7 +823,7 @@ func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findi
 				"that the ServiceAccount exists, and for exec or kubelet steps that a pod using it is still running. " +
 				"This is what the permissions allow: admission policies, webhooks and network rules were not judged, " +
 				"and cloud roles attached to accounts are not followed. " +
-				"Powers limited by resourceNames were not followed, since the names are unknown.",
+				"Powers limited by resourceNames were not followed, since the names are unknown." + caveat,
 			Remediation: findings.Remediation{General: "Break a step: remove the permission it uses, or the powers of the account it reaches."},
 		})
 	}
@@ -676,7 +835,11 @@ func escalationFindings(asset findings.Asset, snap K8sSnapshot) []findings.Findi
 			}
 			impact := text.impact + " This holds across the cluster."
 			if g.namespace != "" {
-				impact = text.impact + " This holds through a RoleBinding in namespace " + g.namespace + "."
+				said := text.impact
+				if g.power == "impersonate" { // a RoleBinding's is of ServiceAccounts only
+					said = "Subject can act as ServiceAccounts in " + g.namespace + ", with their permissions."
+				}
+				impact = said + " This holds through a RoleBinding in namespace " + g.namespace + "."
 			}
 			if g.limited {
 				impact += " The rules granting it are limited by resourceNames to named resources; " +

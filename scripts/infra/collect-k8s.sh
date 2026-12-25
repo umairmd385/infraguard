@@ -120,6 +120,9 @@ def add(ns, okind, oname, spec, pods_seen):
     automount = spec.get("automountServiceAccountToken")
     if automount is None:
         automount = (ns, sa_name) not in no_token
+    # A projected volume mounts a token whatever the automount setting says.
+    automount = automount or any("serviceAccountToken" in s for v in spec.get("volumes") or []
+                                 for s in (v.get("projected") or {}).get("sources") or [])
     gkey = (ns, okind, oname)
     cur = grouped.get(gkey)
     if cur is None:

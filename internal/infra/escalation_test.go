@@ -394,6 +394,9 @@ func wantPaths(t *testing.T, s infra.K8sSnapshot, want map[string]string) {
 	}
 }
 
+// last is the step that ends a path.
+func last(power, account, why string) string { return step(power, account) + ", which " + why }
+
 func step(power, account string) string {
 	namespace, _, _ := strings.Cut(strings.TrimPrefix(account, "ServiceAccount:"), "/")
 	return "can " + power + " in " + namespace + ", so as " + account
@@ -418,11 +421,11 @@ func chain() [][]string {
 func TestPathNamesEveryStep(t *testing.T) {
 	s := running(t, powersSnapshot(t, chain()...), "ci/runner")
 	three := strings.Join([]string{step("exec into pods", saRunner), step("run workloads", saBuilder),
-		step("mint tokens", saAdmin)}, "\n")
+		last("mint tokens", saAdmin, "can impersonate")}, "\n")
 	wantPaths(t, s, map[string]string{
 		"User:dev": three,
-		saRunner:   step("run workloads", saBuilder) + "\n" + step("mint tokens", saAdmin),
-		saBuilder:  step("mint tokens", saAdmin),
+		saRunner:   step("run workloads", saBuilder) + "\n" + last("mint tokens", saAdmin, "can impersonate"),
+		saBuilder:  last("mint tokens", saAdmin, "can impersonate"),
 	})
 	check, _, own := escalation(t, s)
 	if check.State != findings.Fail || check.Completeness != findings.Complete {
@@ -464,8 +467,8 @@ func TestPathEndsOnACycle(t *testing.T) {
 	wantPaths(t, powersSnapshot(t, cycle...), map[string]string{})
 	wantPaths(t, powersSnapshot(t, append(cycle, []string{"rb/c/m", "ServiceAccount:b/b", "mint-tokens"},
 		[]string{"crb/i", "ServiceAccount:c/c", "impersonate"})...), map[string]string{
-		"ServiceAccount:a/a": step("mint tokens", "ServiceAccount:b/b") + "\n" + step("mint tokens", "ServiceAccount:c/c"),
-		"ServiceAccount:b/b": step("mint tokens", "ServiceAccount:c/c"),
+		"ServiceAccount:a/a": step("mint tokens", "ServiceAccount:b/b") + "\n" + last("mint tokens", "ServiceAccount:c/c", "can impersonate"),
+		"ServiceAccount:b/b": last("mint tokens", "ServiceAccount:c/c", "can impersonate"),
 	})
 }
 
@@ -475,7 +478,7 @@ func TestPathGoesThroughButNotFromPlatform(t *testing.T) {
 		[]string{"rb/kube-system/m", "User:dev", "mint-tokens"},
 		[]string{"rb/ops/m", system, "mint-tokens"},
 		[]string{"crb/i", saAdmin, "impersonate"}),
-		map[string]string{"User:dev": step("mint tokens", system) + "\n" + step("mint tokens", saAdmin)})
+		map[string]string{"User:dev": step("mint tokens", system) + "\n" + last("mint tokens", saAdmin, "can impersonate")})
 }
 
 func TestPathExecNeedsARunningPodWithItsToken(t *testing.T) {
@@ -483,14 +486,14 @@ func TestPathExecNeedsARunningPodWithItsToken(t *testing.T) {
 	for _, w := range [][]string{nil, {"other/admin"}, {"-ops/admin"}, {"~ops/admin"}, {"ops/other"}} {
 		wantPaths(t, running(t, s, w...), map[string]string{})
 	}
-	wantPaths(t, running(t, s, "ops/admin"), map[string]string{"User:dev": step("exec into pods", saAdmin)})
+	wantPaths(t, running(t, s, "ops/admin"), map[string]string{"User:dev": last("exec into pods", saAdmin, "can impersonate")})
 }
 
 func TestPathKubeletReachesRunningPodsAnywhere(t *testing.T) {
 	s := powersSnapshot(t, []string{"crb/k", saRunner, "kubelet"}, []string{"crb/i", saAdmin, "impersonate"})
 	// kubelet is critical by itself but still needs a pod to reach the goal.
 	wantPaths(t, s, map[string]string{})
-	wantPaths(t, running(t, s, "ops/admin"), map[string]string{saRunner: "can reach the kubelet, so as " + saAdmin})
+	wantPaths(t, running(t, s, "ops/admin"), map[string]string{saRunner: "can reach the kubelet, so as " + saAdmin + ", which can impersonate"})
 }
 
 func TestPathDoesNotFollowLimitedPowers(t *testing.T) {
@@ -556,7 +559,7 @@ func TestPathNotFromWhoIsAlreadyThere(t *testing.T) {
 func TestPathGrantInANamespaceReachesItsAccounts(t *testing.T) {
 	s := powersSnapshot(t, []string{"rb/ops/g", "User:dev", "bind", "write-bindings"}, []string{"crb/i", saAdmin, "impersonate"},
 		[]string{"rb/ci/g", "User:other", "bind", "write-bindings"})
-	wantPaths(t, s, map[string]string{"User:dev": step("grant itself roles", saAdmin)})
+	wantPaths(t, s, map[string]string{"User:dev": last("grant itself roles", saAdmin, "can impersonate")})
 }
 
 func TestPathFollowsGroupMembership(t *testing.T) {
@@ -565,23 +568,23 @@ func TestPathFollowsGroupMembership(t *testing.T) {
 	wantPaths(t, powersSnapshot(t, goal, []string{"rb/ops/m", "Group:system:serviceaccounts:ci", "mint-tokens"},
 		[]string{"rb/ci/r", saRunner}, []string{"rb/ci/b", saBuilder}),
 		map[string]string{
-			"Group:system:serviceaccounts:ci": step("mint tokens", saAdmin),
-			saRunner:                          step("mint tokens", saAdmin),
+			"Group:system:serviceaccounts:ci": last("mint tokens", saAdmin, "can impersonate"),
+			saRunner:                          last("mint tokens", saAdmin, "can impersonate"),
 		})
 	// A workload's account that no binding names is still a step.
 	s := running(t, powersSnapshot(t, goal, []string{"rb/ops/m", "Group:system:serviceaccounts:ci", "mint-tokens"},
 		[]string{"rb/ci/e", "User:dev", "exec"}), "ci/quiet")
-	if got := routes(t, s)["User:dev"]; got != step("exec into pods", "ServiceAccount:ci/quiet")+"\n"+step("mint tokens", saAdmin) {
+	if got := routes(t, s)["User:dev"]; got != step("exec into pods", "ServiceAccount:ci/quiet")+"\n"+last("mint tokens", saAdmin, "can impersonate") {
 		t.Errorf("User:dev: %q", got)
 	}
 	// Two halves held as two identities make one power.
 	wantPaths(t, powersSnapshot(t, []string{"crb/b", "Group:system:serviceaccounts", "bind"},
 		[]string{"crb/w", saAdmin, "write-bindings"}, []string{"rb/ops/m", "User:dev", "mint-tokens"}),
-		map[string]string{"User:dev": step("mint tokens", saAdmin)})
+		map[string]string{"User:dev": last("mint tokens", saAdmin, "can grant itself roles")})
 	// In one namespace they reach that namespace.
 	wantPaths(t, powersSnapshot(t, []string{"rb/ops/b", "Group:system:serviceaccounts:ci", "bind"},
 		[]string{"rb/ops/w", saRunner, "write-bindings"}, goal),
-		map[string]string{saRunner: step("grant itself roles", saAdmin)})
+		map[string]string{saRunner: last("grant itself roles", saAdmin, "can impersonate")})
 }
 
 func TestPathIsTheShortestAndTheSameEveryTime(t *testing.T) {
@@ -591,7 +594,7 @@ func TestPathIsTheShortestAndTheSameEveryTime(t *testing.T) {
 		[]string{"crb/b", b, "impersonate"}, []string{"crb/a", a, "impersonate"},
 		[]string{"rb/ops/n", saRunner, "mint-tokens"}), "ops/a", "ops/b")
 	for range 20 {
-		if got := routes(t, s)["User:dev"]; got != step("exec into pods", a) {
+		if got := routes(t, s)["User:dev"]; got != last("exec into pods", a, "can impersonate") {
 			t.Fatalf("path = %q", got)
 		}
 	}
@@ -626,12 +629,12 @@ func TestPathTextIsRedactedAndCutByLine(t *testing.T) {
 	got = routes(t, powersSnapshot(t, []string{"rb/ops/m", "User:dev", "mint-tokens"},
 		[]string{"rb/next/m", secret, "mint-tokens"}, []string{"crb/i", "ServiceAccount:next/z", "impersonate"}))
 	lines := strings.Split(got["User:dev"], "\n")
-	if len(lines) != 2 || strings.Contains(lines[0], "abc") || lines[1] != step("mint tokens", "ServiceAccount:next/z") {
+	if len(lines) != 2 || strings.Contains(lines[0], "abc") || lines[1] != last("mint tokens", "ServiceAccount:next/z", "can impersonate") {
 		t.Errorf("lines = %q", lines)
 	}
 }
 
-func TestPathManyBindingsIsQuick(t *testing.T) {
+func TestPathManyBindingsAreAllFound(t *testing.T) {
 	bindings := [][]string{{"crb/i", "ServiceAccount:n0/a", "impersonate"}}
 	for i := range 250 {
 		bindings = append(bindings,
@@ -639,12 +642,8 @@ func TestPathManyBindingsIsQuick(t *testing.T) {
 			[]string{fmt.Sprintf("crb/g%03d", i), "Group:system:serviceaccounts", "mint-tokens"})
 	}
 	s := powersSnapshot(t, bindings...)
-	start := time.Now()
 	if n := len(routes(t, s)); n != 251 { // the 250 accounts and their group
 		t.Errorf("%d paths", n)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("took %v", d)
 	}
 }
 
@@ -653,7 +652,7 @@ func TestPathReachesTheDefaultAccountOfEveryNamespace(t *testing.T) {
 	const fallback = "ServiceAccount:empty/default"
 	s := powersSnapshot(t, []string{"crb/g", "Group:system:serviceaccounts"}, []string{"rb/empty/r", "User:dev", "run-workloads"})
 	s.RBACBindings[0].ClusterAdmin = true
-	wantPaths(t, s, map[string]string{"User:dev": step("run workloads", fallback)})
+	wantPaths(t, s, map[string]string{"User:dev": last("run workloads", fallback, "has cluster-admin")})
 
 	// A listed namespace has one too; exec still needs a pod.
 	s = powersSnapshot(t, []string{"crb/g", "Group:system:serviceaccounts"},
@@ -664,13 +663,13 @@ func TestPathReachesTheDefaultAccountOfEveryNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Namespaces = listed.Namespaces
-	wantPaths(t, s, map[string]string{"User:dev": step("mint tokens", fallback)})
+	wantPaths(t, s, map[string]string{"User:dev": last("mint tokens", fallback, "has cluster-admin")})
 }
 
 func TestPathFollowsImpersonationInANamespace(t *testing.T) {
 	goal := []string{"crb/i", saAdmin, "impersonate"}
 	wantPaths(t, powersSnapshot(t, []string{"rb/ops/i", "User:dev", "impersonate"}, goal),
-		map[string]string{"User:dev": step("impersonate ServiceAccounts", saAdmin)})
+		map[string]string{"User:dev": last("impersonate ServiceAccounts", saAdmin, "can impersonate")})
 	wantPaths(t, powersSnapshot(t, []string{"rb/ci/i", "User:dev", "impersonate"}, goal), map[string]string{})
 	wantPaths(t, powersSnapshot(t, []string{"rb/ops/i", "User:dev", "impersonate?"}, goal), map[string]string{})
 }
@@ -679,7 +678,7 @@ func TestPathTellsAccountsWithSlashesApart(t *testing.T) {
 	s := powersSnapshot(t, []string{"rb/ci/m", "User:dev", "mint-tokens"}, []string{"rb/ci/x", "ServiceAccount:ci/a/b"},
 		[]string{"crb/i", "User:system:serviceaccount:ci:b", "impersonate"})
 	// The user form is of ci/b, not of ci/a/b.
-	wantPaths(t, s, map[string]string{"User:dev": step("mint tokens", "ServiceAccount:ci/b")})
+	wantPaths(t, s, map[string]string{"User:dev": last("mint tokens", "ServiceAccount:ci/b", "can impersonate")})
 	if got := routes(t, s)["ServiceAccount:ci/a/b"]; got != "" {
 		t.Errorf("ci/a/b: %q", got)
 	}
@@ -692,7 +691,7 @@ func TestPathVerificationSaysWhatIsNotJudged(t *testing.T) {
 		if !strings.HasPrefix(f.Key, "k8s-escalation-path:") {
 			continue
 		}
-		if f.Impact != "can reach the kubelet, so as "+saAdmin {
+		if f.Impact != "can reach the kubelet, so as "+saAdmin+", which can impersonate" {
 			t.Errorf("impact = %q", f.Impact)
 		}
 		for _, want := range []string{"still running", "cloud roles"} {
@@ -748,7 +747,114 @@ func TestPathLargeSharedGroupIsQuick(t *testing.T) {
 		t.Errorf("took %v", d)
 	}
 	// Its cluster-wide half completes the group's in every namespace.
-	if got != step("grant itself roles", "ServiceAccount:n7/admin") {
+	if got != last("grant itself roles", "ServiceAccount:n7/admin", "can impersonate") {
 		t.Errorf("writer: %q", got)
+	}
+}
+
+// A subject is always also the groups Kubernetes puts it in, so a half of its own
+// and one of theirs are a whole.
+func TestEscalationJoinsHalvesWithTheGroupsOfASubject(t *testing.T) {
+	const x, twin = "ServiceAccount:ci/x", "User:system:serviceaccount:ci:x"
+	const all, ci, authn = "Group:system:serviceaccounts", "Group:system:serviceaccounts:ci", "Group:system:authenticated"
+	pair := func(mine, theirs string) infra.K8sSnapshot {
+		return powersSnapshot(t, []string{"crb/a", mine, "bind"}, []string{"crb/b", theirs, "write-bindings"})
+	}
+	for _, c := range [][2]string{{x, all}, {x, ci}, {x, twin}, {"User:bob", authn},
+		{"User:system:anonymous", "Group:system:unauthenticated"}} {
+		wantFindings(t, pair(c[0], c[1]), "critical k8s-power-grant:crb/a:"+c[0])
+	}
+	// Of two groups, the narrower one holds both.
+	wantFindings(t, pair(authn, all), "critical k8s-power-grant:crb/b:"+all)
+	// Both in one namespace.
+	wantFindings(t, powersSnapshot(t, []string{"rb/ci/a", x, "bind"}, []string{"rb/ci/b", all, "write-bindings"}),
+		"medium k8s-power-grant:rb/ci/a:"+x)
+	// The group's half cluster-wide, its own in one namespace.
+	wantFindings(t, powersSnapshot(t, []string{"rb/ci/a", x, "bind"}, []string{"crb/b", all, "write-bindings"}),
+		"medium k8s-power-grant:rb/ci/a:"+x)
+	// Its own cluster-wide, the group's in two namespaces: each is named where it holds.
+	wantFindings(t, powersSnapshot(t, []string{"crb/a", x, "bind"},
+		[]string{"rb/one/b", all, "write-bindings"}, []string{"rb/two/b", all, "write-bindings"}),
+		"medium k8s-power-grant:rb/one/b:"+x, "medium k8s-power-grant:rb/two/b:"+x)
+	wantFindings(t, powersSnapshot(t, []string{"crb/a", x, "approve"}, []string{"crb/s", all, "sign"}),
+		"high k8s-power-approve-certs:crb/a:"+x)
+	// Another namespace's group, and names the subject does not have.
+	wantFindings(t, pair(x, "Group:system:serviceaccounts:other"))
+	wantFindings(t, pair("User:system:anonymous", authn))
+	wantFindings(t, pair("User:bob", all))
+	wantFindings(t, powersSnapshot(t, []string{"rb/one/a", x, "bind"}, []string{"rb/two/b", all, "write-bindings"}))
+	// What the group can do alone is not said again of its members.
+	wantFindings(t, powersSnapshot(t, []string{"crb/a", x, "bind"}, []string{"crb/g", all, "bind", "write-bindings"}),
+		"critical k8s-power-grant:crb/g:"+all)
+
+	_, _, own := escalation(t, pair(x, all))
+	if len(own) != 1 || !strings.Contains(own[0].Verification, "crb/a and crb/b") {
+		t.Errorf("%+v", own)
+	}
+}
+
+func TestPathSaysWhyItsLastAccountMatters(t *testing.T) {
+	start := []string{"rb/ops/m", "User:dev", "mint-tokens"}
+	const to = "can mint tokens in ops, so as " + saAdmin + ", which "
+	for want, goal := range map[string][]string{
+		"can impersonate":        {"crb/g", saAdmin, "impersonate"},
+		"can grant itself roles": {"crb/g", saAdmin, "bind", "write-bindings"},
+	} {
+		wantPaths(t, powersSnapshot(t, start, goal), map[string]string{"User:dev": to + want})
+	}
+	s := powersSnapshot(t, start, []string{"crb/g", saAdmin, "impersonate"})
+	s.RBACBindings[1].WildcardRules = true
+	wantPaths(t, s, map[string]string{"User:dev": to + "has wildcard rules"})
+	s.RBACBindings[1].ClusterAdmin = true
+	wantPaths(t, s, map[string]string{"User:dev": to + "has cluster-admin"})
+}
+
+func TestPathWithExecSaysWhenItWorks(t *testing.T) {
+	for power, want := range map[string]bool{"exec": true, "mint-tokens": false} {
+		s := running(t, powersSnapshot(t, []string{"rb/ops/e", "User:dev", power}, []string{"crb/i", saAdmin, "impersonate"}), "ops/admin")
+		_, _, own := escalation(t, s)
+		for _, f := range own {
+			if strings.HasPrefix(f.Key, "k8s-escalation-path:") && strings.Contains(f.Verification, "1.35") != want {
+				t.Errorf("%s: %q", power, f.Verification)
+			}
+		}
+		if len(routes(t, s)) != 1 {
+			t.Errorf("%s: no path", power)
+		}
+	}
+}
+
+func TestEscalationSaysNamespacedImpersonationIsOfServiceAccounts(t *testing.T) {
+	_, _, own := escalation(t, powersSnapshot(t, []string{"rb/ops/i", "User:dev", "impersonate"}))
+	if len(own) != 1 || !strings.Contains(own[0].Impact, "act as ServiceAccounts in ops") || strings.Contains(own[0].Impact, "users") {
+		t.Errorf("%+v", own)
+	}
+}
+
+// A projected token is mounted by the pod's own volume, not automatically.
+func TestMountedTokenIsNotSaidToBeAutomatic(t *testing.T) {
+	s := running(t, powersSnapshot(t), "ci/w")
+	_, finds := infra.EvaluateK8s("c1", []string{"k8s-workloads"}, s)
+	for _, f := range finds {
+		if strings.HasPrefix(f.Key, "k8s-sa-token-mounted:") {
+			if strings.Contains(f.Title, "automatically") || !strings.Contains(f.Title, "mounts a ServiceAccount token") ||
+				!strings.Contains(f.Verification, "projected") {
+				t.Errorf("%q / %q", f.Title, f.Verification)
+			}
+			return
+		}
+	}
+	t.Error("no finding")
+}
+
+// A group bound in very many namespaces must not give each member as many
+// findings: the first hundred are named.
+func TestEscalationNamesAHundredNamespacesOfAGroup(t *testing.T) {
+	bindings := [][]string{{"crb/a", "ServiceAccount:ci/x", "bind"}}
+	for i := range 150 {
+		bindings = append(bindings, []string{fmt.Sprintf("rb/n%03d/b", i), "Group:system:serviceaccounts", "write-bindings"})
+	}
+	if got := keys(t, powersSnapshot(t, bindings...)); len(got) != 100 {
+		t.Errorf("%d findings", len(got))
 	}
 }

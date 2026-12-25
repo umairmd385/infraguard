@@ -290,6 +290,16 @@ class Collectors(unittest.TestCase):
         s = self.collect("collect-k8s.sh")
         self.assertEqual({w["name"] for w in s["workloads"] if not w["automount_sa_token"]}, {"pod-off"})
 
+    def test_k8s_projected_token_counts_as_mounted(self):
+        def pod(name, *sources):
+            return {"metadata": {"name": name, "namespace": "a"}, "spec": {
+                "automountServiceAccountToken": False, "containers": [{}],
+                "volumes": [{"name": "c", "configMap": {}}, {"name": "v", "projected": {"sources": list(sources)}}]}}
+        self.fake_kubectl({"pods": [pod("token", {"configMap": {}}, {"serviceAccountToken": {"path": "t"}}),
+                                    pod("none", {"configMap": {}})]})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual({w["name"]: w["automount_sa_token"] for w in s["workloads"]}, {"token": True, "none": False})
+
     def test_k8s_missing_crd_is_empty_but_unreadable_is_incomplete(self):
         self.fake_kubectl({}, {"gateways": 'error: the server doesn\'t have a resource type "gateways"\n',
                                "httproutes": 'error: the server doesn\'t have a resource type "httproutes"\n'})

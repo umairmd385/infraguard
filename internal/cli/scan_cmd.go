@@ -441,7 +441,11 @@ func renderScan(out *output.Sink, r scan.Result, s engine.Summary, all bool) {
 	unread := 0
 	for _, c := range r.Checks {
 		if notChecked(c) {
-			out.Line("NOT CHECKED  %s: %s", c.ID, cmp.Or(c.Reason, string(c.State)))
+			why := cmp.Or(c.Reason, string(c.State))
+			if c.ID == "k8s.escalation" && r.PowersUnrecorded {
+				why += " (the snapshot records no permissions; collect again)"
+			}
+			out.Line("NOT CHECKED  %s: %s", c.ID, why)
 		}
 		if narrowed(c) {
 			out.Line("NOT CHECKED  %s: regions left out: %s", c.ID, strings.Join(c.RegionsExcluded, ", "))

@@ -44,8 +44,12 @@ It also shows paths, step by step, from a subject to control of the cluster. In 
 
 ```
   CRITICAL  ServiceAccount:ci/deployer  can reach control of the cluster, …
-                                        → can exec into pods in argocd, so as ServiceAccount:argocd/controller
+                                        → can exec into pods in argocd, so as ServiceAccount:argocd/controller, which has cluster-admin
 ```
+
+The last step of a path says why the account it reaches matters: it has cluster-admin or wildcard rules, or can grant itself roles or impersonate. Powers that hold in one namespace only are listed under `STRONG PERMISSIONS IN A NAMESPACE`.
+
+An exec step may rest on `get` on `pods/exec`, which allows exec only before Kubernetes 1.35. The cluster version is not collected, so check it.
 
 A path shows what the permissions allow, not that it works. Check each step against its bindings, and read the [limits](../reference/LIMITATIONS.md#kubernetes-escalation-k8sescalation). A snapshot from an older collector gives `UNKNOWN`; collect again.
 

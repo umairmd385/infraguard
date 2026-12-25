@@ -38,6 +38,9 @@ type Result struct {
 	Checks   []findings.Check
 	Findings []findings.Finding
 	Omitted  findings.Omitted
+	// PowersUnrecorded says a k8s snapshot came from a collector that did not
+	// record what bindings permit. It is not part of the report.
+	PowersUnrecorded bool
 	// Internal says a finding was refused as invalid.
 	Internal bool
 	// SnapshotSHA256 is the digest of exactly the bytes judged.
@@ -67,12 +70,15 @@ func Judge(k Kind, raw []byte) (Result, error) {
 		modules  []string
 		evaluate func(target string) ([]findings.Check, []findings.Finding)
 		err      error
+		// unrecorded is of k8s only.
+		unrecorded bool
 	)
 	switch k {
 	case K8s:
 		var s infra.K8sSnapshot
 		s, err = infra.ParseK8sSnapshot(raw)
 		meta = s.Metadata
+		unrecorded = meta == nil || !meta.PowersRecorded
 		modules = []string{"k8s-workloads", "k8s-rbac", "k8s-network"}
 		evaluate = func(t string) ([]findings.Check, []findings.Finding) {
 			return infra.EvaluateK8s(t, modules, s)
@@ -115,7 +121,7 @@ func Judge(k Kind, raw []byte) (Result, error) {
 	internal := collector.AddRun(finds)
 	sum := sha256.Sum256(raw)
 	return Result{
-		Kind: k, Target: target, CollectedAt: meta.ExportedAt,
+		Kind: k, Target: target, CollectedAt: meta.ExportedAt, PowersUnrecorded: unrecorded,
 		Modules:        modules,
 		Checks:         checks,
 		Findings:       collector.Findings(),

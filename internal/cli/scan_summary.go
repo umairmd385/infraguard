@@ -190,18 +190,24 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 	}
 	section("REACHABLE FROM OUTSIDE", "kubectl get ingress,gateway,svc -A", reach.sorted(), "")
 
-	// Service accounts that only read Secrets are many; they are counted.
-	var named []*summaryLine
-	readers, accounts := 0, 0
+	// Service accounts that only read Secrets are many; they are counted. What
+	// holds in one namespace only is not control of the cluster.
+	const cluster, namespaced = 0, 1
+	var named [2][]*summaryLine
+	var readers, accounts [2]int
 	for _, l := range control.sorted() {
+		where := namespaced
+		if slices.ContainsFunc(l.all(), clusterWide) {
+			where = cluster
+		}
 		said := l.all()
 		if !l.person && !openToAnyone.MatchString(l.name) &&
 			!slices.ContainsFunc(said, func(v string) bool { return !strings.HasPrefix(v, "reads Secrets") }) {
-			readers++
+			readers[where]++
 			continue
 		}
 		if !l.person {
-			accounts++
+			accounts[where]++
 		}
 		// Whoever can do everything somewhere can read Secrets there too.
 		full := slices.Concat(l.said[0], l.said[1])
@@ -211,20 +217,35 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 				return f == "everything" || f == "cluster-admin" || f == "everything"+where || f == "cluster-admin"+where
 			})
 		})
-		named = append(named, l)
+		named[where] = append(named[where], l)
 	}
-	rest := ""
-	if readers > 0 {
+	// Full control goes before paths, so that the limit does not hide it. Those
+	// open to anyone stay first.
+	rank := func(l *summaryLine) int {
+		switch {
+		case openToAnyone.MatchString(l.name):
+			return 0
+		case slices.Contains(l.all(), "everything") || slices.Contains(l.all(), "cluster-admin"):
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(named[cluster], func(a, b *summaryLine) int { return cmp.Compare(rank(a), rank(b)) })
+	rest := func(where int) string {
+		if readers[where] == 0 {
+			return ""
+		}
 		more, noun := "", "service account can read Secrets"
-		if accounts > 0 {
+		if accounts[where] > 0 {
 			more = "more "
 		}
-		if readers > 1 {
+		if readers[where] > 1 {
 			noun = "service accounts can read Secrets"
 		}
-		rest = fmt.Sprintf("  %-8s  %d %s%s", "HIGH", readers, more, noun)
+		return fmt.Sprintf("  %-8s  %d %s%s", "HIGH", readers[where], more, noun)
 	}
-	section("CAN CONTROL THE CLUSTER", "kubectl get clusterrolebindings,rolebindings -A -o wide", named, rest)
+	section("CAN CONTROL THE CLUSTER", "kubectl get clusterrolebindings,rolebindings -A -o wide", named[cluster], rest(cluster))
+	section("STRONG PERMISSIONS IN A NAMESPACE", "kubectl get rolebindings -A -o wide", named[namespaced], rest(namespaced))
 	section("CAN TAKE OVER A NODE", "kubectl get pods -A -o wide", node.sorted(), "")
 
 	printHardening(out, hardening)
@@ -238,6 +259,9 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 	}
 	return len(list) > 0
 }
+
+// clusterWide reports that what is said does not name a namespace.
+func clusterWide(said string) bool { return !strings.Contains(said, " in ") }
 
 // addControl files a binding finding under its subject, or says it cannot tell
 // the subject.
@@ -259,6 +283,9 @@ func addControl(control summaryLines, f findings.Finding, rule string) bool {
 	// A RoleBinding holds only in its namespace.
 	if rest, namespaced := strings.CutPrefix(bound, "rb/"); namespaced {
 		namespace, _, _ := strings.Cut(rest, "/")
+		if power, _ := strings.CutPrefix(rule, "k8s-power-"); power == "impersonate" {
+			said += " ServiceAccounts"
+		}
 		said += " in " + namespace
 	}
 	// Two redacted subjects may read the same and not be the same.

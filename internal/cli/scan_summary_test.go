@@ -168,7 +168,7 @@ func TestScanSummaryNeverHidesAPersonBehindAName(t *testing.T) {
 		if platformFinding(f) {
 			t.Errorf("%.60q counts as a platform binding: %s", name, f.Key)
 		}
-		if out := shortView(f); !strings.Contains(out, "CAN CONTROL") && !strings.Contains(out, "RBAC binding") && !strings.Contains(out, "wildcard") {
+		if out := shortView(f); !strings.Contains(out, "everything") && !strings.Contains(out, "RBAC binding") && !strings.Contains(out, "wildcard") {
 			t.Errorf("%.60q is not shown:\n%s", name, out)
 		}
 	}
@@ -288,6 +288,9 @@ func TestScanSummaryWrapsManyPowers(t *testing.T) {
 	out := shortView(powered(t, bindings...)...)
 	for i := range 6 {
 		for _, p := range powerPhrases {
+			if p == "impersonate" {
+				p += " ServiceAccounts"
+			}
 			if want := fmt.Sprintf("%s in namespace-%d-", p, i); !strings.Contains(out, want) {
 				t.Fatalf("no %q in\n%s", want, out)
 			}
@@ -361,7 +364,7 @@ func routed(t *testing.T, subject string) []findings.Finding {
 
 const (
 	stepOne = "→ can mint tokens in ci, so as ServiceAccount:ci/runner"
-	stepTwo = "→ can mint tokens in argocd, so as ServiceAccount:argocd/admin"
+	stepTwo = "→ can mint tokens in argocd, so as ServiceAccount:argocd/admin, which can impersonate"
 )
 
 // below is the lines that follow the one holding every part.
@@ -423,5 +426,67 @@ func TestScanSummaryKeepsAPathWithARedactedOrCutKey(t *testing.T) {
 		if !strings.Contains(b.String(), stepOne) {
 			t.Errorf("%.40q grouped:\n%s", subject, b.String())
 		}
+	}
+}
+
+// Powers in one namespace are not control of the cluster.
+func TestScanSummarySeparatesWhatHoldsInOneNamespace(t *testing.T) {
+	list := powered(t, [2]string{"rb/shop/ci", "ServiceAccount:shop/jenkins"}, [2]string{"crb/w", "User:wide"})
+	list = append(list,
+		bound(t, "k8s-rbac-wildcard", "rb/team/own", "User:owner", "critical"),
+		bound(t, "k8s-rbac-secrets-access", "rb/team/r", "ServiceAccount:team/reader", "high"),
+		bound(t, "k8s-rbac-secrets-access", "crb/r", "ServiceAccount:ci/reader", "high"),
+		bound(t, "k8s-rbac-secrets-access", "crb/a", "User:auditor", "high"))
+	out := shortView(list...)
+	first, second, ok := strings.Cut(out, "STRONG PERMISSIONS IN A NAMESPACE\n")
+	if !ok {
+		t.Fatal(out)
+	}
+	for _, name := range []string{"User:wide", "User:auditor"} {
+		lineWith(t, first, name)
+	}
+	for _, name := range []string{"ServiceAccount:shop/jenkins", "User:owner"} {
+		if strings.Contains(first, name) {
+			t.Errorf("%s under the cluster:\n%s", name, out)
+		}
+		lineWith(t, second, name)
+	}
+	lineWith(t, first, "1 service account can read Secrets")
+	lineWith(t, second, "1 more service account can read Secrets")
+	// With only namespaced powers there is no cluster heading.
+	if out := shortView(powered(t, [2]string{"rb/shop/ci", "ServiceAccount:shop/jenkins"})...); strings.Contains(out, "CAN CONTROL") {
+		t.Error(out)
+	}
+}
+
+func TestScanSummaryPutsFullControlBeforePaths(t *testing.T) {
+	var list []findings.Finding
+	for i := range 10 {
+		for _, f := range routed(t, fmt.Sprintf("User:p%d", i)) {
+			if strings.HasPrefix(f.Key, "k8s-escalation-path:User:") {
+				list = append(list, f)
+			}
+		}
+	}
+	list = append(list, bound(t, "k8s-cluster-admin-binding", "crb/boss", "User:zed", "high"),
+		bound(t, "k8s-rbac-wildcard", "crb/all", "ServiceAccount:ci/all", "critical"))
+	out := shortView(list...)
+	lineWith(t, out, "User:zed", "cluster-admin")
+	lineWith(t, out, "ServiceAccount:ci/all", "everything")
+	lineWith(t, out, "+2 more")
+}
+
+func TestScanSummarySaysNamespacedImpersonationIsOfServiceAccounts(t *testing.T) {
+	out := shortView(powered(t, [2]string{"rb/shop/ci", "ServiceAccount:shop/jenkins"})...)
+	lineWith(t, out, "impersonate ServiceAccounts in shop")
+}
+
+func TestScanSaysToCollectAgainForASnapshotWithoutPowers(t *testing.T) {
+	const want = "NOT CHECKED  k8s.escalation: snapshot_incomplete (the snapshot records no permissions; collect again)"
+	lineWith(t, summaryOutput(t, summaryCluster), want)
+	// Unread for another reason, collecting again is not said to help.
+	out := summaryOutput(t, `{"metadata":{"target":"demo","powers_recorded":true},"rbac_bindings":[]}`)
+	if !strings.Contains(out, "NOT CHECKED  k8s.escalation: snapshot_incomplete\n") {
+		t.Error(out)
 	}
 }
