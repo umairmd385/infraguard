@@ -339,8 +339,12 @@ func renderScans(f scanFlags, env Env, all []scanned, stdout io.Writer, out, dia
 					code = worseExit(code, ExitInternal)
 				} else {
 					printable = append(printable, rep)
-					if f.out != "" && !saveScan(f.out, r, rep, out, diag) {
-						code = worseExit(code, ExitInternal)
+					if f.out != "" {
+						out.Line("")
+						compareScan(f.out, r, rep, out) // before this run is saved beside it
+						if !saveScan(f.out, r, rep, out, diag) {
+							code = worseExit(code, ExitInternal)
+						}
 					}
 				}
 			}
