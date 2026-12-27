@@ -70,6 +70,8 @@ type k8sService struct {
 	LoadBalancerClass string            `json:"load_balancer_class,omitempty"`
 	SourceRanges      []string          `json:"source_ranges,omitempty"`
 	Annotations       map[string]string `json:"annotations,omitempty"`
+	// Ports are the service ports and numbered target ports.
+	Ports []int `json:"ports,omitempty"`
 	// Images are those of the pods the service selects.
 	Images []string `json:"images,omitempty"`
 }
@@ -417,7 +419,60 @@ func exposureFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding
 		})
 		adminUI("service", name, s.Namespace, s.Name, on)
 	}
+	internalAdminFindings(&out, asset, snap)
 	return out
+}
+
+// internalAdminFindings lists the admin tools and data stores any pod may
+// reach: they need no external route to be used by whoever takes over one pod.
+func internalAdminFindings(out *[]findings.Finding, asset findings.Asset, snap K8sSnapshot) {
+	for i, s := range snap.Services {
+		tool := internalAdminTool(s)
+		if tool == "" {
+			continue
+		}
+		name := s.Namespace + "/" + s.Name
+		ports := snap.src.list(at("/services", i)+"/ports", func() string { return joinPorts(s.Ports) })
+		images := snap.src.list(at("/services", i)+"/images", func() string { return strings.Join(s.Images, ",") })
+		k8sFinding(out, "k8s.exposure", asset, findings.Input{
+			Key: "k8s-internal-admin:" + name, State: findings.Warning, Severity: "medium", Confidence: "medium",
+			Title:  systemTag(s.Namespace) + tool + " service " + name + " is offered inside the cluster",
+			Impact: "A compromised pod can try to use it directly, and it gives control of the data or the gateway behind it.",
+			Verification: "From a pod of another application, check that the port does not answer or demands a strong credential. " +
+				"Authentication and enforced NetworkPolicy are not read by this check.",
+			Evidence: snap.src.items(ref{pointer: at("/services", i), fields: map[string]string{
+				"namespace": s.Namespace, "name": s.Name, "type": s.Type, "ports": ports, "images": images,
+			}}),
+			Remediation: findings.Remediation{General: "Remove it if unused; otherwise require authentication and let only its clients reach it."},
+		})
+	}
+}
+
+// internalAdminTool names the tool a service offers, or "". Kong images are
+// often renamed, so its admin API is told by port, with "kong" in the service
+// or image name.
+func internalAdminTool(s k8sService) string {
+	for _, t := range []struct {
+		tool  string
+		names []string
+	}{
+		{"Redis", []string{"redis", "redis-stack", "redis-stack-server"}},
+		{"pgAdmin", []string{"pgadmin", "pgadmin4"}},
+		{"RedisInsight", []string{"redisinsight"}},
+	} {
+		if matchesTool(t.names, s.Name, s.Images) {
+			return t.tool
+		}
+	}
+	if !slices.Contains(s.Ports, 8001) && !slices.Contains(s.Ports, 8444) {
+		return ""
+	}
+	if strings.Contains(s.Name, "kong") || slices.ContainsFunc(s.Images, func(image string) bool {
+		return strings.Contains(imageName(image), "kong")
+	}) {
+		return "Kong admin API"
+	}
+	return ""
 }
 
 // joinListeners writes each listener as protocol:port:name.
@@ -430,20 +485,29 @@ func joinListeners(gw k8sGateway) string {
 }
 
 func isAdminUI(service string, images []string) bool {
-	for _, ui := range adminUIs {
-		if service == ui || strings.HasSuffix(service, "-"+ui) {
+	return matchesTool(adminUIs, service, images)
+}
+
+// matchesTool reports a service named (or "<release>-" named) as one of tools,
+// or selecting an image of that name.
+func matchesTool(tools []string, service string, images []string) bool {
+	for _, tool := range tools {
+		if service == tool || strings.HasSuffix(service, "-"+tool) {
 			return true
 		}
-		for _, image := range images {
-			name, _, _ := strings.Cut(image, "@")
-			name = name[strings.LastIndex(name, "/")+1:]
-			name, _, _ = strings.Cut(name, ":")
-			if name == ui {
-				return true
-			}
+		if slices.ContainsFunc(images, func(image string) bool { return imageName(image) == tool }) {
+			return true
 		}
 	}
 	return false
+}
+
+// imageName is the last path element of an image, without tag or digest.
+func imageName(image string) string {
+	name, _, _ := strings.Cut(image, "@")
+	name = name[strings.LastIndex(name, "/")+1:]
+	name, _, _ = strings.Cut(name, ":")
+	return name
 }
 
 const albPrefix, nginxPrefix = "alb.ingress.kubernetes.io/", "nginx.ingress.kubernetes.io/"

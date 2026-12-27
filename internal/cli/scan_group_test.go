@@ -149,14 +149,15 @@ func TestEveryRuleHasATitle(t *testing.T) {
 			{"power": "kubelet"}, {"power": "approve"}, {"power": "sign"}, {"power": "admission"}]},
 			{"name": "rb/a/m", "subject": "User:w", "powers": [{"power": "mint-tokens"}]},
 			{"name": "crb/s", "subject": "ServiceAccount:a/s", "powers": [{"power": "impersonate"}]}],
-		"network_policies": [{"namespace": "a", "policy_count": 0}],
+		"network_policies": [{"namespace": "a", "policy_count": 0},
+			{"namespace": "b", "policy_count": 1, "default_deny_ingress": false, "default_deny_egress": false}],
 		"namespaces": [{"name": "a"}, {"name": "p", "pod_security_enforce": "privileged"}],
 		"service_accounts": [{"namespace": "a", "name": "s", "role_arn": "arn:aws:iam::123456789012:role/r"}],
 		"ingresses": [{"namespace": "a", "name": "i", "backends": ["grafana"]},
 			{"namespace": "a", "name": "alb", "class": "alb", "tls": true, "backends": ["kibana"]}],
 		"gateways": [{"namespace": "a", "name": "g", "listeners": [{"name": "web", "protocol": "HTTP", "port": 80}]}],
 		"http_routes": [],
-		"services": [{"namespace": "a", "name": "lb", "type": "LoadBalancer"}]
+		"services": [{"namespace": "a", "name": "lb", "type": "LoadBalancer"}, {"namespace": "a", "name": "redis"}]
 	}`))
 	parse(err)
 	host, err := infra.ParseHostSnapshot([]byte(`{
@@ -182,6 +183,7 @@ func TestEveryRuleHasATitle(t *testing.T) {
 		"k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
 		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service", "k8s-rbac-wildcard",
 		"k8s-cluster-admin-binding", "k8s-rbac-secrets-access", "k8s-default-allow-namespace",
+		"k8s-namespace-ingress-open", "k8s-namespace-egress-open", "k8s-netpol-enforcement-unverified", "k8s-internal-admin",
 		"k8s-psa-missing", "k8s-psa-privileged", "k8s-irsa-role", "k8s-exposed-admin-ui",
 		"k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer",
 		"k8s-power-exec", "k8s-power-run-workloads", "k8s-power-mint-tokens", "k8s-power-impersonate",

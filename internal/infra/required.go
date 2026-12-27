@@ -21,10 +21,10 @@ var (
 		"workloads": "namespace name privileged host_namespace run_as_non_root host_path_mounts " +
 			"automount_sa_token writable_rootfs exposed_ai_port service_account_names",
 		"rbac_bindings":    "name subject system_subject cluster_admin wildcard_rules grants_secrets",
-		"network_policies": "namespace policy_count",
+		"network_policies": "namespace policy_count default_deny_ingress default_deny_egress",
 		"namespaces":       "name pod_security_enforce",
 		"service_accounts": "namespace name role_arn",
-		"services":         "namespace name type load_balancer_class source_ranges annotations images",
+		"services":         "namespace name type load_balancer_class source_ranges annotations images ports",
 		"ingresses":        "namespace name class tls annotations backends",
 		"gateways":         "namespace name class annotations listeners listeners.name listeners.protocol listeners.port",
 		"http_routes":      "namespace name parents parents.name https_redirect backends backends.namespace backends.name",

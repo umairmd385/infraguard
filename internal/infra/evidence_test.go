@@ -359,7 +359,8 @@ func fullK8sSnapshot() string {
 		{"name":"rb/web/k","subject":"User:ops","system_subject":false,"cluster_admin":false,"wildcard_rules":false,"grants_secrets":false,
 		 "powers":[{"power":"kubelet","limited":false},{"power":"run-workloads","limited":true},{"power":"admission","limited":false}]}
 	],
-	"network_policies": [{"namespace":"good","policy_count":2},{"namespace":"web","policy_count":0}],
+	"network_policies": [{"namespace":"good","policy_count":2,"default_deny_ingress":false,"default_deny_egress":false},
+		{"namespace":"web","policy_count":0,"default_deny_ingress":false,"default_deny_egress":false}],
 	"services": [
 		{"namespace":"web","name":"app","type":"ClusterIP","load_balancer_class":"","source_ranges":[],"annotations":{},"images":["example/app:1"]},
 		{"namespace":"web","name":"console","type":"ClusterIP","load_balancer_class":"","source_ranges":[],"annotations":{},"images":["example/sidecar:1","dpage/pgadmin4:8"]},
@@ -423,7 +424,8 @@ func TestK8sFindingsCarryEvidence(t *testing.T) {
 	wantPrefixes(t, finds, "k8s-privileged-pod", "k8s-host-namespace-shared", "k8s-root-container", "k8s-hostpath-mount",
 		"k8s-sa-token-mounted", "k8s-writable-rootfs", "k8s-exposed-ai-service", "k8s-psa-missing",
 		"k8s-psa-privileged", "k8s-irsa-role", "k8s-rbac-wildcard", "k8s-cluster-admin-binding",
-		"k8s-rbac-secrets-access", "k8s-default-allow-namespace", "k8s-exposed-admin-ui",
+		"k8s-rbac-secrets-access", "k8s-default-allow-namespace", "k8s-exposed-admin-ui", "k8s-internal-admin",
+		"k8s-namespace-ingress-open", "k8s-namespace-egress-open", "k8s-netpol-enforcement-unverified",
 		"k8s-admin-ui-unknown-scheme", "k8s-plain-http-ingress", "k8s-plain-http-gateway", "k8s-open-loadbalancer",
 		"k8s-escalation-path", "k8s-power-exec", "k8s-power-mint-tokens", "k8s-power-grant", "k8s-power-impersonate",
 		"k8s-power-approve-certs", "k8s-power-kubelet", "k8s-power-run-workloads", "k8s-power-admission")
@@ -434,6 +436,10 @@ func TestK8sFindingsCarryEvidence(t *testing.T) {
 		"/workloads/1", "/service_accounts/1", "/service_accounts/2")
 	wantPointers(t, got, "k8s-cluster-admin-binding:crb/wide:Group:admins", "/rbac_bindings/2")
 	wantPointers(t, got, "k8s-default-allow-namespace:web", "/network_policies/1")
+	wantPointers(t, got, "k8s-internal-admin:web/console", "/services/1")
+	wantPointers(t, got, "k8s-namespace-ingress-open:good", "/network_policies/0")
+	wantPointers(t, got, "k8s-namespace-egress-open:good", "/network_policies/0")
+	wantPointers(t, got, "k8s-netpol-enforcement-unverified", "/network_policies/0")
 
 	// Matched by image, by name, and through the group member that says the scheme.
 	wantPointers(t, got, "k8s-exposed-admin-ui:ingress:web/nginx:web/console", "/ingresses/0", "/services/1")

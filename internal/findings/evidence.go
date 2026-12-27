@@ -49,7 +49,7 @@ var evidenceFields = map[string][]string{
 		"namespace", "replicas", "privileged", "host_namespace", "run_as_non_root",
 		"host_path_mounts", "automount_sa_token", "writable_rootfs", "exposed_ai_port",
 		"service_account_names", "subject", "system_subject", "cluster_admin",
-		"wildcard_rules", "grants_secrets", "policy_count", "pod_security_enforce",
+		"wildcard_rules", "grants_secrets", "policy_count", "default_deny_ingress", "default_deny_egress", "pod_security_enforce",
 		"powers", "role_arn", "class", "tls", "backends", "listeners", "port", "parents",
 		"section_name", "https_redirect", "type", "load_balancer_class",
 		"source_ranges", "images",

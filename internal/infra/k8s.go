@@ -52,6 +52,9 @@ type K8sSnapshot struct {
 	NetworkPolicies []struct {
 		Namespace string `json:"namespace"`
 		Count     int    `json:"policy_count"`
+		// Nil in snapshots older than them, which says neither way.
+		DefaultDenyIngress *bool `json:"default_deny_ingress,omitempty"`
+		DefaultDenyEgress  *bool `json:"default_deny_egress,omitempty"`
 	} `json:"network_policies"`
 	// The sections below are nil in snapshots older than them, which makes the
 	// checks that read them UNKNOWN.
@@ -98,6 +101,56 @@ func broadSubject(subject string) bool {
 		return true
 	}
 	return strings.HasPrefix(name, "system:serviceaccounts:") || strings.HasPrefix(name, "system:serviceaccount:")
+}
+
+// networkFindings judges what each namespace's policies deny. A snapshot cannot
+// show that the cluster enforces them, so any policy also gets one finding that
+// says so.
+func networkFindings(asset findings.Asset, snap K8sSnapshot) []findings.Finding {
+	var out []findings.Finding
+	var withPolicy []ref
+	for i, np := range snap.NetworkPolicies {
+		entry := func(field, value string) ref {
+			return ref{pointer: at("/network_policies", i), fields: map[string]string{"namespace": np.Namespace, field: value}}
+		}
+		add := func(key, title, impact, field, value string) {
+			k8sFinding(&out, "k8s.network", asset, findings.Input{
+				Key: key + np.Namespace, State: findings.Warning, Severity: "medium", Confidence: "high",
+				Title:        "Namespace " + np.Namespace + title,
+				Impact:       impact,
+				Verification: "List NetworkPolicies in namespace " + np.Namespace + ".",
+				Evidence:     snap.src.items(entry(field, value)),
+				Remediation:  findings.Remediation{General: "Apply a default-deny ingress/egress NetworkPolicy and allow only required flows."},
+			})
+		}
+		if np.Count == 0 {
+			add("k8s-default-allow-namespace:", " has no NetworkPolicy (unrestricted pod traffic)",
+				"Without NetworkPolicies, compromised pods can probe every service and pod across namespaces.", "policy_count", "0")
+			continue
+		}
+		withPolicy = append(withPolicy, entry("policy_count", strconv.Itoa(np.Count)))
+		if np.DefaultDenyIngress != nil && !*np.DefaultDenyIngress {
+			add("k8s-namespace-ingress-open:", " does not deny inbound traffic by default",
+				"Its policies leave some or all pods reachable from any pod in the cluster.", "default_deny_ingress", "false")
+		}
+		if np.DefaultDenyEgress != nil && !*np.DefaultDenyEgress {
+			add("k8s-namespace-egress-open:", " does not deny outbound traffic by default",
+				"Its policies leave some or all pods able to reach internal services and the internet.", "default_deny_egress", "false")
+		}
+	}
+	if len(withPolicy) > 0 {
+		k8sFinding(&out, "k8s.network", asset, findings.Input{
+			Key: "k8s-netpol-enforcement-unverified", State: findings.Warning, Severity: "medium", Confidence: "low",
+			Title: "NetworkPolicy enforcement is not verified",
+			Impact: "Some network plugins accept NetworkPolicies and ignore them, leaving pod traffic unrestricted " +
+				"whatever the policies say.",
+			Verification: "From a test pod, try a connection a policy should block. If it is blocked, accept this finding " +
+				"with an exception that records the test.",
+			Evidence:    snap.src.items(withPolicy...),
+			Remediation: findings.Remediation{General: "Use a network plugin that enforces NetworkPolicy, and test it."},
+		})
+	}
+	return out
 }
 
 // EvaluateK8s produces deterministic findings for selected M8 Kubernetes modules.
@@ -300,22 +353,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 	}
 
 	if slices.Contains(modules, "k8s-network") {
-		var mf []findings.Finding
-		for i, np := range snap.NetworkPolicies {
-			if np.Count == 0 {
-				if f, err := findings.New(findings.Input{
-					CheckID: "k8s.network", CheckVersion: "1", Key: "k8s-default-allow-namespace:" + np.Namespace, Asset: asset,
-					State: findings.Warning, Severity: "medium", Confidence: "high",
-					Title:        "Namespace " + np.Namespace + " has no NetworkPolicy (unrestricted pod traffic)",
-					Impact:       "Without NetworkPolicies, compromised pods can probe every service and pod across namespaces.",
-					Verification: "List NetworkPolicies in namespace " + np.Namespace + ".",
-					Evidence:     snap.src.item(at("/network_policies", i), map[string]string{"namespace": np.Namespace, "policy_count": "0"}),
-					Remediation:  findings.Remediation{General: "Apply a default-deny ingress/egress NetworkPolicy and allow only required flows."},
-				}); err == nil {
-					mf = append(mf, f)
-				}
-			}
-		}
+		mf := networkFindings(asset, snap)
 		addCheck("k8s.network", map[string]bool{"network_policies": snap.NetworkPolicies != nil}, mf)
 		addCheck("k8s.exposure", map[string]bool{
 			"ingresses": snap.Ingresses != nil, "gateways": snap.Gateways != nil,

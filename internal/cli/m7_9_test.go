@@ -79,7 +79,7 @@ grants:
   "metadata": {"powers_recorded": true},
   "workloads": [{"namespace": "prod", "name": "api", "replicas": 1, "privileged": true, "run_as_non_root": false, "host_namespace": false, "host_path_mounts": false, "automount_sa_token": false, "writable_rootfs": false, "exposed_ai_port": false, "service_account_names": ["default"]}],
   "rbac_bindings": [{"name": "dev-admin", "subject": "Group:devs", "cluster_admin": true, "system_subject": false, "wildcard_rules": false, "grants_secrets": false, "powers": []}],
-  "network_policies": [{"namespace": "prod", "policy_count": 0}],
+  "network_policies": [{"namespace": "prod", "policy_count": 0, "default_deny_ingress": false, "default_deny_egress": false}],
   "namespaces": [{"name": "prod", "pod_security_enforce": ""}], "service_accounts": [], "ingresses": [], "gateways": [], "http_routes": [], "services": []
 }`)
 	write("k8s_old.json", `{"workloads": [], "rbac_bindings": [], "network_policies": []}`)
