@@ -23,4 +23,4 @@ Start with [Getting started](guide/getting-started.md).
 ## Design and contributing
 
 - [Architecture](design/ARCHITECTURE.md), [Authorization model](design/AUTHORIZATION-MODEL.md), [Threat model](design/THREAT-MODEL.md), [Safety contract](design/SAFETY-CONTRACT.md), [Decision records](design/ADR)
-- [Developing](project/DEVELOPING.md)
+- [Developing](project/DEVELOPING.md), [Changelog](../CHANGELOG.md)
