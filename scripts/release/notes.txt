@@ -1,9 +1,12 @@
-Fixes several results that reported a pass without grounds. Upgrade, then collect your snapshots again:
+Adds `infraguard scan` and shows evidence on cloud, cluster and host findings. Collect your snapshots again after upgrading:
 
-- Every port open to the internet is now recorded; database ports such as 6379, 9200 and 27017 passed before.
-- Old snapshots show as incomplete, and runs that passed may now report findings.
-- AWS: add ec2:DescribeNetworkInterfaces and s3:GetAccountPublicAccessBlock to the read-only policy.
-- Kubernetes: apply the read-only ClusterRole again.
-- Reports are schema 1.5.
+- `infraguard scan k8s|aws|host`: check without configuration, approval or record. `--out DIR` saves reports and compares with the last run.
+- Kubernetes: new checks for escalation paths, NetworkPolicy default deny and internal admin services. A cluster can report new findings.
+- AWS, Kubernetes and host findings show the snapshot values they rest on.
+- `audit` now keeps `input-snapshot.json` in the run folder: your full inventory, unredacted and unencrypted.
+- Reports are schema 1.9. Older builds refuse the new reports and snapshots.
+- A snapshot with anything after its JSON value is refused.
+
+Not tried: a live AWS account. See CHANGELOG.md for the full list.
 
 Pre-v1.0. Binaries are not signed and there has been no independent security review; see docs/reference/LIMITATIONS.md.

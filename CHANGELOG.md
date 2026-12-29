@@ -2,9 +2,7 @@
 
 What changed for someone using InfraGuard. All releases so far are pre-releases.
 
-## Unreleased
-
-On `main`, in no release, so installed copies do not have these.
+## 0.1.4 - 2026-12-29
 
 ### Added
 

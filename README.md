@@ -10,14 +10,7 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 **Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md) · [Changelog](CHANGELOG.md)
 
-> **Release status:** the newest release, [v0.1.3](https://github.com/umairmd385/infraguard/releases/tag/v0.1.3), does **not** have `infraguard scan`. It is on `main` only. To try it now, run it from a clone (needs Go; `go.mod` names the version):
->
-> ```bash
-> git clone https://github.com/umairmd385/infraguard && cd infraguard
-> go run ./cmd/infraguard scan k8s
-> ```
->
-> What is released and what is not: [CHANGELOG](CHANGELOG.md).
+> **Release status:** [v0.1.4](https://github.com/umairmd385/infraguard/releases/tag/v0.1.4) is the newest release and includes `infraguard scan`. It is a pre-release. What changed: [CHANGELOG](CHANGELOG.md).
 
 ## What a scan looks like
 
