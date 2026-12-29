@@ -354,7 +354,9 @@ func TestScanOneCheckCannotCrowdOutTheOthers(t *testing.T) {
 	keptAcrossChecks(t, r.Findings)
 }
 
-func TestAuditOneCheckCannotCrowdOutTheOthers(t *testing.T) {
+// auditK8s audits a snapshot of cluster c1 with the given modules.
+func auditK8s(t *testing.T, snapshot, modules string) (code int, reportPath string) {
+	t.Helper()
 	d, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -365,7 +367,7 @@ func TestAuditOneCheckCannotCrowdOutTheOthers(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const doc = "approved\n"
 	for name, body := range map[string]string{
-		"k8s.json":     crowdedSnapshot(now.Format(time.RFC3339)),
+		"k8s.json":     snapshot,
 		"approval.txt": doc,
 		"grants.yaml": fmt.Sprintf(`version: 1
 grants:
@@ -376,7 +378,7 @@ grants:
 		"k8s.yaml": `version: 1
 project: {name: crowd, environment: production}
 scope: {clusters: [c1]}
-assessment: {activity: kubernetes, network: cluster, modules: [k8s-workloads, k8s-rbac]}
+assessment: {activity: kubernetes, network: cluster, modules: [` + modules + `]}
 infra: {snapshot_file: k8s.json, max_snapshot_age: 1h}
 authorization: {grants_file: grants.yaml, grant_id: G-K8S}
 reporting: {output_directory: ./reports, formats: [json]}
@@ -387,10 +389,18 @@ reporting: {output_directory: ./reports, formats: [json]}
 	}
 	code, out, errs := run(env(nil), "audit", "--config", filepath.Join(d, "k8s.yaml"))
 	m, err := filepath.Glob(filepath.Join(d, "reports", "*", "report.json"))
-	if err != nil || len(m) != 1 || code != engine.ExitFindings {
+	if err != nil || len(m) != 1 {
 		t.Fatalf("exit %d, %v: %s %s", code, err, out, errs)
 	}
-	rep := gateDecode(t, m[0])
+	return code, m[0]
+}
+
+func TestAuditOneCheckCannotCrowdOutTheOthers(t *testing.T) {
+	code, path := auditK8s(t, crowdedSnapshot(time.Now().UTC().Format(time.RFC3339)), "k8s-workloads, k8s-rbac")
+	if code != engine.ExitFindings {
+		t.Fatalf("exit %d", code)
+	}
+	rep := gateDecode(t, path)
 	keptAcrossChecks(t, rep.Findings)
 	left := 0
 	for _, o := range rep.Omitted.ByCheck {

@@ -20,6 +20,9 @@ func (g *Guard) Ended() <-chan struct{} { return g.ctx.Done() }
 // AddEvidence stores one observation.
 func (g *Guard) AddEvidence(e findings.Evidence) error { return g.store.AddEvidence(e) }
 
+// AddInput keeps the exact bytes of the snapshot the run evaluates.
+func (g *Guard) AddInput(raw []byte) error { return g.store.AddInput(raw) }
+
 // RecordExceptions puts the exceptions that accepted a finding on record, before
 // the report that relies on them. It stops at the first that cannot be written,
 // which ends the guard as any unwritten record does.

@@ -234,7 +234,7 @@ func (f Finding) validate() error {
 // Omitted counts what limits kept out of a report.
 type Omitted struct {
 	Findings int `json:"findings"`
-	Evidence int `json:"evidence"`
+	Evidence int `json:"evidence"` // items, of findings that may still be listed
 	// ByCheck says what the omitted findings were (schema 1.3).
 	ByCheck []OmittedCount `json:"by_check,omitempty"`
 }
@@ -327,12 +327,20 @@ func (c *Collector) Add(f Finding) error {
 		return ErrDuplicate
 	}
 	check := f.CheckID + "\x00" + f.Asset.Name
-	// A finding over the evidence total is omitted whole, never trimmed.
+	// Over the evidence total a finding is omitted whole, never trimmed, unless
+	// its evidence is all from the snapshot: that only repeats the input, so it
+	// is left out and the finding kept.
+	full := c.evidence+f.evidenceSize() > MaxEvidenceTotal
+	onlySnapshot := !slices.ContainsFunc(f.Evidence, func(e Evidence) bool { return e.Type != "snapshot_item" })
 	if !accepted && (len(c.list)-c.accepted >= MaxFindings || c.perCheck[check] >= MaxFindingsPerCheck ||
-		c.evidence+f.evidenceSize() > MaxEvidenceTotal) {
+		full && !onlySnapshot) {
 		c.omitted.Findings++
 		c.omitted.count(f.CheckID, f.Severity, 1)
 		return ErrOmitted
+	}
+	if full {
+		c.omitted.Evidence += len(f.Evidence)
+		f.Evidence = nil
 	}
 	c.seen[f.Fingerprint] = true
 	if accepted {

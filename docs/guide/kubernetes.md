@@ -2,7 +2,7 @@
 
 [Getting started](getting-started.md) · [Results](results.md) · [Troubleshooting](troubleshooting.md)
 
-**Checks:** privileged and root workloads, host paths, service account tokens, RBAC grants and escalation paths, network policies, Pod Security Admission labels, IRSA roles, externally routed admin UIs and declared AI ports.
+**Checks:** privileged and root workloads, host paths, service account tokens, RBAC grants and escalation paths, network policies, Pod Security Admission labels, IRSA roles, externally routed admin UIs, Redis, pgAdmin, RedisInsight and Kong admin Services inside the cluster, and declared AI ports.
 
 A script reads the cluster with `kubectl` (`get` and `list` only) and writes a JSON snapshot, which `infraguard` checks offline.
 

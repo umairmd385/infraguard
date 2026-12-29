@@ -312,10 +312,35 @@ for b in rbs:
             "powers": powers,
         })
 
+def rule_is_open(rule, peers_key):
+    """Whether a rule lets traffic of any port to or from anyone."""
+    if rule.get("ports"):
+        return False
+    peers = rule.get(peers_key) or []
+    return not peers or any(
+        (p.get("ipBlock") or {}).get("cidr") in ("0.0.0.0/0", "::/0")
+        # Every pod of every namespace.
+        or (p.get("namespaceSelector") == {} and not p.get("podSelector"))
+        for p in peers)
+
 np_counts = {ns["metadata"]["name"]: 0 for ns in namespaces}
+# Directions a policy selecting every pod isolates, and those a rule opens again.
+isolated, opened = set(), set()
 for np in netpols:
     ns = np["metadata"].get("namespace", "default")
     np_counts[ns] = np_counts.get(ns, 0) + 1
+    spec = np.get("spec") or {}
+    types = spec.get("policyTypes") or ["Ingress"] + (["Egress"] if spec.get("egress") else [])
+    selector = spec.get("podSelector") or {}
+    every_pod = not selector.get("matchLabels") and not selector.get("matchExpressions")
+    for direction, rules, peers_key in (("Ingress", "ingress", "from"), ("Egress", "egress", "to")):
+        if direction not in types:
+            continue
+        if every_pod:
+            isolated.add((ns, direction))
+        # Policies add up, so an open rule on any pods leaves those pods open.
+        if any(rule_is_open(r, peers_key) for r in spec.get(rules) or []):
+            opened.add((ns, direction))
 
 def ref(obj):
     meta = obj.get("metadata", {})
@@ -393,6 +418,9 @@ if items is not None:
         extra["services"].append(dict(
             r, type=spec.get("type", "ClusterIP"), load_balancer_class=spec.get("loadBalancerClass", ""),
             source_ranges=spec.get("loadBalancerSourceRanges") or [],
+            # A named targetPort is left out; the service port still counts.
+            ports=sorted({v for x in spec.get("ports") or [] for v in (x.get("port"), x.get("targetPort"))
+                          if isinstance(v, int)}),
             annotations=only(svc, lambda k: k in SERVICE_ANNOTATIONS), images=images))
 
 # A service's images may come only from a template that was not read.
@@ -473,7 +501,12 @@ snap = {
     ],
     "workloads": workloads,
     "rbac_bindings": rbac_bindings,
-    "network_policies": [{"namespace": ns, "policy_count": c} for ns, c in sorted(np_counts.items())],
+    "network_policies": [
+        {"namespace": ns, "policy_count": c,
+         "default_deny_ingress": (ns, "Ingress") in isolated - opened,
+         "default_deny_egress": (ns, "Egress") in isolated - opened}
+        for ns, c in sorted(np_counts.items())
+    ],
     **extra,
 }
 

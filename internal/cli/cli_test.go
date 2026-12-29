@@ -550,7 +550,7 @@ func TestReportPlatformFallbackAndSummaryTruncation(t *testing.T) {
 			Execution: "incomplete",
 			Outcome:   "findings",
 			Coverage:  findings.Coverage{Status: "insufficient"},
-			Omitted:   findings.Omitted{Findings: 1},
+			Omitted:   findings.Omitted{Findings: 1, Evidence: 16},
 			Checks:    nil,
 			Findings:  nil,
 		},
@@ -573,6 +573,9 @@ func TestReportPlatformFallbackAndSummaryTruncation(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "findings: 0, omitted: 1") {
 		t.Errorf("summary did not print post-truncation findings/omitted counts:\n%s", out)
+	}
+	if !strings.Contains(out, "evidence items omitted: 16") {
+		t.Errorf("summary did not say that evidence was left out:\n%s", out)
 	}
 	if strings.Contains(out, "checks FAIL:") {
 		t.Errorf("summary printed pre-truncation check counts:\n%s", out)

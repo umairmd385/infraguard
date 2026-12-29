@@ -104,17 +104,15 @@ network are `kubernetes`/`cluster`, `cloud`/`provider` or `host`/`local`. A repo
 `quick_scan` and a schema below 1.8 is refused. Every other report still needs what it did.
 
 **Schema 1.7** adds the `snapshot_item` evidence type: what a snapshot says at `pointer`, which
-it must carry, with `input`, `value`, `count` and the named fields the infrastructure rules
-read. It does not show that the provider said it. No rule emits it yet, so cloud, Kubernetes
-and host findings still carry no `evidence`.
+it must carry. See [Snapshot evidence](#snapshot-evidence). It does not show that the provider
+said it.
 
 **Schema 1.6** adds `checks[].regions_excluded`: the enabled regions a narrowed AWS collection did not read (`unlisted` when they could not be named).
 
 1.5 reports of `cloud`, `kubernetes` and `host` runs also carry `digests.snapshot`: the
 SHA-256 of the snapshot file's bytes exactly as the run read them, including a snapshot it
 then rejected as invalid or stale. It is absent when no snapshot was read. Reports without
-it stay valid. It identifies the input; it does not show who produced it. Snapshot
-findings carry no per-finding `evidence`.
+it stay valid. It identifies the input; it does not show who produced it.
 
 **Schema 1.4** adds finding exceptions (CONFIG-SPECIFICATION).
 An accepted finding stays in `findings[]` with its check's `FAIL` or `WARNING` state, and
@@ -199,6 +197,40 @@ public certificate fields, DNS records. No bodies; URL queries and userinfo remo
 Pattern redaction is a second layer and cannot catch every secret. No switch.
 Temporaries live only inside the run directory with the same permissions.
 
+## Snapshot evidence
+The findings of `cloud`, `kubernetes` and `host` audits and of `scan` carry `snapshot_item`
+evidence. Accepted findings carry none. It is embedded in `report.json`; no
+`evidence-NNNNNN.json` file is written for it. It is not part of the fingerprint.
+
+An item holds `input` (the SHA-256 of the snapshot, as in `digests.snapshot`), `pointer` (a
+JSON Pointer, RFC 6901, into the snapshot) and the fields the rule read there, under their
+snapshot names, as strings. A field the snapshot does not have there is left out.
+`observed_at` is `metadata.exported_at`, or the zero time when that is absent or unreadable
+(or in UTC outside the years 0 to 9999).
+A finding has at most 8 items. A record over 8 KiB has its longest values cut and
+`truncated` set, so a long port or range list can lack the entry the finding is about. A
+finding whose evidence cannot be captured is kept without it, and the audit or `scan` then
+ends with an internal error.
+
+Snapshot evidence never costs a finding: one whose items would pass the 32 MiB of evidence per
+run is kept without any of them, and they are counted in `omitted.evidence`. The run is then
+`incomplete`. A finding with evidence of another type is omitted whole, as before, and counted
+in `omitted.findings`.
+
+| Value | Format |
+|---|---|
+| lists | comma-joined |
+| `port_ranges` | `protocol:from-to` |
+| `powers` | `name`, or `name:limited` |
+| `listeners` | `protocol:port:name` |
+| `parents`, `backends` | `[namespace/]name[#section][@port]` |
+| `annotation.<name>` | that annotation's value |
+| `annotation.alb`, `annotation.nginx` | `true` when some ALB or NGINX annotation is present; not a copied value |
+| `count` | `cloudtrail-not-multiregion`: trails in the list. Gateway (routes without a redirect) and IRSA (ServiceAccounts): the other items, set only when not all fit. Escalation path: all its items, set only when not all fit |
+
+An escalation path's evidence does not show that the account it reaches exists when that
+account is a namespace's default or is known only from another binding.
+
 ## Storage
 ADR-0007. `<output>/<run-id>/report.json` exists only when fully published. No encryption
 at rest. A directory without it is an incomplete run; tools must not treat it as success.
@@ -234,9 +266,18 @@ Packages `findings`, `audit`, `store`. Examples (illustrative, not results):
 published, `report.json`. Each evidence file is written when collected, recorded in the
 ledger by digest, and also embedded in its finding.
 
+A `cloud`, `kubernetes` or `host` audit also keeps `input-snapshot.json`: the bytes of the
+snapshot exactly as read, mode 0600, not redacted, recorded in the ledger as an `input`
+record (`file`, `sha256`). It is kept only when it parses as a snapshot of that kind, and is
+kept when the snapshot is then found stale or for another target. A run that cannot keep it
+ends its checks in `ERROR snapshot_copy_failed`, or `ERROR cancelled` if the run was already
+stopped. `scan` keeps no copy.
+
 **Complete** means all of: readable `report.json`; ledger chain valid; ledger holds the
 report digest and a later `run-end` with the same digest; report and ledger carry the same
-run ID and the report's audit head is in the chain; every recorded evidence file matches.
+run ID and the report's audit head is in the chain; every recorded evidence file matches, and
+so does a recorded `input-snapshot.json`, whose digest must also equal `digests.snapshot`.
+A file the ledger did not record is ignored.
 Anything else is incomplete. Complete does not mean successful: success also needs
 `execution: complete`.
 

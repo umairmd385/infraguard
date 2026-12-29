@@ -300,6 +300,46 @@ class Collectors(unittest.TestCase):
         s = self.collect("collect-k8s.sh")
         self.assertEqual({w["name"]: w["automount_sa_token"] for w in s["workloads"]}, {"token": True, "none": False})
 
+    def test_k8s_network_policies_are_judged_by_what_they_deny(self):
+        def ns(name):
+            return {"metadata": {"name": name}}
+        def policy(name, namespace, **spec):
+            return {"metadata": {"name": name, "namespace": namespace}, "spec": dict({"podSelector": {}}, **spec)}
+        both = ["Ingress", "Egress"]
+        internet = [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8"]}}]}]
+        self.fake_kubectl({
+            "namespaces": [ns(n) for n in ("denied", "untyped", "untyped-egress", "narrow", "allow-all",
+                                           "internet", "any-pod", "web-only", "bare")],
+            "networkpolicies": [
+                policy("d", "denied", policyTypes=both,
+                       egress=[{"to": [{"podSelector": {}}]}, {"ports": [{"port": 53}]}]),
+                policy("u", "untyped"),
+                policy("e", "untyped-egress", egress=[{"to": [{"podSelector": {}}]}]),
+                policy("n", "narrow", podSelector={"matchLabels": {"app": "x"}}, policyTypes=both),
+                policy("d", "allow-all", policyTypes=both),
+                policy("a", "allow-all", podSelector={"matchLabels": {"app": "x"}}, policyTypes=both,
+                       ingress=[{}], egress=[{}]),
+                policy("i", "internet", policyTypes=both, egress=internet),
+                policy("p", "any-pod", policyTypes=both, ingress=[{"from": [{"namespaceSelector": {}}]}]),
+                policy("w", "web-only", policyTypes=["Ingress"],
+                       ingress=[{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443}]}]),
+            ],
+        })
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual({p["namespace"]: (p["default_deny_ingress"], p["default_deny_egress"])
+                          for p in s["network_policies"]},
+                         {"denied": (True, True), "untyped": (True, False), "untyped-egress": (True, True),
+                          "narrow": (False, False), "allow-all": (False, False), "internet": (True, False),
+                          "any-pod": (False, True), "web-only": (True, False), "bare": (False, False)})
+
+    def test_k8s_service_ports_are_recorded(self):
+        self.fake_kubectl({"services": [
+            {"metadata": {"name": "a", "namespace": "n"}, "spec": {"ports": [
+                {"port": 80, "targetPort": 8001}, {"port": 8444, "targetPort": 8444}, {"port": 6379, "targetPort": "redis"}]}},
+            {"metadata": {"name": "b", "namespace": "n"}, "spec": {}}]})
+        s = self.collect("collect-k8s.sh")
+        self.assertEqual([v["ports"] for v in s["services"]], [[80, 6379, 8001, 8444], []])
+
     def test_k8s_missing_crd_is_empty_but_unreadable_is_incomplete(self):
         self.fake_kubectl({}, {"gateways": 'error: the server doesn\'t have a resource type "gateways"\n',
                                "httproutes": 'error: the server doesn\'t have a resource type "httproutes"\n'})

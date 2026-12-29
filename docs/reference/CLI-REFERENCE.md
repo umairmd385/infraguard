@@ -81,7 +81,7 @@ Reads your current kubectl context, the AWS account of your current credentials 
 | `--snapshot FILE` | No | Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only. |
 | `--fail-on SEVERITY` | No | critical, high, medium, low, info or never. Default high. |
 | `--all` | No | Show every finding by problem, with its objects and fix, instead of the short view. |
-| `--out DIR` | No | Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it). |
+| `--out DIR` | No | Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. The scan also says what is new, fixed or could not be checked since the last report of the same target saved there; that file is not verified, and the comparison does not change the exit status. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it). |
 | `--format FORMAT` | No | text or json. json prints an array of reports to standard output and everything else to standard error. Default text. |
 | `--show-script KIND` | No | Print the collector script for k8s, aws or host, and do nothing else. |
 

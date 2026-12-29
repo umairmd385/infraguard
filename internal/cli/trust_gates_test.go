@@ -5,19 +5,29 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/history"
+	"github.com/umairmd385/infraguard/internal/scan"
 )
 
 const gateSnapshot = `{"sysctl":{"kptr_restrict":2,"suid_dumpable":0}}`
 
 // gateRun audits a host snapshot without an SSH section, so one check is UNKNOWN.
 func gateRun(t *testing.T) (dir, reportPath string) {
+	t.Helper()
+	return gateRunOn(t, gateSnapshot, "host-sysctl, host-ssh")
+}
+
+func gateRunOn(t *testing.T, snapshot, modules string) (dir, reportPath string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -26,10 +36,10 @@ func gateRun(t *testing.T) (dir, reportPath string) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"host.json": gateSnapshot, "host.yaml": `version: 1
+	for name, body := range map[string]string{"host.json": snapshot, "host.yaml": `version: 1
 project: {name: gates, environment: production}
 scope: {hosts: [node-1]}
-assessment: {activity: host, network: local, modules: [host-sysctl, host-ssh]}
+assessment: {activity: host, network: local, modules: [` + modules + `]}
 infra: {snapshot_file: host.json}
 reporting: {output_directory: ./reports, formats: [json]}
 `} {
@@ -143,6 +153,134 @@ func TestG5ReportRecordsSnapshotDigest(t *testing.T) {
 	}
 }
 
+func TestSnapshotCopyIsKeptAndChecked(t *testing.T) {
+	_, path := gateRun(t)
+	kept := filepath.Join(filepath.Dir(path), "input-snapshot.json")
+	if b, err := os.ReadFile(kept); err != nil || string(b) != gateSnapshot {
+		t.Fatalf("%v %q", err, b)
+	}
+	html := func() (int, string) {
+		code, _, errs := run(env(nil), "report", "--input", path, "--format", "html")
+		return code, errs
+	}
+	if code, errs := html(); code == ExitInvalid {
+		t.Fatalf("untouched run: exit %d, %s", code, errs)
+	}
+	if err := os.WriteFile(kept, []byte(strings.Replace(gateSnapshot, "2", "1", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, errs := html(); code != ExitInvalid || !strings.Contains(errs, "does not verify") {
+		t.Errorf("report: exit %d, %q", code, errs)
+	}
+	if _, out, _ := run(env(nil), "history", "--dir", filepath.Dir(filepath.Dir(path))); !strings.Contains(out, "UNVERIFIED") {
+		t.Errorf("history: %s", out)
+	}
+}
+
+// gateRerun audits the gateRun folder again, with the given snapshot, any more
+// infra settings, and calling
+// started, if any, once the run folder exists and before any check. It returns
+// the exit code, the report and the run folder.
+func gateRerun(t *testing.T, snapshot, infra string, started func(runDir string), e Env) (int, findings.Report, string) {
+	t.Helper()
+	dir, _ := gateRun(t)
+	reports := filepath.Join(dir, "reports")
+	if err := os.RemoveAll(reports); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "host.json"), []byte(snapshot), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "host.yaml")
+	body, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(strings.Replace(string(body), "host.json", "host.json"+infra, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := func() string {
+		m, _ := filepath.Glob(filepath.Join(reports, "*"))
+		if len(m) != 1 {
+			t.Fatalf("run folders: %v", m)
+		}
+		return m[0]
+	}
+	var out strings.Builder
+	errs := writerFunc(func(p []byte) (int, error) {
+		if started != nil && strings.Contains(string(p), "audit started") {
+			started(folder())
+		}
+		return len(p), nil
+	})
+	code := Run([]string{"audit", "--config", config}, &out, errs, e)
+	return code, gateDecode(t, filepath.Join(folder(), "report.json")), folder()
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// allChecks says whether every check ended as an ERROR with this reason.
+func allChecks(rep findings.Report, reason string) bool {
+	for _, c := range rep.Checks {
+		if c.State != findings.Error || c.Reason != reason {
+			return false
+		}
+	}
+	return len(rep.Checks) > 0
+}
+
+func TestUnparsedSnapshotIsNotCopied(t *testing.T) {
+	_, rep, folder := gateRerun(t, "aws_secret_access_key = x", "", nil, env(nil))
+	if !allChecks(rep, "snapshot_invalid") || rep.Digests["snapshot"] == "" {
+		t.Errorf("%+v %v", rep.Checks, rep.Digests)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "input-snapshot.json")); !os.IsNotExist(err) {
+		t.Errorf("copy of an unparsed snapshot: %v", err)
+	}
+}
+
+// A snapshot that parses is what the run read, even when it is too old to judge.
+func TestStaleSnapshotIsCopied(t *testing.T) {
+	stale := `{"metadata":{"exported_at":"2001-01-01T00:00:00Z"},"sysctl":{"kptr_restrict":2}}`
+	_, rep, folder := gateRerun(t, stale, ", max_snapshot_age: 24h", nil, env(nil))
+	if len(rep.Checks) == 0 || rep.Checks[0].Reason != "snapshot_stale" {
+		t.Errorf("%+v", rep.Checks)
+	}
+	if b, err := os.ReadFile(filepath.Join(folder, "input-snapshot.json")); err != nil || string(b) != stale {
+		t.Errorf("%v %q", err, b)
+	}
+}
+
+func TestSnapshotThatCannotBeKeptIsNotJudged(t *testing.T) {
+	code, rep, _ := gateRerun(t, gateSnapshot, "", func(folder string) {
+		if err := os.WriteFile(filepath.Join(folder, "input-snapshot.json"), []byte("planted"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}, env(nil))
+	if code != ExitInternal || rep.Execution != "aborted" || !allChecks(rep, "snapshot_copy_failed") {
+		t.Errorf("exit %d, %s, %+v", code, rep.Execution, rep.Checks)
+	}
+}
+
+// A run cancelled before its snapshot is kept was cancelled; nothing failed.
+func TestCancelledBeforeTheSnapshotIsKept(t *testing.T) {
+	signals := make(chan os.Signal)
+	e := env(nil)
+	e.Signals = func() (<-chan os.Signal, func()) { return signals, func() {} }
+	code, rep, folder := gateRerun(t, gateSnapshot, "", func(string) {
+		signals <- syscall.SIGINT
+		time.Sleep(200 * time.Millisecond) // it cancels at once, then waits for this writer
+	}, e)
+	if code != engine.ExitIncomplete || rep.Execution != "aborted" || !allChecks(rep, "cancelled") {
+		t.Errorf("exit %d, %s, %+v", code, rep.Execution, rep.Checks)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "input-snapshot.json")); !os.IsNotExist(err) {
+		t.Errorf("copy after cancellation: %v", err)
+	}
+}
+
 // gatePanic runs an audit in which the named check panics.
 func gatePanic(t *testing.T, id string, args ...string) {
 	t.Helper()
@@ -202,4 +340,83 @@ passive: {providers: [shodan]}
 reporting: {output_directory: ./reports, formats: [json]}
 `)
 	gatePanic(t, "discovery.shodan", "audit", "--config", p)
+}
+
+func TestSnapshotFindingsCarryEvidenceEndToEnd(t *testing.T) {
+	_, path := gateRunOn(t, `{"sysctl":{"kptr_restrict":0,"suid_dumpable":0}}`, "host-sysctl")
+	rep := gateDecode(t, path)
+	if rep.SchemaVersion != findings.SchemaVersion || len(rep.Findings) != 1 || len(rep.Findings[0].Evidence) != 1 {
+		t.Fatalf("schema %s, findings %+v", rep.SchemaVersion, rep.Findings)
+	}
+	data := rep.Findings[0].Evidence[0].Data
+	if data["pointer"] != "/sysctl" || data["input"] != rep.Digests["snapshot"] {
+		t.Errorf("evidence %v, snapshot digest %q", data, rep.Digests["snapshot"])
+	}
+}
+
+// Evidence must not push findings over a limit of the run or the report.
+func TestFindingLimitPublishesWithEvidence(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"containers":[`)
+	for i := range findings.MaxFindings {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"name":"c%04d","privileged":true}`, i)
+	}
+	b.WriteString(`]}`)
+	_, path := gateRunOn(t, b.String(), "docker-daemon")
+	rep := gateDecode(t, path)
+	if len(rep.Findings) != findings.MaxFindings || rep.Omitted.Findings != 0 || rep.Omitted.Evidence != 0 {
+		t.Fatalf("%d findings, omitted %+v", len(rep.Findings), rep.Omitted)
+	}
+	for _, f := range rep.Findings {
+		if len(f.Evidence) != 1 {
+			t.Fatalf("%s: %d evidence items", f.Title, len(f.Evidence))
+		}
+	}
+}
+
+// Large evidence is left out of findings, never the findings themselves, and the
+// report that says so is published, valid and comparable.
+func TestLargeEvidenceCostsNoFinding(t *testing.T) {
+	const n = 800
+	// Every listener's finding shows its Gateway and seven routes, all cut to 8 KiB.
+	var listeners, routes []string
+	for i := range n {
+		listeners = append(listeners, fmt.Sprintf(`{"name":"listener-%04d","protocol":"HTTP","port":80}`, i))
+	}
+	parents := strings.Repeat(`{"name":"some-other-gateway"},`, 600) + `{"name":"g"}`
+	for i := range 7 {
+		routes = append(routes, fmt.Sprintf(`{"namespace":"a","name":"r%d","parents":[%s]}`, i, parents))
+	}
+	body := fmt.Sprintf(`{"metadata":{"target":"c1","exported_at":"%s"},"gateways":[{"namespace":"a","name":"g","listeners":[%s]}],"http_routes":[%s]}`,
+		time.Now().UTC().Format(time.RFC3339), strings.Join(listeners, ","), strings.Join(routes, ","))
+	code, path := auditK8s(t, body, "k8s-network")
+	rep := gateDecode(t, path)
+	without := 0
+	for _, f := range rep.Findings {
+		if len(f.Evidence) == 0 {
+			without++
+		} else if len(f.Evidence) != 8 {
+			t.Fatalf("%s: %d items: evidence is left out whole", f.Title, len(f.Evidence))
+		}
+	}
+	if len(rep.Findings) != n || rep.Omitted.Findings != 0 || without == 0 || rep.Omitted.Evidence != 8*without {
+		t.Fatalf("%d findings, %d without evidence, omitted %+v", len(rep.Findings), without, rep.Omitted)
+	}
+	// Incomplete, not an internal error: nothing failed to be captured.
+	if rep.Execution != "incomplete" || rep.Outcome != "findings" || code != engine.ExitFindings && code != engine.ExitIncomplete {
+		t.Errorf("exit %d, %s, %s", code, rep.Execution, rep.Outcome)
+	}
+	r, err := scan.Judge(scan.K8s, []byte(body))
+	if err != nil || r.Internal || len(r.Findings) != n || r.Omitted.Evidence != rep.Omitted.Evidence {
+		t.Errorf("scan: %v, internal %v, %d findings, omitted %+v", err, r.Internal, len(r.Findings), r.Omitted)
+	}
+	again := rep
+	again.RunID = strings.Repeat("a", 32)
+	c, err := history.Compare(rep, again)
+	if err != nil || c.Summary.New != 0 || c.Summary.Fixed != 0 || c.Summary.Indeterminate != 0 || c.Summary.Regression {
+		t.Errorf("diff: %v %+v", err, c.Summary)
+	}
 }
