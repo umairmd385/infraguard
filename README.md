@@ -8,7 +8,52 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
   <a href="https://infraguard.corecloudops.com/media/infraguard-demo.mp4"><img src="docs/assets/demo-preview.jpg" alt="Watch the 70-second demo: a scan of a test app is refused without approval, finds two exposed files, and confirms they are fixed" width="720"></a>
 </p>
 
-**Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md)
+**Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md) · [Changelog](CHANGELOG.md)
+
+> **Release status:** the newest release, [v0.1.3](https://github.com/umairmd385/infraguard/releases/tag/v0.1.3), does **not** have `infraguard scan`. It is on `main` only. To try it now, run it from a clone (needs Go; `go.mod` names the version):
+>
+> ```bash
+> git clone https://github.com/umairmd385/infraguard && cd infraguard
+> go run ./cmd/infraguard scan k8s
+> ```
+>
+> What is released and what is not: [CHANGELOG](CHANGELOG.md).
+
+## What a scan looks like
+
+`infraguard scan k8s` on a made-up cluster:
+
+```text
+Scanned: k8s demo-shop (collected 2026-12-29T09:00:00Z)
+
+REACHABLE FROM OUTSIDE
+  HIGH      ingress monitoring/grafana  admin UI monitoring/grafana, plain HTTP
+  Look: kubectl get ingress,gateway,svc -A
+
+CAN CONTROL THE CLUSTER
+  CRITICAL  ServiceAccount:ci/deployer  everything, cluster-admin  (clusterrolebinding/deployer)
+  CRITICAL  Group:support               can reach control of the cluster, exec into pods  (rolebinding/shop/support)
+                                        → can exec into pods in ci, so as ServiceAccount:ci/deployer, which has cluster-admin
+  CRITICAL  ServiceAccount:ci/runner    can reach control of the cluster, exec into pods, run workloads  (rolebinding/ci/runner-exec)
+                                        → can exec into pods in ci, so as ServiceAccount:ci/deployer, which has cluster-admin
+  Look: kubectl get clusterrolebindings,rolebindings -A -o wide
+
+CAN TAKE OVER A NODE
+  CRITICAL  ci/runner (x2 pods)  privileged
+  Look: kubectl get pods -A -o wide
+
+HARDENING
+  3 mount a ServiceAccount token · 1 may run as root
+  2 namespaces without NetworkPolicy · 1 without Pod Security enforcement · 1 namespace with open outbound traffic
+
+OTHER
+MEDIUM    NetworkPolicy enforcement is not verified              1
+          Fix: Use a network plugin that enforces NetworkPolicy, and test it.
+
+Findings, platform included: 4 critical, 6 high, 10 medium · 0 areas not checked
+Details and fixes: --all · Full report: --out DIR
+Quick scan: no approval recorded, result not tamper-evident.
+```
 
 ## Why InfraGuard
 
@@ -38,7 +83,7 @@ Look at your current cluster, with no configuration (needs `bash`, `python3` and
 infraguard scan k8s              # also: scan aws, scan host (Linux), scan k8s aws
 ```
 
-It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan. An installed release may not have `scan` yet.
+It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan.
 
 For an audit with an approval and a record, create a workspace. This one checks the machine you are on:
 
