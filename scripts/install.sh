@@ -12,6 +12,7 @@
 #
 #   BINDIR              install directory (default ~/.local/bin)
 #   INFRAGUARD_VERSION  release tag such as v0.1.0 (default: newest release)
+#   INFRAGUARD_SHA256   independently obtained SHA-256 of the selected binary
 set -euo pipefail
 
 REPO="umairmd385/infraguard"
@@ -47,10 +48,17 @@ newest_release() {
 # download ASSET_BASE ARCH DEST: fetch and verify the binary into DEST.
 download() {
   local base="$1" asset="infraguard-linux-$2" dest="$3" want got
+  want="${INFRAGUARD_SHA256:-}"
+  if [ -n "$want" ] && ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+    die "INFRAGUARD_SHA256 must be 64 lowercase hexadecimal characters"
+  fi
   curl -fsSL -o "$dest" "$base/$asset" || die "could not download $base/$asset"
-  curl -fsSL -o "$dest.sums" "$base/SHA256SUMS" || die "could not download $base/SHA256SUMS"
-  want="$(awk -v name="$asset" '$2 == name { print $1 }' "$dest.sums")"
-  [ -n "$want" ] || die "SHA256SUMS does not list $asset"
+  if [ -z "$want" ]; then
+    curl -fsSL -o "$dest.sums" "$base/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+    want="$(awk -v name="$asset" '$2 == name { print $1 }' "$dest.sums")"
+    [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "SHA256SUMS must list exactly one valid digest for $asset"
+    warn "checksum and binary came from the same source; use INFRAGUARD_SHA256 to pin an independently verified digest"
+  fi
   got="$(sha256sum "$dest")"
   [ "${got%% *}" = "$want" ] || die "checksum mismatch for $asset; nothing was installed"
 }
@@ -191,6 +199,7 @@ main() {
   trap "rm -rf -- '$work'" EXIT
 
   if [ -n "$repo_root" ]; then
+    [ -z "${INFRAGUARD_SHA256:-}" ] || die "INFRAGUARD_SHA256 applies to downloaded binaries, not source builds"
     (cd "$repo_root" && CGO_ENABLED=0 go build -trimpath -o "$work/infraguard" ./cmd/infraguard)
     local config_dir="${INFRAGUARD_CONFIG_DIR:-$(default_config_dir)}"
     if [ ! -f "$config_dir/example.yaml" ]; then

@@ -1,7 +1,7 @@
 name: release
 
 # Pushing a version tag publishes a GitHub pre-release with static linux/amd64
-# and linux/arm64 binaries. It does not qualify the build: run qualify.yml for that.
+# and linux/arm64 binaries after qualify.yml succeeds for the tagged commit.
 on:
   push:
     tags: ["v*"]
@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +33,11 @@ jobs:
         with:
           go-version: "1.27.5"
           check-latest: false
+
+      - name: Require qualification of the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release/require-qualification.sh "$(git rev-parse HEAD)"
 
       # Ubuntu 24.04 restricts unprivileged user namespaces, which the
       # zero-packet check needs; lifted on this disposable runner only.
@@ -56,6 +62,26 @@ jobs:
       - name: Package
         run: VERSION="$TAG" bash scripts/release/package-release.sh "$RUNNER_TEMP/dist"
 
+      - name: Build release verifier and record provenance
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/release-sign" ./tools/release-sign
+          VERSION="$TAG" python3 -I scripts/release/write-provenance.py "$RUNNER_TEMP/dist"
+          python3 -I scripts/release/release-notes.py "$TAG" > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Sign and verify release artifacts
+        env:
+          INFRAGUARD_RELEASE_SIGNING_KEY: ${{ secrets.INFRAGUARD_RELEASE_SIGNING_KEY }}
+          INFRAGUARD_RELEASE_PUBLIC_KEY: ${{ vars.INFRAGUARD_RELEASE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          : "${INFRAGUARD_RELEASE_SIGNING_KEY:?release signing key is required}"
+          : "${INFRAGUARD_RELEASE_PUBLIC_KEY:?trusted release public key is required}"
+          for name in infraguard-linux-amd64 infraguard-linux-arm64 infraguard.cdx.json SHA256SUMS build-provenance.json; do
+            artifact="$RUNNER_TEMP/dist/$name"
+            "$RUNNER_TEMP/release-sign" sign "$artifact" "$artifact.sig.json"
+            env -u INFRAGUARD_RELEASE_SIGNING_KEY "$RUNNER_TEMP/release-sign" verify "$artifact" "$artifact.sig.json"
+          done
+
       - name: Install what was just packaged
         run: |
           BINDIR="$RUNNER_TEMP/bin" INFRAGUARD_DOWNLOAD_BASE="file://$RUNNER_TEMP/dist" bash < scripts/install.sh
@@ -67,4 +93,4 @@ jobs:
         run: |
           gh release create "$TAG" "$RUNNER_TEMP"/dist/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG" \
-            --notes-file scripts/release/notes.txt
+            --notes-file "$RUNNER_TEMP/release-notes.md"

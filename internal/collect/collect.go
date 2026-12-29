@@ -36,7 +36,7 @@ type Options struct {
 	Dir string
 	// KubeContext is the kubectl context to read; Target the name to file a
 	// cluster or host under.
-	KubeContext, Target string
+	KubeContext, Target, Account string
 	// Stderr receives the collectors' warnings, cleaned.
 	Stderr io.Writer
 }
@@ -61,6 +61,12 @@ func Script(k scan.Kind) ([]byte, error) {
 
 // Snapshot runs the collector for k and returns the snapshot it wrote.
 func Snapshot(ctx context.Context, k scan.Kind, o Options) ([]byte, error) {
+	// Require explicit targets even when a future caller bypasses the CLI gate.
+	if k == scan.K8s && (o.KubeContext == "" || strings.HasPrefix(o.KubeContext, "-")) ||
+		k == scan.AWS && (len(o.Account) != 12 || strings.Trim(o.Account, "0123456789") != "") ||
+		k == scan.Host && o.Target == "" {
+		return nil, fmt.Errorf("%w: an explicit target is required", ErrFailed)
+	}
 	script, err := Script(k)
 	if err != nil {
 		return nil, err
@@ -75,6 +81,8 @@ func Snapshot(ctx context.Context, k scan.Kind, o Options) ([]byte, error) {
 	case scan.K8s:
 		add("INFRAGUARD_CLUSTER", o.Target)
 		add("INFRAGUARD_KUBE_CONTEXT", o.KubeContext)
+	case scan.AWS:
+		add("INFRAGUARD_ACCOUNT", o.Account)
 	case scan.Host:
 		add("INFRAGUARD_HOST", o.Target)
 	}
@@ -111,7 +119,7 @@ func environ(o Options) []string {
 	for _, kv := range o.Environ {
 		name, value, ok := strings.Cut(kv, "=")
 		switch {
-		case !ok, slices.Contains(codeLoading, name),
+		case !ok, slices.Contains(codeLoading, name), strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"),
 			// Exported functions; the second spelling is macOS's bash 3.2.
 			strings.HasPrefix(name, "BASH_FUNC_"), strings.HasPrefix(name, "__BASH_FUNC<"),
 			// The collectors' own switches are set by this package only.

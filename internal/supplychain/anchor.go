@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -64,8 +63,12 @@ func ComputeAuditAnchor(runID string, auditRaw, reportRaw []byte, now time.Time)
 	if !summary.Ended || summary.Published == "" {
 		return AnchorReceipt{}, fmt.Errorf("%w: audit ledger is not durably finalized", ErrAnchor)
 	}
-	if _, err := findings.Decode(reportRaw); err != nil {
+	rep, err := findings.Decode(reportRaw)
+	if err != nil {
 		return AnchorReceipt{}, fmt.Errorf("%w: report invalid: %v", ErrAnchor, err)
+	}
+	if rep.RunID != runID {
+		return AnchorReceipt{}, fmt.Errorf("%w: report run ID mismatch", ErrAnchor)
 	}
 	reportSHA := sha256Hex(reportRaw)
 	if reportSHA != summary.Published {
@@ -90,15 +93,28 @@ func SignAnchor(r AnchorReceipt, privHex string) (AnchorReceipt, error) {
 	if r.Version != AnchorVersion || r.RootDigest == "" {
 		return AnchorReceipt{}, fmt.Errorf("%w: invalid anchor receipt", ErrAnchor)
 	}
-	privRaw, err := hex.DecodeString(privHex)
-	if err != nil || len(privRaw) != ed25519.PrivateKeySize {
+	priv, err := signingKey(privHex)
+	if err != nil {
 		return AnchorReceipt{}, fmt.Errorf("%w: invalid Ed25519 private key", ErrAnchor)
 	}
-	priv := ed25519.PrivateKey(privRaw)
 	pub := priv.Public().(ed25519.PublicKey)
 	r.PublicKeyHex = hex.EncodeToString(pub)
 	r.SignatureHex = hex.EncodeToString(ed25519.Sign(priv, []byte(r.RootDigest)))
 	return r, nil
+}
+
+// CheckAnchorSigner requires a signed receipt from an independently trusted key.
+// Signature validity is checked separately by VerifyAnchorBytes.
+func CheckAnchorSigner(r AnchorReceipt, trustedKeyHex string) error {
+	key, err := hex.DecodeString(trustedKeyHex)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: invalid trusted Ed25519 public key", ErrAnchor)
+	}
+	signer, err := hex.DecodeString(r.PublicKeyHex)
+	if err != nil || len(signer) != ed25519.PublicKeySize || r.SignatureHex == "" || subtle.ConstantTimeCompare(key, signer) != 1 {
+		return fmt.Errorf("%w: receipt is not signed by the trusted key", ErrAnchor)
+	}
+	return nil
 }
 
 // VerifyAnchorBytes checks that auditRaw and reportRaw produce the exact
@@ -172,14 +188,9 @@ func VerifyAnchorAgainstRun(root, runID string, receipt AnchorReceipt) error {
 
 // ParseAnchor strictly decodes an ig-anchor-1 JSON receipt.
 func ParseAnchor(raw []byte) (AnchorReceipt, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	var r AnchorReceipt
-	if err := dec.Decode(&r); err != nil {
+	if err := decodeReceipt(raw, &r); err != nil {
 		return AnchorReceipt{}, fmt.Errorf("%w: %v", ErrAnchor, err)
-	}
-	if dec.More() {
-		return AnchorReceipt{}, fmt.Errorf("%w: trailing JSON data", ErrAnchor)
 	}
 	return r, nil
 }

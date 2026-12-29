@@ -294,7 +294,7 @@ func TestEvidenceOmitsAbsentFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, finds := EvaluateAWS("123456789012", awsModules, snap)
-	wantPrefixes(t, finds, "s3-public-access-block-missing", "s3-public-policy", "vpc-open-admin-port",
+	wantPrefixes(t, finds, "s3-public-policy", "vpc-open-admin-port",
 		"vpc-open-all-ports", "aws-ec2-imdsv1-enabled", "cloudtrail-validation-disabled", "cloudtrail-not-multiregion")
 	checkEvidence(t, raw, finds)
 	for _, f := range finds {

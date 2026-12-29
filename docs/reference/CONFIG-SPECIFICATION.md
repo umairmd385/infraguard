@@ -37,6 +37,7 @@ passive:
   providers: []                 # explicit consent: subfinder, amass, shodan, censys
 infra:
   snapshot_file: ""             # relative path to verified offline JSON snapshot (cloud/kubernetes/host)
+  kubernetes_connection_file: "" # optional grant-pinned native connection, exclusive with snapshot_file
   max_snapshot_age: ""          # optional max age (e.g. 6h, up to 720h) against metadata.exported_at
                                 # snapshot completeness and metadata.target rules: LIMITATIONS.md
 authorization: {grants_file: "", grant_id: ""}
@@ -52,6 +53,15 @@ secrets: {shodan_api_key_env: ""}
 
 `secrets.shodan_api_key_env` names the variable holding the Shodan key. The Censys token is
 read from `INFRAGUARD_CENSYS_TOKEN`.
+
+## Native Kubernetes collection
+
+Set `infra.kubernetes_connection_file` to a relative binding file for one cluster.
+The selected Kubernetes grant must include `connection_sha256` matching its
+exact bytes and `connection_isolation: application_only`. The private token
+file and its digest are part of the binding. Runs without this explicit
+acknowledgement are refused.
+See [pinned collection](../guide/pinned-kubernetes.md) for the format and limits.
 
 ## Infrastructure snapshots
 

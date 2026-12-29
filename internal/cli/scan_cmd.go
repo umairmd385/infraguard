@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/umairmd385/infraguard/internal/collect"
 	"github.com/umairmd385/infraguard/internal/engine"
@@ -32,10 +32,10 @@ const scanMinRatio = 0.8
 
 // scanFlags is a parsed scan command line.
 type scanFlags struct {
-	kinds                                  []scan.Kind
-	snapshot, context, out, format, failOn string
-	all                                    bool
-	showScript                             scan.Kind
+	kinds                                                 []scan.Kind
+	snapshot, context, account, host, out, format, failOn string
+	all, allowLive, unsafeLegacy                          bool
+	showScript                                            scan.Kind
 }
 
 // parseScanFlags reads "scan KIND... [--context NAME]", "scan KIND --snapshot
@@ -52,6 +52,10 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 			into = &f.snapshot
 		case "--context":
 			into = &f.context
+		case "--account":
+			into = &f.account
+		case "--host":
+			into = &f.host
 		case "--fail-on":
 			into = &f.failOn
 		case "--out":
@@ -65,6 +69,18 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 				return scanFlags{}, false
 			}
 			f.all = true
+			continue
+		case "--allow-live-collection":
+			if inline || f.allowLive {
+				return scanFlags{}, false
+			}
+			f.allowLive = true
+			continue
+		case "--unsafe-legacy-collection":
+			if inline || f.unsafeLegacy {
+				return scanFlags{}, false
+			}
+			f.unsafeLegacy = true
 			continue
 		default:
 			k := scan.Kind(args[i])
@@ -86,7 +102,7 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 	if show != "" { // prints a script and does nothing else
 		f.showScript = scan.Kind(show)
 		ok := scanKind(f.showScript) && len(f.kinds) == 0 && !f.all &&
-			f.snapshot == "" && f.context == "" && f.failOn == "" && f.out == "" && f.format == ""
+			f.snapshot == "" && f.context == "" && f.account == "" && f.host == "" && !f.allowLive && !f.unsafeLegacy && f.failOn == "" && f.out == "" && f.format == ""
 		return f, ok
 	}
 	if f.failOn == "" {
@@ -97,6 +113,9 @@ func parseScanFlags(args []string) (scanFlags, bool) {
 	}
 	ok := len(f.kinds) > 0 && (f.snapshot == "" || len(f.kinds) == 1 && f.context == "") &&
 		(f.context == "" || slices.Contains(f.kinds, scan.K8s)) &&
+		(f.account == "" || slices.Contains(f.kinds, scan.AWS)) &&
+		(f.host == "" || slices.Contains(f.kinds, scan.Host)) &&
+		(f.snapshot == "" || !f.allowLive && !f.unsafeLegacy && f.account == "" && f.host == "") &&
 		(f.format == "text" || f.format == "json") &&
 		(f.failOn == "never" || slices.Contains(scanSeverities, f.failOn))
 	return f, ok
@@ -115,9 +134,8 @@ type scanned struct {
 // notJudged marks a snapshot that was collected and then refused.
 type notJudged struct{ error }
 
-// runScan judges a collected snapshot, or collects one per kind and judges
-// those. The only files it writes are the reports --out asks for, so it needs
-// none of the protections a run does and works wherever the collectors do.
+// runScan judges a saved snapshot or collects and judges each explicitly
+// authorized target. Live collection does not use the audit run store.
 func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int {
 	if f.showScript != "" {
 		script, err := collect.Script(f.showScript)
@@ -131,6 +149,11 @@ func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int
 		return ExitOK
 	}
 	if f.snapshot == "" {
+		if err := authorizeCollection(f, env); err != nil {
+			diag.Line("refusing live collection: %s; use --snapshot for offline assessment or audit for recorded authorization", err)
+			return ExitUnauthorized
+		}
+		diag.Line("WARNING: legacy collection uses local tools and credentials outside the network guard; no approval is recorded")
 		return renderScans(f, env, collectScans(f, env, out, diag), stdout, out, diag)
 	}
 	raw, err := readSnapshot(f.snapshot)
@@ -145,6 +168,33 @@ func runScan(f scanFlags, env Env, stdout io.Writer, out, diag *output.Sink) int
 		return ExitInvalid
 	}
 	return renderScans(f, env, []scanned{{kind: r.Kind, result: r, start: start, end: time.Now()}}, stdout, out, diag)
+}
+
+// authorizeCollection checks every requested target before any collector starts.
+// This is an operator acknowledgement and target binding, not an audit grant.
+func authorizeCollection(f scanFlags, env Env) error {
+	if !f.unsafeLegacy {
+		return errors.New("legacy collectors are outside the network guard; pass --unsafe-legacy-collection to acknowledge this compatibility mode, or use audit with a pinned Kubernetes connection")
+	}
+	if !f.allowLive {
+		return errors.New("pass --allow-live-collection only for targets you are authorized to assess")
+	}
+	if slices.Contains(f.kinds, scan.K8s) && (f.context == "" || len(f.context) > 1024 || strings.HasPrefix(f.context, "-") || strings.ContainsFunc(f.context, unicode.IsControl)) {
+		return errors.New("give an explicit, valid Kubernetes --context NAME")
+	}
+	if slices.Contains(f.kinds, scan.AWS) && (len(f.account) != 12 || strings.Trim(f.account, "0123456789") != "") {
+		return errors.New("give the authorized 12-digit AWS account with --account ID")
+	}
+	if slices.Contains(f.kinds, scan.Host) {
+		if f.host == "" || env.Hostname == nil {
+			return errors.New("give the local machine name with --host NAME")
+		}
+		name, err := env.Hostname()
+		if err != nil || !strings.EqualFold(name, f.host) {
+			return errors.New("--host does not match the local machine name")
+		}
+	}
+	return nil
 }
 
 // collectScans collects and judges every kind. A signal stops the collectors and
@@ -175,7 +225,7 @@ func collectScans(f scanFlags, env Env, out, diag *output.Sink) []scanned {
 			s.err = errors.New("cancelled")
 		} else {
 			s.start = time.Now()
-			s.result, s.err = collectScan(ctx, k, f.context, o, env, progress)
+			s.result, s.err = collectScan(ctx, k, f, o, env, progress)
 			s.end = time.Now()
 		}
 		all = append(all, s)
@@ -184,27 +234,15 @@ func collectScans(f scanFlags, env Env, out, diag *output.Sink) []scanned {
 }
 
 // collectScan says what is about to be read, reads it and judges it.
-func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect.Options, env Env, out *output.Sink) (scan.Result, error) {
+func collectScan(ctx context.Context, k scan.Kind, f scanFlags, o collect.Options, env Env, out *output.Sink) (scan.Result, error) {
 	switch k {
 	case scan.K8s:
-		if kubeContext == "" {
-			current := env.KubeContext
-			if current == nil {
-				current = collect.KubeContext
-			}
-			var err error
-			if kubeContext, err = current(ctx, o); err != nil {
-				if errors.Is(err, context.DeadlineExceeded) {
-					err = timedOut(k)
-				}
-				return scan.Result{}, err
-			}
-		}
 		// The name is kubeconfig text: kubectl gets it as it is, out cleans it.
-		o.KubeContext, o.Target = kubeContext, scan.Name(kubeContext)
-		out.Line("Reading: kubernetes context %s", kubeContext)
+		o.KubeContext, o.Target = f.context, scan.Name(f.context)
+		out.Line("Reading: kubernetes context %s", f.context)
 	case scan.AWS:
-		out.Line("Reading: the AWS account of your current credentials")
+		o.Account = f.account
+		out.Line("Reading: AWS account %s", f.account)
 	case scan.Host:
 		name := ""
 		if env.Hostname != nil {
@@ -228,6 +266,12 @@ func collectScan(ctx context.Context, k scan.Kind, kubeContext string, o collect
 	r, err := scan.Judge(k, raw)
 	if err != nil {
 		return scan.Result{}, notJudged{err}
+	}
+	if k == scan.AWS && r.Target != f.account {
+		return scan.Result{}, notJudged{errors.New("snapshot account does not match authorized account")}
+	}
+	if k != scan.AWS && r.Target != o.Target {
+		return scan.Result{}, notJudged{errors.New("snapshot target does not match selected target")}
 	}
 	return r, nil
 }
@@ -395,7 +439,7 @@ func printScanAnalysis(out *output.Sink, kinds []scan.Kind, a htmlreport.AttackP
 // readSnapshot reads at most one byte more than the largest snapshot, which the
 // parser then refuses. The file is the user's own, wherever it lies.
 func readSnapshot(path string) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := openSnapshot(path)
 	if err != nil {
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
@@ -404,7 +448,18 @@ func readSnapshot(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, infra.MaxSnapshot+1))
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("snapshot must be a regular file")
+	}
+	if info.Size() > infra.MaxSnapshot {
+		return nil, errors.New("snapshot exceeds size limit")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, infra.MaxSnapshot+1))
+	if len(raw) > infra.MaxSnapshot {
+		return nil, errors.New("snapshot exceeds size limit")
+	}
+	return raw, err
 }
 
 func notChecked(c findings.Check) bool { return !c.Conclusive() }

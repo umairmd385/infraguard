@@ -23,6 +23,8 @@ type Grant struct {
 	NotBefore, NotAfter   time.Time
 	Document              string
 	DocumentSHA256        string
+	ConnectionSHA256      string
+	ConnectionIsolation   string
 	Revoked               bool
 }
 
@@ -92,23 +94,25 @@ func ParseGrants(data []byte) ([]Grant, error) {
 func (d *decoder) grant(path string, n *node) Grant {
 	o := d.asObject(path, n, "id", "activity", "network", "assets", "cidrs", "ports", "activities",
 		"verification_token", "not_before", "not_after", "approved_by", "reference", "document",
-		"document_sha256", "provider_terms_acknowledged", "revoked")
+		"document_sha256", "connection_sha256", "connection_isolation", "provider_terms_acknowledged", "revoked")
 	o.require("id", "activity", "network", "activities", "not_before", "not_after",
 		"approved_by", "reference", "document", "document_sha256")
 	bad := func(key, msg string) { d.fail(o.field(key), o.m[key], msg) }
 
 	g := Grant{
-		ID:                o.str("id", ""),
-		Activity:          o.str("activity", ""),
-		Network:           o.str("network", ""),
-		CIDRs:             prefixes(d, o.field("cidrs"), o.list("cidrs")),
-		Activities:        o.list("activities"),
-		VerificationToken: o.str("verification_token", ""),
-		NotBefore:         o.timestamp("not_before"),
-		NotAfter:          o.timestamp("not_after"),
-		Document:          o.str("document", ""),
-		DocumentSHA256:    o.str("document_sha256", ""),
-		Revoked:           o.boolean("revoked", false),
+		ID:                  o.str("id", ""),
+		Activity:            o.str("activity", ""),
+		Network:             o.str("network", ""),
+		CIDRs:               prefixes(d, o.field("cidrs"), o.list("cidrs")),
+		Activities:          o.list("activities"),
+		VerificationToken:   o.str("verification_token", ""),
+		NotBefore:           o.timestamp("not_before"),
+		NotAfter:            o.timestamp("not_after"),
+		Document:            o.str("document", ""),
+		DocumentSHA256:      o.str("document_sha256", ""),
+		ConnectionSHA256:    o.str("connection_sha256", ""),
+		ConnectionIsolation: o.str("connection_isolation", ""),
+		Revoked:             o.boolean("revoked", false),
 	}
 	rawAssets := o.list("assets")
 	switch g.Activity {
@@ -219,6 +223,12 @@ func (d *decoder) grant(path string, n *node) Grant {
 	}
 	if !sha256Hex.MatchString(g.DocumentSHA256) {
 		bad("document_sha256", "must be 64 lowercase hexadecimal characters")
+	}
+	if o.m["connection_sha256"] != nil && (g.Activity != "kubernetes" || !sha256Hex.MatchString(g.ConnectionSHA256)) {
+		bad("connection_sha256", "requires a Kubernetes grant and 64 lowercase hexadecimal characters")
+	}
+	if o.m["connection_isolation"] != nil && (g.Activity != "kubernetes" || g.ConnectionSHA256 == "" || g.ConnectionIsolation != "application_only") {
+		bad("connection_isolation", "requires a pinned Kubernetes connection and explicit application_only acknowledgement")
 	}
 	return g
 }

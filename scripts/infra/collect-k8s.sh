@@ -8,7 +8,7 @@ set -euo pipefail
 out="${1:-k8s-snapshot.json}"
 umask 077
 
-python3 - "$out" <<'PY'
+python3 -I - "$out" <<'PY'
 import datetime, json, os, re, subprocess, sys
 
 out_path = sys.argv[1]

@@ -126,6 +126,23 @@ func TestEd25519ArtifactSigningAndTamperRejection(t *testing.T) {
 	}
 }
 
+func TestSBOMDoesNotMisrepresentGoModuleSumAsArtifactHash(t *testing.T) {
+	policy, err := DefaultLicensePolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bom, err := GenerateSBOM("github.com/umairmd385/infraguard", "v1", []ModuleDep{{
+		Path: "github.com/miekg/dns", Version: "v1.1.74", Sum: "h1:example",
+	}}, policy, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := bom.Components[0]
+	if len(comp.Hashes) != 0 || len(comp.Properties) != 1 || comp.Properties[0].Name != "go:module:sum" || comp.Properties[0].Value != "h1:example" {
+		t.Fatalf("incorrect module checksum representation: %+v", comp)
+	}
+}
+
 func TestAuditAnchorDetectsFullDirectoryRewrite(t *testing.T) {
 	runID := strings.Repeat("a", 32)
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
@@ -161,5 +178,72 @@ func TestAuditAnchorDetectsFullDirectoryRewrite(t *testing.T) {
 	aud2 := makeLedger(t, runID, rep2, now.Add(time.Minute))
 	if err := VerifyAnchorBytes(runID, aud2, rep2, parsed); !errors.Is(err, ErrAnchor) {
 		t.Fatalf("full ledger rewrite was not detected: err=%v", err)
+	}
+}
+
+func TestAnchorSignerMustMatchIndependentKey(t *testing.T) {
+	pub, priv, err := GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := AnchorReceipt{Version: AnchorVersion, RootDigest: strings.Repeat("a", 64)}
+	signed, err := SignAnchor(unsigned, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAnchorSigner(signed, pub); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		receipt AnchorReceipt
+		key     string
+	}{
+		{signed, other}, {unsigned, pub}, {signed, "invalid"},
+	} {
+		if err := CheckAnchorSigner(tc.receipt, tc.key); !errors.Is(err, ErrAnchor) {
+			t.Errorf("expected signer rejection, got %v", err)
+		}
+	}
+	if _, err := SignAnchor(unsigned, priv[:64]+strings.Repeat("0", 64)); !errors.Is(err, ErrAnchor) {
+		t.Fatalf("inconsistent private key accepted: %v", err)
+	}
+	if _, err := SignAnchor(unsigned, priv[:64]); err != nil {
+		t.Fatalf("seed rejected: %v", err)
+	}
+}
+
+func TestReceiptAndSignatureRejectTrailingJSON(t *testing.T) {
+	for _, suffix := range []string{"{}", " null", " garbage", "]"} {
+		if _, err := ParseAnchor([]byte("{}" + suffix)); !errors.Is(err, ErrAnchor) {
+			t.Errorf("anchor accepted suffix %q: %v", suffix, err)
+		}
+		if _, err := ParseSignature([]byte("{}" + suffix)); !errors.Is(err, ErrSignature) {
+			t.Errorf("signature accepted suffix %q: %v", suffix, err)
+		}
+	}
+	if _, err := ParseAnchor([]byte("{} \n\t")); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"version":"a","version":"b"}`, `{"version":"a","Version":"b"}`} {
+		if _, err := ParseAnchor([]byte(raw)); !errors.Is(err, ErrAnchor) {
+			t.Errorf("duplicate anchor field accepted: %s", raw)
+		}
+		if _, err := ParseSignature([]byte(raw)); !errors.Is(err, ErrSignature) {
+			t.Errorf("duplicate signature field accepted: %s", raw)
+		}
+	}
+}
+
+func TestAnchorRejectsReportForAnotherRun(t *testing.T) {
+	runID := strings.Repeat("a", 32)
+	now := time.Unix(1700000000, 0).UTC()
+	report := sampleReport(strings.Repeat("b", 32), now)
+	ledger := makeLedger(t, runID, report, now)
+	if _, err := ComputeAuditAnchor(runID, ledger, report, now); !errors.Is(err, ErrAnchor) {
+		t.Fatalf("mismatched report accepted: %v", err)
 	}
 }

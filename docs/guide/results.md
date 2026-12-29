@@ -87,3 +87,29 @@ Keep the receipt on another machine. Later:
 ```bash
 infraguard anchor --dir reports/aws --run <run_id> --verify run-anchor.json
 ```
+
+For authenticated receipts, generate an Ed25519 seed on a trusted machine and
+keep it private. The key file contains 32 bytes encoded as 64 lowercase hex
+characters. A 64-byte Ed25519 private key in hex is also accepted.
+
+```bash
+umask 077
+openssl rand -hex 32 > anchor-signing.key
+infraguard anchor --dir reports/aws --run <run_id> --sign-key anchor-signing.key > signed-anchor.json
+```
+
+The signing key must be owned by the current user and have no group or other
+permissions. Keep it separate from reports and restrict access to the signing
+host. Distribute the corresponding public key through a trusted channel. The
+receipt's `public_key_hex` can be recorded during trusted key enrollment.
+Verification with a pinned public key requires a valid signature from that key.
+
+```bash
+infraguard anchor --dir reports/aws --run <run_id> \
+  --verify signed-anchor.json --trusted-key enrolled-public-key.hex
+```
+
+Keep the receipt and enrolled public key outside the report host. Verification
+without `--trusted-key` checks the receipt's integrity but cannot establish the
+signer's identity. A signature does not establish that the original assessment
+was accurate or that its timestamp was trustworthy.

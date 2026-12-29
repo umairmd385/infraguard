@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/safefile"
@@ -187,7 +188,11 @@ func (r *Run) evaluate() error {
 		if r.ctx.Err() != nil {
 			return nil // Check reports the cause already set
 		}
-		data, err := safefile.Read(f.path, f.max)
+		read := safefile.Read
+		if f.secret {
+			read = safefile.ReadSecret
+		}
+		data, err := read(f.path, f.max)
 		if err != nil || digest(data) != f.digest {
 			return ErrChanged
 		}
@@ -276,6 +281,15 @@ func (r *Run) Clusters() []string {
 		return nil
 	}
 	return slices.Clone(r.s.clusters)
+}
+
+// KubernetesBinding returns a grant-pinned connection containing a secret.
+// Callers must never log or serialize it.
+func (r *Run) KubernetesBinding() (clusterbind.Binding, bool) {
+	if r.Check() != nil || r.s.clusterBinding == nil {
+		return clusterbind.Binding{}, false
+	}
+	return *r.s.clusterBinding, true
 }
 
 // Hosts lists declared host target names (M9).

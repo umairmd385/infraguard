@@ -107,6 +107,25 @@ jobs:
         if: ${{ !cancelled() }}
         run: go test -race -count=20 ./internal/store/... ./internal/authz/...
 
+      - name: Native collection and protected export regressions
+        id: collection
+        if: ${{ !cancelled() }}
+        run: |
+          bash scripts/qualification/mandatory.sh evidence/collection.log \
+            "TestPinnedClusterBindingIsWatched TestNativeCollectionIdentityAndScope TestRejectUnapprovedOperations TestPinnedDial TestProtectedExport TestRedactPreservesSourceAndPointers TestRedactRejectsAmbiguousOrInvalidInput" -- \
+            go test -race -count=1 -v ./internal/authz ./internal/clusterbind ./internal/kubecollect ./internal/protection
+          bash scripts/qualification/mandatory.sh evidence/protect-cli.log TestProtectCreatesPrivateNonOverwritingExports -- \
+            go test -race -count=1 -v -run '^TestProtectCreatesPrivateNonOverwritingExports$' ./internal/cli
+
+      - name: Offline SARIF schema validation
+        id: sarif
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sarif-venv"
+          "$RUNNER_TEMP/sarif-venv/bin/python" -m pip install --only-binary=:all: -r scripts/qualification/requirements-sarif.txt
+          INFRAGUARD_SCHEMA_PYTHON="$RUNNER_TEMP/sarif-venv/bin/python" \
+            bash scripts/qualification/mandatory.sh evidence/sarif.log TestExportSARIFSchemaFixtures -- bash scripts/qualification/sarif.sh
+
       - name: Repeated network guard race tests
         id: repeat_netguard
         if: ${{ !cancelled() }}
@@ -207,6 +226,8 @@ jobs:
             gating:${{ steps.gating.outcome }}:
             race:${{ steps.race.outcome }}:${{ steps.race.outputs.code }}
             repeat-store:${{ steps.repeat_store.outcome }}:
+            collection:${{ steps.collection.outcome }}:${{ steps.collection.outputs.code }}
+            sarif:${{ steps.sarif.outcome }}:${{ steps.sarif.outputs.code }}
             repeat-netguard:${{ steps.repeat_netguard.outcome }}:${{ steps.repeat_netguard.outputs.code }}
             ledger:${{ steps.ledger.outcome }}:${{ steps.ledger.outputs.code }}
             store:${{ steps.store.outcome }}:${{ steps.store.outputs.code }}

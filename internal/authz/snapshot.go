@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/hostname"
@@ -19,6 +20,7 @@ type watched struct {
 	path   string
 	max    int64
 	digest string
+	secret bool
 }
 
 // snapshot is the immutable content of a run: what was read and what it allows.
@@ -35,6 +37,7 @@ type snapshot struct {
 	digests                           map[string]string
 	files                             []watched
 	settings                          config.Config
+	clusterBinding                    *clusterbind.Binding
 	exceptions                        findings.ExceptionSet
 
 	notBefore, notAfter time.Time // zero without a grant

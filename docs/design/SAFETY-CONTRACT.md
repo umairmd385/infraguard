@@ -2,6 +2,13 @@
 Status: Accepted at M0 (2026-12-04). Implemented except for the gaps listed below; not qualified (M1-Q) and not externally reviewed. These rules cannot be relaxed by configuration or flags.
 Limits: RESOURCE-LIMITS.
 
+Live quick scans have a separate trust boundary described in
+[ADR-0016](ADR/0016-explicit-live-scan-targets.md). They require explicit targets
+and operator acknowledgement, plus an explicit unsafe compatibility opt-in.
+Their collectors run outside `netguard`. Native Kubernetes audit collection uses
+the pinned transport described in [ADR-0017](ADR/0017-pinned-kubernetes-collection.md).
+Generated legacy collection scripts require `INFRAGUARD_UNSAFE_LEGACY_COLLECTION=1`.
+
 ## Requirements
 | ID | Requirement | Enforcement | First |
 |---|---|---|---|

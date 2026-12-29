@@ -2,6 +2,14 @@
 
 What changed for someone using InfraGuard. All releases so far are pre-releases.
 
+## Unreleased
+
+### Security and reliability
+
+- Live scans require explicit collection acknowledgement and target selection. Saved snapshots remain available offline.
+- An unreadable AWS account public-access block no longer produces an unsupported S3 finding.
+- Audit anchors can be signed and verified with pinned keys. Release artifacts require publisher signatures and exact-commit qualification in the release workflow.
+
 ## 0.1.4 - 2026-12-29
 
 ### Added

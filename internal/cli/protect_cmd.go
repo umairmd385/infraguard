@@ -1,0 +1,131 @@
+package cli
+
+import (
+	"path"
+	"strings"
+
+	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/protection"
+	"github.com/umairmd385/infraguard/internal/safefile"
+)
+
+type protectFlags struct {
+	mode, kind, in, out, key string
+	fields                   []string
+}
+
+func parseProtect(args []string) (protectFlags, bool) {
+	var f protectFlags
+	if len(args) == 0 || args[0] != "seal" && args[0] != "open" && args[0] != "redact" {
+		return f, false
+	}
+	f.mode = args[0]
+	for i := 1; i < len(args); i++ {
+		name, v, inline := strings.Cut(args[i], "=")
+		if name == "--field" && f.mode == "redact" {
+			if !inline && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			if v == "" || len(f.fields) >= 128 {
+				return f, false
+			}
+			f.fields = append(f.fields, v)
+			continue
+		}
+		var field *string
+		switch name {
+		case "--kind":
+			field = &f.kind
+		case "--in":
+			field = &f.in
+		case "--out":
+			field = &f.out
+		case "--key":
+			field = &f.key
+		default:
+			return f, false
+		}
+		if !inline && i+1 < len(args) {
+			i++
+			v = args[i]
+		}
+		if v == "" || strings.HasPrefix(v, "--") || *field != "" {
+			return f, false
+		}
+		*field = v
+	}
+	keyOK := f.key != "" && f.mode != "redact" || f.key == "" && f.mode == "redact"
+	return f, (f.kind == "snapshot" || f.kind == "evidence") && f.in != "" && f.out != "" && keyOK
+}
+
+func runProtect(f protectFlags, diag *output.Sink) int {
+	if f.mode == "redact" {
+		raw, err := safefile.Read(f.in, protection.MaxPlaintext)
+		if err != nil {
+			diag.Line("protect: cannot read input file")
+			return ExitInvalid
+		}
+		defer clear(raw)
+		result, err := protection.Redact(f.kind, raw, f.fields)
+		if err != nil {
+			diag.Line("protect: invalid document or redaction fields")
+			return ExitInvalid
+		}
+		defer clear(result)
+		outPath, err := safefile.Absolute(f.out)
+		if err != nil || safefile.WritePrivateFile(path.Dir(outPath), path.Base(outPath), result) != nil {
+			diag.Line("protect: cannot create private output file")
+			return ExitInternal
+		}
+		return ExitOK
+	}
+	keyPath, err := safefile.Absolute(f.key)
+	if err != nil {
+		diag.Line("protect: invalid key path")
+		return ExitInvalid
+	}
+	outPath, err := safefile.Absolute(f.out)
+	if err != nil || path.Dir(outPath) == path.Dir(keyPath) {
+		diag.Line("protect: output must be in a different directory from the key")
+		return ExitInvalid
+	}
+	rawKey, err := safefile.ReadSecret(keyPath, 256)
+	if err != nil {
+		diag.Line("protect: cannot read private key file")
+		return ExitInvalid
+	}
+	key, err := protection.ParseKey(rawKey)
+	clear(rawKey)
+	if err != nil {
+		diag.Line("protect: invalid key")
+		return ExitInvalid
+	}
+	defer clear(key)
+	limit := int64(protection.MaxPlaintext)
+	if f.mode == "open" {
+		limit = protection.MaxEnvelope
+	}
+	raw, err := safefile.Read(f.in, limit)
+	if err != nil {
+		diag.Line("protect: cannot read input")
+		return ExitInvalid
+	}
+	defer clear(raw)
+	var result []byte
+	if f.mode == "seal" {
+		result, err = protection.Seal(f.kind, key, raw)
+	} else {
+		result, err = protection.Open(f.kind, key, raw)
+	}
+	if err != nil {
+		diag.Line("protect: authentication or encryption failed")
+		return ExitInvalid
+	}
+	defer clear(result)
+	if err = safefile.WritePrivateFile(path.Dir(outPath), path.Base(outPath), result); err != nil {
+		diag.Line("protect: cannot create private output file")
+		return ExitInternal
+	}
+	return ExitOK
+}

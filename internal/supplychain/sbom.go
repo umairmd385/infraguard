@@ -4,9 +4,7 @@
 package supplychain
 
 import (
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,12 +52,19 @@ type BOMMetadata struct {
 
 // BOMComponent describes one Go module in CycloneDX 1.5 format.
 type BOMComponent struct {
-	Type     string          `json:"type"`
-	Name     string          `json:"name"`
-	Version  string          `json:"version"`
-	PURL     string          `json:"purl"`
-	Hashes   []BOMHash       `json:"hashes,omitempty"`
-	Licenses []BOMLicenseRef `json:"licenses"`
+	Type       string          `json:"type"`
+	Name       string          `json:"name"`
+	Version    string          `json:"version"`
+	PURL       string          `json:"purl"`
+	Hashes     []BOMHash       `json:"hashes,omitempty"`
+	Licenses   []BOMLicenseRef `json:"licenses"`
+	Properties []BOMProperty   `json:"properties,omitempty"`
+}
+
+// BOMProperty records metadata that is not a component artifact hash.
+type BOMProperty struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // BOMHash records a cryptographic hash for a component.
@@ -121,8 +126,9 @@ func GenerateSBOM(rootPath, rootVersion string, deps []ModuleDep, policy License
 			Licenses: makeLicenseRef(lic),
 		}
 		if d.Sum != "" {
-			h := sha256.Sum256([]byte(d.Sum))
-			comp.Hashes = []BOMHash{{Alg: "SHA-256", Content: hex.EncodeToString(h[:])}}
+			// Go's h1 sum covers a canonical listing of module files. It is
+			// not the SHA-256 of the distributed archive.
+			comp.Properties = []BOMProperty{{Name: "go:module:sum", Value: d.Sum}}
 		}
 		components = append(components, comp)
 	}

@@ -23,7 +23,7 @@ You need Linux 5.6+ on `amd64` or `arm64` (`arm64` is not runtime-qualified), an
 Other ways to install:
 
 - **A chosen release:** put `INFRAGUARD_VERSION=v0.1.0` before `bash`. `BINDIR=DIR` changes where it goes.
-- **Read first:** download [the script](../../scripts/install.sh), or take the binary and `SHA256SUMS` from the [releases page](https://github.com/umairmd385/infraguard/releases). Releases are not signed yet, so the checksum catches a damaged download, not a tampered release.
+- **Read first:** download [the script](../../scripts/install.sh), or take the binary and `SHA256SUMS` from the [releases page](https://github.com/umairmd385/infraguard/releases). A checksum downloaded with the binary only detects corruption. For releases with signatures, follow the [verification instructions](../project/PRODUCTION-READINESS.md) using an independently enrolled key. Older releases may be unsigned.
 - **From source (Go 1.27.5):** `go install github.com/umairmd385/infraguard/cmd/infraguard@latest`, or `bash scripts/install.sh` in a clone.
 - **Docker:** `docker build -t infraguard .` then `docker run --rm infraguard doctor`. To audit in a container, mount an `ext4` volume for reports.
 
@@ -31,21 +31,22 @@ Other ways to install:
 
 ### Quick scan
 
-One command, with no configuration:
+Live collection requires an explicit target and confirmation that you are authorized to assess it.
 
 ```bash
-infraguard scan k8s                  # current kubectl context
-infraguard scan k8s --context NAME
-infraguard scan aws                  # current AWS credentials
-infraguard scan host                 # this machine (Linux only)
-infraguard scan k8s aws              # both, and attack paths across them
+infraguard scan k8s --allow-live-collection --unsafe-legacy-collection --context NAME
+infraguard scan aws --allow-live-collection --unsafe-legacy-collection --account 123456789012
+infraguard scan host --allow-live-collection --unsafe-legacy-collection --host "$(hostname)"  # Linux
+infraguard scan k8s aws --allow-live-collection --unsafe-legacy-collection --context NAME --account 123456789012
 ```
+
+For an offline assessment, use `infraguard scan host --snapshot host.json`. No live collector runs.
 
 It needs `bash` and `python3`, plus `kubectl` or `aws`. It says what it is about to read, prints findings, then what was not checked. For `k8s` the short view groups by what could happen: reachable from outside, can control the cluster, can take over a node, with one line for each route, subject or workload. Hardening advice and findings in Kubernetes' own namespaces (`kube-system`, `kube-public`, `kube-node-lease`) are counted; they still count toward `--fail-on`. `--all` shows every finding by problem, with its objects and fix. For `aws` and `host`, findings are grouped by problem. `--out DIR` saves JSON, HTML and SARIF reports; `diff`, `report` and `correlate` refuse files in a directory other users can write to (`chmod go-w` fixes it). Without `--out` it keeps no file (it works in a temporary directory that it removes).
 
-For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `INFRAGUARD_AWS_REGIONS=us-east-1,eu-west-1` narrows an AWS scan; the regions left out are listed as not checked. An installed release may not have `scan` yet.
+The named Kubernetes context is passed to every read. AWS checks the caller account before reading posture. The host name must match the local machine. `INFRAGUARD_AWS_REGIONS=us-east-1,eu-west-1` narrows an AWS scan; the regions left out are listed as not checked. An installed release may not have `scan` yet.
 
-A quick scan records no approval and its result is not tamper-evident; see [what else it does not do](../reference/LIMITATIONS.md#quick-scan-scan). Scan only systems you are authorized to assess.
+Legacy live scans run outside the network guard. For recorded native Kubernetes collection, see [pinned collection](pinned-kubernetes.md). A quick scan records no approval and its result is not tamper-evident; see [what else it does not do](../reference/LIMITATIONS.md#quick-scan-scan). Scan only systems you are authorized to assess.
 
 ### Audit
 
@@ -58,7 +59,7 @@ infraguard init
 ```
 
 - `init` creates a **workspace**: a folder with the configuration and a `run.sh`. It contacts nothing.
-- `run.sh` collects a fresh, read-only snapshot, audits it and prints where the report is. Open `report.html` in a browser.
+- `run.sh` can collect a fresh snapshot, audit it and print the report location. Legacy collection is disabled by default. Review the generated scripts and explicitly set `INFRAGUARD_UNSAFE_LEGACY_COLLECTION=1` only if you accept their credential and network boundaries. Offline snapshot audits remain available.
 
 If `init` says the folder is not safe for a workspace, it uses one under `~/infraguard-workspaces/` and prints the path.
 

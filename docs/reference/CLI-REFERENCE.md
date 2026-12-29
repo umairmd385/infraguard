@@ -8,6 +8,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 
 | Command | What it does | Group |
 |---|---|---|
+| [`rules`](#rules) | List the versioned Kubernetes workload rules. | Read the results |
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
 | [`scan`](#scan) | Check a cluster, AWS account or host, with no configuration. | Start here |
 | [`discover-script`](#discover-script) | Print a script that suggests your init command. | Start here |
@@ -15,6 +16,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | [`validate`](#validate) | Check that a configuration and its approval are accepted. | Run a check |
 | [`plan`](#plan) | Show exactly what an audit would check, without running it. | Run a check |
 | [`audit`](#audit) | Run the checks and write the report. | Run a check |
+| [`protect`](#protect) | Encrypt, decrypt or redact a bounded export. | Read the results |
 | [`report`](#report) | Turn a report.json into HTML or SARIF. | Read the results |
 | [`diff`](#diff) | Compare two runs: what is new, fixed or unknown. | Read the results |
 | [`history`](#history) | List past runs in a reports folder. | Read the results |
@@ -25,6 +27,24 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | [`uninstall`](#uninstall) | Remove InfraGuard, keeping your reports. | Maintain |
 | [`version`](#version) | Show the version. | Maintain |
 | [`help`](#help) | Show this overview, or help for one command. | Maintain |
+
+## `rules`
+
+**List the versioned Kubernetes workload rules.**
+
+Lists the currently catalogued workload rules, required evidence, remediation and limitations. Other rule families are not yet in this catalogue.
+
+- **Usage:** `infraguard rules [--format text|json]`
+- **Network:** None
+- **Platforms:** All
+
+| Flag | Required | Description |
+|---|---|---|
+| `--format text|json` | No | Output format. Defaults to text. |
+
+```sh
+infraguard rules --format json
+```
 
 ## `init`
 
@@ -69,15 +89,19 @@ infraguard init --scan-domain app.example.com --cidr 10.20.0.7/32 --approval-doc
 
 **Check a cluster, AWS account or host, with no configuration.**
 
-Reads your current kubectl context, the AWS account of your current credentials or this machine, and prints findings, then what was not checked. For k8s the short view groups by what could happen: reachable from outside, can control the cluster, can take over a node, one line for each route, subject or workload (10 to a list, then a count); hardening advice and findings in kube-system, kube-public and kube-node-lease are counted. They all still count toward --fail-on. --all shows every finding by problem, with its objects and fix. For aws and host, a critical, high or medium problem lists up to 5 objects and the fix; a low or info problem is one line with a count. It runs the collector scripts built into the program, which need bash and python3, plus kubectl or aws; --show-script prints the one for a kind. For k8s without --context it also asks kubectl for the current context, which --show-script does not print. INFRAGUARD_AWS_REGIONS narrows the regions an AWS scan reads. With two or more kinds it also lists attack paths across them. A kind that cannot be collected is reported as not checked and the exit status is 6, or 5 if another has failing findings. Ctrl-C stops the collectors. With --snapshot it judges a file already collected and runs nothing. It keeps no file unless you give --out DIR (it works in a temporary directory that it removes). Saved and JSON reports are marked quick_scan (report schema 1.9) and work with report, diff and correlate as unverified input. A report that cannot be saved exits 1. A quick scan records no approval and its result is not tamper-evident; use audit for that. Live collection does not work on Windows, and the host collector reads Linux only.
+Judges infrastructure snapshots and prints findings and coverage. Live collection requires --allow-live-collection, --unsafe-legacy-collection and an explicit target for each kind. Kubernetes uses the named context, AWS checks the caller account before reading posture, and host checks the local machine. The collectors use your credentials outside the network guard. This command records no approval and its reports are unverified; use audit for recorded authorization. With --snapshot it reads a local file and starts no collector. --out saves JSON, HTML and SARIF. --format json prints reports to standard output. --all shows all findings. Ctrl-C cancels collection.
 
-- **Usage:** `infraguard scan k8s|aws|host... [--context NAME] [--snapshot FILE] [--fail-on SEVERITY] [--all] [--out DIR] [--format text|json] [--show-script KIND]`
-- **Network:** None by InfraGuard; kubectl and aws connect with your credentials
+- **Usage:** `infraguard scan k8s|aws|host... [--allow-live-collection --unsafe-legacy-collection --context NAME --account ID --host NAME | --snapshot FILE] [--fail-on SEVERITY] [--all] [--out DIR] [--format text|json] [--show-script KIND]`
+- **Network:** Live compatibility mode runs kubectl and aws outside the network guard
 - **Platforms:** linux/amd64, linux/arm64, darwin/arm64, windows/amd64
 
 | Flag | Required | Description |
 |---|---|---|
-| `--context NAME` | No | The kubectl context to read instead of the current one. k8s only. |
+| `--allow-live-collection` | No | Confirm you are authorized to collect from every named live target. Required for live collection. |
+| `--unsafe-legacy-collection` | No | Acknowledge that local tools run outside the network guard without a recorded grant. Required for live collection. |
+| `--context NAME` | No | Explicit kubectl context to read. Required for live k8s. |
+| `--account ID` | No | Authorized 12-digit AWS account. Required for live aws. |
+| `--host NAME` | No | Local machine name. Required for live host. |
 | `--snapshot FILE` | No | Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only. |
 | `--fail-on SEVERITY` | No | critical, high, medium, low, info or never. Default high. |
 | `--all` | No | Show every finding by problem, with its objects and fix, instead of the short view. |
@@ -86,9 +110,9 @@ Reads your current kubectl context, the AWS account of your current credentials 
 | `--show-script KIND` | No | Print the collector script for k8s, aws or host, and do nothing else. |
 
 ```sh
-infraguard scan k8s
-infraguard scan k8s aws
-infraguard scan k8s --out reports
+infraguard scan k8s --allow-live-collection --unsafe-legacy-collection --context production
+infraguard scan k8s aws --allow-live-collection --unsafe-legacy-collection --context production --account 123456789012
+infraguard scan k8s --allow-live-collection --unsafe-legacy-collection --context production --out reports
 infraguard scan host --snapshot host.json --fail-on medium --all
 infraguard scan --show-script k8s
 ```
@@ -179,6 +203,30 @@ infraguard audit --config baseline.yaml
 infraguard audit --config baseline.yaml --no-exceptions
 ```
 
+## `protect`
+
+**Encrypt, decrypt or redact a bounded export.**
+
+Seal and open require a private hex key file in a separate directory. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
+
+- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence --in FILE --out FILE [--key FILE] [--field POINTER]`
+- **Network:** None
+- **Platforms:** linux/amd64, linux/arm64
+
+| Flag | Required | Description |
+|---|---|---|
+| `--kind KIND` | Yes | snapshot or evidence. The kind is authenticated with the export. |
+| `--in FILE` | Yes | Input file, up to 64 MiB. |
+| `--out FILE` | Yes | New output file in an existing private directory. |
+| `--key FILE` | No | Required for seal and open. Private file containing a 64-character hex key. |
+| `--field POINTER` | No | For redact only. Repeat for additional JSON pointers to mask. |
+
+```sh
+infraguard protect seal --kind snapshot --in snapshot.json --out exports/snapshot.igp --key keys/export.hex
+infraguard protect open --kind snapshot --in exports/snapshot.igp --out recovered/snapshot.json --key keys/export.hex
+infraguard protect redact --kind snapshot --in snapshot.json --out exports/redacted.json --field /metadata/target
+```
+
 ## `report`
 
 **Turn a report.json into HTML or SARIF.**
@@ -264,9 +312,9 @@ infraguard correlate --reports report1.json,report2.json --format json
 
 **Save a receipt that shows later whether a run was altered.**
 
-Prints a small receipt of a run's audit log. Keep it somewhere else. Later, --verify tells you whether the run folder was rewritten since.
+Prints a receipt of a run's audit log. Keep it somewhere else. Sign it with a private key and verify it against an independently trusted public key to authenticate the signer.
 
-- **Usage:** `infraguard anchor --dir DIR --run ID [--verify FILE]`
+- **Usage:** `infraguard anchor --dir DIR --run ID [--sign-key FILE | --verify FILE [--trusted-key FILE]]`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
@@ -275,6 +323,8 @@ Prints a small receipt of a run's audit log. Keep it somewhere else. Later, --ve
 | `--dir DIR` | Yes | Path to the reports output directory containing the run subdirectory. |
 | `--run ID` | Yes | 32-character hexadecimal run identifier. |
 | `--verify FILE` | No | Verify the run directory against an externally stored ig-anchor-1 JSON receipt. |
+| `--sign-key FILE` | No | Sign a new receipt using a private Ed25519 key in hex. The file must be owned by you and accessible only to you. |
+| `--trusted-key FILE` | No | With --verify, require a signature from this independently trusted hex-encoded Ed25519 public key. |
 
 ```sh
 infraguard anchor --dir ./reports --run 0123456789abcdef0123456789abcdef > run-anchor.json

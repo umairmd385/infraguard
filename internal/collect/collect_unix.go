@@ -160,4 +160,4 @@ func (l *lines) flush() {
 
 // emit ignores a failed write: a warning that cannot be shown must not stop the
 // collector, and the snapshot records what was not read.
-func (l *lines) emit(line []byte) { fmt.Fprintln(l.w, output.Clean(string(line))) }
+func (l *lines) emit(line []byte) { fmt.Fprintln(l.w, output.Redact(output.Clean(string(line)))) }

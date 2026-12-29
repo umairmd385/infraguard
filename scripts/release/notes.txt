@@ -1,3 +1,5 @@
+Historical v0.1.4 release notes. Current releases extract their notes from CHANGELOG.md.
+
 Adds `infraguard scan` and shows evidence on cloud, cluster and host findings. Collect your snapshots again after upgrading:
 
 - `infraguard scan k8s|aws|host`: check without configuration, approval or record. `--out DIR` saves reports and compares with the last run.

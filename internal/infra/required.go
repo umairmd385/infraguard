@@ -1,9 +1,6 @@
 package infra
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "strings"
 
 // Fields the shipped collectors always write, per snapshot section. A missing
 // one decodes to a zero value that reads as secure, so the section it is in
@@ -37,14 +34,11 @@ var (
 	}
 )
 
-// unprovenSections names the sections of raw in which a required field is
-// missing or null. raw has already been decoded strictly.
-func unprovenSections(raw []byte, required map[string]string) map[string]bool {
-	var doc map[string]any
+// unprovenSections names sections with missing or null required fields.
+// The document is shared with the evidence source after strict decoding.
+func unprovenSections(document any, required map[string]string) map[string]bool {
+	doc, _ := document.(map[string]any)
 	out := map[string]bool{}
-	if json.Unmarshal(raw, &doc) != nil {
-		return out // the strict decoder accepted only an object or null
-	}
 	for section, fields := range required {
 		if doc[section] == nil {
 			continue // an absent section is judged by the check that reads it

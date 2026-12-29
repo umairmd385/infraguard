@@ -78,6 +78,36 @@ reporting: {output_directory: ./reports}
 		if vcode != 0 || !strings.Contains(vout, "anchor verified: run "+runID) {
 			t.Fatalf("anchor verify exit=%d out=%q err=%q", vcode, vout, verr)
 		}
+		pub, priv, err := supplychain.GenerateKeypair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyFile := write("signing.key", priv)
+		pubFile := write("trusted.pub", pub)
+		code, signed, errs := run(env(nil), "anchor", "--dir", reportsRoot, "--run", runID, "--sign-key", keyFile)
+		if code != 0 {
+			t.Fatalf("sign exit=%d err=%s", code, errs)
+		}
+		signedFile := write("signed.json", signed)
+		if code, _, errs := run(env(nil), "anchor", "--dir", reportsRoot, "--run", runID, "--verify", signedFile, "--trusted-key", pubFile); code != 0 {
+			t.Fatalf("trusted verification exit=%d err=%s", code, errs)
+		}
+		wrong, _, err := supplychain.GenerateKeypair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrongFile := write("wrong.pub", wrong)
+		for _, receipt := range []string{signedFile, receiptFile} {
+			if code, _, _ := run(env(nil), "anchor", "--dir", reportsRoot, "--run", runID, "--verify", receipt, "--trusted-key", wrongFile); code == 0 {
+				t.Fatal("trusted verification accepted wrong signer or unsigned receipt")
+			}
+		}
+		if err := os.Chmod(keyFile, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, _ := run(env(nil), "anchor", "--dir", reportsRoot, "--run", runID, "--sign-key", keyFile); code == 0 {
+			t.Fatal("signing accepted a publicly readable key")
+		}
 
 		// Tampering with the external anchor's pinned root digest must fail verification.
 		badReceipt := receipt

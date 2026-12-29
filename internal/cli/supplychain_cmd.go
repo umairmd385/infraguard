@@ -13,30 +13,39 @@ import (
 	"github.com/umairmd385/infraguard/internal/supplychain"
 )
 
-func parseAnchorFlags(args []string) (dir, runID, verifyPath string, ok bool) {
+type anchorFlags struct {
+	dir, runID, verify, signKey, trustedKey string
+}
+
+func parseAnchorFlags(args []string) (anchorFlags, bool) {
+	var f anchorFlags
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--dir" && i+1 < len(args) && dir == "":
-			i++
-			dir = args[i]
-		case strings.HasPrefix(arg, "--dir=") && dir == "":
-			dir = strings.TrimPrefix(arg, "--dir=")
-		case arg == "--run" && i+1 < len(args) && runID == "":
-			i++
-			runID = args[i]
-		case strings.HasPrefix(arg, "--run=") && runID == "":
-			runID = strings.TrimPrefix(arg, "--run=")
-		case arg == "--verify" && i+1 < len(args) && verifyPath == "":
-			i++
-			verifyPath = args[i]
-		case strings.HasPrefix(arg, "--verify=") && verifyPath == "":
-			verifyPath = strings.TrimPrefix(arg, "--verify=")
+		name, value, inline := strings.Cut(args[i], "=")
+		var field *string
+		switch name {
+		case "--dir":
+			field = &f.dir
+		case "--run":
+			field = &f.runID
+		case "--verify":
+			field = &f.verify
+		case "--sign-key":
+			field = &f.signKey
+		case "--trusted-key":
+			field = &f.trustedKey
 		default:
-			return "", "", "", false
+			return anchorFlags{}, false
 		}
+		if !inline && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		if value == "" || *field != "" || strings.HasPrefix(value, "--") {
+			return anchorFlags{}, false
+		}
+		*field = value
 	}
-	return dir, runID, verifyPath, dir != "" && runID != ""
+	return f, f.dir != "" && f.runID != "" && (f.signKey == "" || f.verify == "") && (f.trustedKey == "" || f.verify != "")
 }
 
 func runSBOM(stdout io.Writer, diag *output.Sink) int {
@@ -61,12 +70,25 @@ func runSBOM(stdout io.Writer, diag *output.Sink) int {
 	return ExitOK
 }
 
-func runAnchor(dir, runID, verifyPath string, stdout io.Writer, diag *output.Sink) int {
-	if verifyPath == "" {
-		receipt, err := supplychain.CreateAnchor(dir, runID, time.Now().UTC())
+func runAnchor(f anchorFlags, stdout io.Writer, diag *output.Sink) int {
+	if f.verify == "" {
+		receipt, err := supplychain.CreateAnchor(f.dir, f.runID, time.Now().UTC())
 		if err != nil {
 			diag.Line("anchor: %s", err)
 			return ExitInternal
+		}
+		if f.signKey != "" {
+			key, err := safefile.ReadSecret(f.signKey, 256)
+			if err != nil {
+				diag.Line("anchor signing key: %s", err)
+				return ExitInvalid
+			}
+			receipt, err = supplychain.SignAnchor(receipt, strings.TrimSpace(string(key)))
+			clear(key)
+			if err != nil {
+				diag.Line("anchor: %s", err)
+				return ExitInvalid
+			}
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -77,7 +99,7 @@ func runAnchor(dir, runID, verifyPath string, stdout io.Writer, diag *output.Sin
 		return ExitOK
 	}
 
-	raw, err := safefile.Read(verifyPath, 64<<10)
+	raw, err := safefile.Read(f.verify, 64<<10)
 	if err != nil {
 		diag.Line("anchor verify: %s", err)
 		if errors.Is(err, safefile.ErrUnsupported) {
@@ -90,12 +112,25 @@ func runAnchor(dir, runID, verifyPath string, stdout io.Writer, diag *output.Sin
 		diag.Line("anchor verify: %s", err)
 		return ExitInvalid
 	}
-	if err := supplychain.VerifyAnchorAgainstRun(dir, runID, receipt); err != nil {
+	if f.trustedKey != "" {
+		key, err := safefile.Read(f.trustedKey, 256)
+		if err != nil {
+			diag.Line("anchor trusted key: %s", err)
+			return ExitInvalid
+		}
+		if err := supplychain.CheckAnchorSigner(receipt, strings.TrimSpace(string(key))); err != nil {
+			diag.Line("anchor verify: %s", err)
+			return ExitInvalid
+		}
+	} else {
+		diag.Line("anchor verify: warning: signer identity is not pinned; use a signed receipt and --trusted-key")
+	}
+	if err := supplychain.VerifyAnchorAgainstRun(f.dir, f.runID, receipt); err != nil {
 		diag.Line("anchor verify: %s", err)
 		return ExitInternal
 	}
 	out := output.New(stdout)
-	out.Line("anchor verified: run %s root_digest %s records %d", runID, receipt.RootDigest, receipt.AuditRecords)
+	out.Line("anchor verified: run %s root_digest %s records %d", f.runID, receipt.RootDigest, receipt.AuditRecords)
 	if out.Err() != nil {
 		diag.Line("internal error: output could not be written")
 		return ExitInternal

@@ -1,0 +1,34 @@
+name: SARIF integration test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  upload-fixture:
+    # Configure this variable only in a disposable code-scanning test repository.
+    if: ${{ vars.INFRAGUARD_SARIF_TEST_REPOSITORY == github.repository && github.ref == 'refs/heads/sarif-integration-test' }}
+    environment: sarif-integration-test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+      - name: Generate synthetic fixture
+        run: |
+          INFRAGUARD_SARIF_FIXTURES_DIR="$RUNNER_TEMP/sarif-fixtures" \
+            go test -count=1 -v -run '^TestExportSARIFSchemaFixtures$' ./internal/report
+          test -s "$RUNNER_TEMP/sarif-fixtures/results.sarif"
+      - name: Upload synthetic fixture and wait for processing
+        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63
+        with:
+          sarif_file: ${{ runner.temp }}/sarif-fixtures/results.sarif
+          category: infraguard-integration-test
+          wait-for-processing: true

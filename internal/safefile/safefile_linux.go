@@ -137,6 +137,16 @@ func check(st *unix.Stat_t, uid uint32) error {
 // bytes in a trusted directory chain. The file checks apply to the descriptor
 // that is read.
 func Read(path string, max int64) ([]byte, error) {
+	return read(path, max, false)
+}
+
+// ReadSecret additionally requires a file owned by the current user with no
+// group or other permissions. Use it for private signing keys.
+func ReadSecret(path string, max int64) ([]byte, error) {
+	return read(path, max, true)
+}
+
+func read(path string, max int64, secret bool) ([]byte, error) {
 	parts, err := components(path)
 	if err != nil {
 		return nil, err
@@ -154,7 +164,7 @@ func Read(path string, max int64) ([]byte, error) {
 	if err := parent.verify(uid, false); err != nil {
 		return nil, err
 	}
-	return ReadAt(parent.fd, parts[len(parts)-1], max)
+	return readAt(parent.fd, parts[len(parts)-1], max, secret)
 }
 
 // OpenDir walks and verifies path the same way Read does, and returns the
@@ -187,6 +197,10 @@ func OpenDir(path string) (int, error) {
 // already-held, already-verified directory descriptor (from OpenDir),
 // instead of walking a path from "/" again.
 func ReadAt(dirfd int, name string, max int64) ([]byte, error) {
+	return readAt(dirfd, name, max, false)
+}
+
+func readAt(dirfd int, name string, max int64, secret bool) ([]byte, error) {
 	uid := uint32(os.Geteuid())
 	fd, err := openAt(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)
 	if err != nil {
@@ -201,6 +215,9 @@ func ReadAt(dirfd int, name string, max int64) ([]byte, error) {
 	}
 	if err := check(&st, uid); err != nil {
 		return nil, err
+	}
+	if secret && (st.Uid != uid || st.Mode&0o077 != 0) {
+		return nil, ErrSecretPermissions
 	}
 	if st.Size > max {
 		return nil, ErrTooLarge

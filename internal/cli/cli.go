@@ -71,11 +71,13 @@ const usage = "usage: infraguard COMMAND [flags]; for all commands run: infragua
 // command is a parsed command line.
 type command struct {
 	name, config, input, format, topic, prev, curr, dir, runID, verify string
+	signKey, trustedKey                                                string
 	reports                                                            []string
 	shell                                                              string
 	noExceptions                                                       bool // audit only
 	init                                                               initFlags
 	scan                                                               scanFlags
+	protect                                                            protectFlags
 }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
@@ -85,7 +87,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan", "protect", "rules":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -109,6 +111,19 @@ func parse(args []string) (command, bool) {
 		f, ok := parseScanFlags(args[1:])
 		c.scan = f
 		return c, ok
+	case "protect":
+		f, ok := parseProtect(args[1:])
+		c.protect = f
+		return c, ok
+	case "rules":
+		c.format = "text"
+		if len(args) == 1 {
+			return c, true
+		}
+		if len(args) == 3 && args[1] == "--format" && slices.Contains([]string{"text", "json"}, args[2]) {
+			c.format = args[2]
+			return c, true
+		}
 	case "report":
 		in, fmtName, ok := parseReportFlags(args[1:])
 		c.input, c.format = in, fmtName
@@ -128,8 +143,8 @@ func parse(args []string) (command, bool) {
 	case "sbom":
 		return c, len(args) == 1
 	case "anchor":
-		d, rid, v, ok := parseAnchorFlags(args[1:])
-		c.dir, c.runID, c.verify = d, rid, v
+		f, ok := parseAnchorFlags(args[1:])
+		c.dir, c.runID, c.verify, c.signKey, c.trustedKey = f.dir, f.runID, f.verify, f.signKey, f.trustedKey
 		return c, ok
 	case "version", "doctor", "discover-script", "uninstall":
 		return c, len(args) == 1
@@ -268,7 +283,15 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("refusing to anchor: %s", err)
 			return ExitUnmet
 		}
-		return runAnchor(c.dir, c.runID, c.verify, output.Document(stdout), diag)
+		return runAnchor(anchorFlags{c.dir, c.runID, c.verify, c.signKey, c.trustedKey}, output.Document(stdout), diag)
+	case "protect":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to protect: %s", err)
+			return ExitUnmet
+		}
+		return runProtect(c.protect, diag)
+	case "rules":
+		return runRules(c.format, output.Document(stdout), diag)
 	case "version":
 		version(out)
 	case "discover-script":

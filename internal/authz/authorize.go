@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
@@ -103,7 +104,7 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		excludedDomains: slices.Clone(c.Scope.ExcludeDomains),
 		excluded:        slices.Clone(c.Scope.ExcludeCIDRs),
 		digests:         map[string]string{"config": c.Source.Digest},
-		files:           []watched{{c.Source.Path, config.MaxBytes, c.Source.Digest}},
+		files:           []watched{{path: c.Source.Path, max: config.MaxBytes, digest: c.Source.Digest}},
 		wall0:           now,
 		settings:        c.Clone(),
 	}
@@ -169,7 +170,7 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 			return nil, err
 		}
 		s.digests[name] = digest(data)
-		s.files = append(s.files, watched{path, max, s.digests[name]})
+		s.files = append(s.files, watched{path: path, max: max, digest: s.digests[name]})
 		afterRead(name)
 		return data, nil
 	}
@@ -251,6 +252,19 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 		return refuse("approval document", "digest does not match the grant")
 	}
 
+	if path := c.Infra.KubernetesConnectionFile; path != "" {
+		if s.activity != "kubernetes" || len(s.clusters) != 1 || g.ConnectionSHA256 == "" || g.ConnectionIsolation != "application_only" {
+			return refuse("connection binding", "requires one cluster, a pinned connection and explicit application_only isolation acknowledgement")
+		}
+		binding, tokenPath, tokenDigest, err := clusterbind.Load(path, g.ConnectionSHA256)
+		if err != nil {
+			return refuse("connection binding", err.Error())
+		}
+		s.clusterBinding = &binding
+		s.files = append(s.files, watched{path: path, max: 128 << 10, digest: g.ConnectionSHA256},
+			watched{path: tokenPath, max: 64 << 10, digest: tokenDigest, secret: true})
+		s.digests["connection"] = g.ConnectionSHA256
+	}
 	s.grantID = g.ID
 	if s.activity == "baseline" {
 		s.activities = []string{"private-baseline"}

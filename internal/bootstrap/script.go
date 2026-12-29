@@ -56,6 +56,15 @@ allowed() { # config
   return 1
 }
 
+legacy_allowed() { # config
+  if [ "${INFRAGUARD_UNSAFE_LEGACY_COLLECTION:-}" = 1 ]; then
+    echo "WARNING: legacy collection runs outside the network guard" >&2
+    return 0
+  fi
+  skip "$1" "legacy collection is unisolated; use a pinned Kubernetes connection with audit, or explicitly set INFRAGUARD_UNSAFE_LEGACY_COLLECTION=1"
+  return 1
+}
+
 needs() { # config tool...
   local config="$1" tool
   shift
@@ -101,7 +110,7 @@ collect() { # config snapshot-name command...
 	}
 	if o.Host != "" {
 		b.WriteString(`
-if needs host.yaml python3 && allowed host.yaml &&
+if legacy_allowed host.yaml && needs host.yaml python3 && allowed host.yaml &&
   collect host.yaml host env INFRAGUARD_HOST=` + o.Host + ` bash collect/collect-snapshots.sh; then
   audit host.yaml
 fi
@@ -118,7 +127,7 @@ fi
 		b.WriteString(`
 kube_cluster() {
   local context="${INFRAGUARD_KUBE_CONTEXT:-}"
-  needs k8s.yaml kubectl python3 && allowed k8s.yaml || return 0
+  legacy_allowed k8s.yaml && needs k8s.yaml kubectl python3 && allowed k8s.yaml || return 0
   if [ -z "$context" ]; then
     context="$(kubectl config current-context 2>/dev/null)" || context=""
     if [ -z "$context" ]; then
@@ -141,7 +150,7 @@ kube_cluster
 	if o.Account != "" {
 		b.WriteString(`
 # The collector stops at once if the credentials belong to another account.
-if needs aws.yaml aws python3 && allowed aws.yaml && collect aws.yaml aws env INFRAGUARD_ACCOUNT=` + o.Account + ` bash collect/collect-aws.sh; then
+if legacy_allowed aws.yaml && needs aws.yaml aws python3 && allowed aws.yaml && collect aws.yaml aws env INFRAGUARD_ACCOUNT=` + o.Account + ` bash collect/collect-aws.sh; then
   audit aws.yaml
 fi
 `)

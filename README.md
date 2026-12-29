@@ -58,7 +58,7 @@ For when you have to show someone else what was assessed, with whose permission,
 - **A gap is not a pass.** Data that could not be read is reported as `UNKNOWN`.
 - **It leaves a record.** Each run keeps its reports and a log of what was authorized and done, and you can compare it with the last one. To [show a run was not altered](docs/guide/results.md#show-a-run-was-not-altered), keep an `anchor` receipt somewhere else.
 
-The record is not signed: it catches mistakes and partial edits, not a forger with access to your files. InfraGuard is also not a broad cloud posture scanner.
+The local record alone cannot detect a full rewrite. Sign and independently store an anchor to verify it against an enrolled key. InfraGuard is also not a broad cloud posture scanner.
 
 ## Install
 
@@ -68,15 +68,23 @@ curl -fsSL https://raw.githubusercontent.com/umairmd385/infraguard/main/scripts/
 
 Linux 5.6+ (`amd64` or `arm64`), with `ext4` for reports. No Go needed. On Windows use WSL2; on macOS use Docker. [Other ways to install, and uninstall](docs/guide/getting-started.md#1-install).
 
+For controlled deployments, set `INFRAGUARD_VERSION` to a release tag and
+`INFRAGUARD_SHA256` to the independently verified digest of the binary for your
+architecture. The installer rejects a mismatched binary. The default checksum
+file is downloaded alongside the binary and does not authenticate the publisher.
+Review and pin the installer itself before executing it in production.
+
 ## Quick start
 
-Look at your current cluster, with no configuration (needs `bash`, `python3` and `kubectl`):
+Check an explicitly authorized cluster, with no configuration (needs `bash`, `python3` and `kubectl`):
 
 ```bash
-infraguard scan k8s              # also: scan aws, scan host (Linux), scan k8s aws
+infraguard scan k8s --allow-live-collection --unsafe-legacy-collection --context production
+# AWS: infraguard scan aws --allow-live-collection --unsafe-legacy-collection --account 123456789012
+# Host: infraguard scan host --allow-live-collection --unsafe-legacy-collection --host "$(hostname)"
 ```
 
-It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). For `k8s` without `--context` it also asks `kubectl` for the current context, which `--show-script` does not print. `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan.
+It prints findings, most severe first, then what was not checked. It runs the built-in collector with your `kubectl` credentials, records no approval and keeps no file unless you give `--out DIR` (it works in a temporary directory that it removes). Legacy live scans require explicit targets and an unsafe compatibility acknowledgement. For recorded native Kubernetes collection, see [pinned collection](docs/guide/pinned-kubernetes.md). `diff`, `report` and `correlate` refuse saved files in a directory other users can write to (`chmod go-w` fixes it). `INFRAGUARD_AWS_REGIONS` narrows an AWS scan.
 
 For an audit with an approval and a record, create a workspace. This one checks the machine you are on:
 
@@ -126,9 +134,12 @@ flowchart TD
 
 ## Limitations
 
-InfraGuard is an early pre-release. It has had **no independent security review**, releases are not signed, and it has far fewer checks than large cloud posture tools. A clean report covers only what was checked. It is not a WAF, SIEM, EDR, exploit tool or auto-remediation engine. Full list: [docs/reference/LIMITATIONS.md](docs/reference/LIMITATIONS.md).
+InfraGuard is an early pre-release. It has had **no independent security review** and has far fewer checks than large cloud posture tools. The release workflow now requires publisher signing keys. Older releases may be unsigned. A clean report covers only what was checked. It is not a WAF, SIEM, EDR, exploit tool or auto-remediation engine. Full list: [docs/reference/LIMITATIONS.md](docs/reference/LIMITATIONS.md).
 
 ## Contributing and security
+
+See the [production readiness gates](docs/project/PRODUCTION-READINESS.md) for
+qualification, deployment and rollback guidance.
 
 Build and test: [docs/project/DEVELOPING.md](docs/project/DEVELOPING.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in public issues.
 

@@ -93,8 +93,9 @@ type Passive struct{ Providers []string }
 
 // Infra configures offline posture snapshot ingestion for M7–M9.
 type Infra struct {
-	SnapshotFile   string
-	MaxSnapshotAge time.Duration
+	SnapshotFile             string
+	KubernetesConnectionFile string
+	MaxSnapshotAge           time.Duration
 }
 
 // Authorization names a grant. Verification arrives at M1-B.
@@ -188,6 +189,13 @@ func Load(path string) (*Config, error) {
 			return nil, invalid("infra.snapshot_file", 0, err.Error())
 		}
 		c.Infra.SnapshotFile = resolved
+	}
+	if c.Infra.KubernetesConnectionFile != "" {
+		resolved, err := outputDirectory(path, c.Infra.KubernetesConnectionFile)
+		if err != nil {
+			return nil, invalid("infra.kubernetes_connection_file", 0, err.Error())
+		}
+		c.Infra.KubernetesConnectionFile = resolved
 	}
 	abs, err := safefile.Absolute(path)
 	if err != nil {
@@ -539,8 +547,15 @@ func (c *Config) settings(d *decoder, root object) {
 		c.Passive.Providers = providers
 	}
 
-	infra := root.child("infra", "snapshot_file", "max_snapshot_age")
+	infra := root.child("infra", "snapshot_file", "max_snapshot_age", "kubernetes_connection_file")
 	snap := infra.str("snapshot_file", "")
+	connection := infra.str("kubernetes_connection_file", "")
+	if connection != "" {
+		if c.Assessment.Activity != "kubernetes" || snap != "" || !isLocalFilePath(connection) {
+			d.fail("infra.kubernetes_connection_file", infra.m["kubernetes_connection_file"], "requires kubernetes activity, no snapshot_file, and a relative path")
+		}
+		c.Infra.KubernetesConnectionFile = connection
+	}
 	maxAge := infra.duration("max_snapshot_age", 0, 720*time.Hour)
 	isInfraActivity := c.Assessment.Activity == "cloud" || c.Assessment.Activity == "kubernetes" || c.Assessment.Activity == "host"
 	if snap != "" {

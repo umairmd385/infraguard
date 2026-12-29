@@ -24,3 +24,8 @@ Start with [Getting started](guide/getting-started.md).
 
 - [Architecture](design/ARCHITECTURE.md), [Authorization model](design/AUTHORIZATION-MODEL.md), [Threat model](design/THREAT-MODEL.md), [Safety contract](design/SAFETY-CONTRACT.md), [Decision records](design/ADR)
 - [Developing](project/DEVELOPING.md), [Changelog](../CHANGELOG.md)
+- [Production readiness](project/PRODUCTION-READINESS.md), [Transformation tracker](project/TRANSFORMATION-TRACKER.md)
+
+- [Pinned Kubernetes collection](guide/pinned-kubernetes.md), [Protected exports](guide/protected-exports.md)
+- [Security traceability](design/SECURITY-TRACEABILITY.md), [Independent review](project/SECURITY-REVIEW.md), [Durability protocol](project/DURABILITY-QUALIFICATION.md), [SARIF qualification](project/SARIF-QUALIFICATION.md)
+- [Kubernetes workload rules](design/WORKLOAD-RULES.md)

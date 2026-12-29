@@ -50,6 +50,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Setenv("TMPDIR", f.tmpdir)
 	f.o = Options{
+		KubeContext: "fixture", Target: "fixture-host", Account: "123456789012",
 		Environ: []string{"PATH=" + f.bin, "HOME=" + root, "KUBECONFIG=/dev/null",
 			"AWS_CONFIG_FILE=/dev/null", "AWS_SHARED_CREDENTIALS_FILE=/dev/null", "AWS_EC2_METADATA_DISABLED=true"},
 		Dir:    work,
@@ -150,6 +151,7 @@ case "$1 $2" in
 *) echo '{}' ;;
 esac
 `)
+	f.o.Account = "123456789012"
 	f.o.Environ = append(f.o.Environ, "INFRAGUARD_AWS_REGIONS=eu-west-1", "INFRAGUARD_ACCOUNT=000000000000")
 	s, err := infra.ParseAWSSnapshot(f.snapshot(scan.AWS))
 	if err != nil {
@@ -168,7 +170,7 @@ func TestHostCollectorGetsItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write("bin/python3", `#!/bin/sh
-printf '%s' "$INFRAGUARD_HOST" >"$2"
+	printf '%s' "$INFRAGUARD_HOST" >"$3"
 `)
 	f.o.Target = "box1"
 	f.o.Environ = append(f.o.Environ, "INFRAGUARD_HOST=other")
@@ -198,15 +200,19 @@ func TestEnvironmentIsFiltered(t *testing.T) {
 		"BASH_FUNC_python3%%=() { : >" + marker + "; }",
 		"__BASH_FUNC<python3>()=() { : >" + marker + "; }",
 		"PYTHONPATH=" + f.o.Dir, "PYTHONHOME=/nonexistent", "PYTHONSTARTUP=" + startup,
+		"LD_PRELOAD=/nonexistent", "DYLD_INSERT_LIBRARIES=/nonexistent",
 		"INFRAGUARD_HOST_ROOT=/nonexistent", "INFRAGUARD_ACCOUNT=1", "INFRAGUARD_API_KEY=k",
-		"INFRAGUARD_KUBE_CONTEXT=planted", "INFRAGUARD_CLUSTER=planted",
 	}
 	f.o.Environ = append(f.o.Environ, removed...)
+	f.o.Environ = append(f.o.Environ, "INFRAGUARD_KUBE_CONTEXT=planted", "INFRAGUARD_CLUSTER=planted")
 	f.o.Environ = append(f.o.Environ, "INFRAGUARD_AWS_REGIONS=eu-west-1", "KEPT=yes")
 	t.Setenv("INFRAGUARD_TEST_INHERITED", "1")
 	f.snapshot(scan.K8s)
 	f.noMarker()
 	env := f.childEnv()
+	if env["INFRAGUARD_KUBE_CONTEXT"] != f.o.KubeContext || env["INFRAGUARD_CLUSTER"] != f.o.Target {
+		t.Error("ambient target overrides reached the collector")
+	}
 	for _, kv := range removed {
 		name, value, _ := strings.Cut(kv, "=")
 		if got, ok := env[name]; ok && (got == value || name != "SHELLOPTS" && name != "BASHOPTS") {
@@ -224,6 +230,14 @@ func TestEnvironmentIsFiltered(t *testing.T) {
 func TestEmptyEnvironIsNotInherited(t *testing.T) {
 	if env := environ(Options{}); env == nil || len(env) != 0 {
 		t.Errorf("%#v: a nil Env would inherit everything", env)
+	}
+}
+
+func TestSnapshotRequiresExplicitTargets(t *testing.T) {
+	for _, k := range []scan.Kind{scan.K8s, scan.AWS, scan.Host} {
+		if _, err := Snapshot(context.Background(), k, Options{}); !errors.Is(err, ErrFailed) {
+			t.Errorf("%s: expected refusal, got %v", k, err)
+		}
 	}
 }
 

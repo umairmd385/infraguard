@@ -33,6 +33,9 @@ grants:
     reference: "TICKET-123"
     document: ./approvals/TICKET-123.pdf
     document_sha256: "<hex>"
+    # Optional for Kubernetes native collection only
+    # connection_sha256: "<binding file SHA-256>"
+    # connection_isolation: application_only
     provider_terms_acknowledged: true
     revoked: false
 ```

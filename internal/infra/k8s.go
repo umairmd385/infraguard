@@ -85,9 +85,9 @@ func ParseK8sSnapshot(raw []byte) (K8sSnapshot, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return K8sSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
-	s.unproven = unprovenSections(raw, k8sRequired)
-	s.noReplicas = unprovenSections(raw, map[string]string{"workloads": "replicas"})["workloads"]
 	s.src = newSource(raw, s.Metadata)
+	s.unproven = unprovenSections(s.src.doc, k8sRequired)
+	s.noReplicas = unprovenSections(s.src.doc, map[string]string{"workloads": "replicas"})["workloads"]
 	return s, nil
 }
 
@@ -178,7 +178,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 			if w.Replicas > 1 {
 				label = fmt.Sprintf("%s (x%d pods)", ref, w.Replicas)
 			}
-			if w.Privileged {
+			if w.Privileged && workloadRuleState(&snap, i, "k8s-privileged-pod", w.Privileged) == findings.Fail {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-privileged-pod:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "critical", Confidence: "high",
@@ -191,7 +191,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if w.HostNamespace {
+			if w.HostNamespace && workloadRuleState(&snap, i, "k8s-host-namespace-shared", w.HostNamespace) == findings.Fail {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-host-namespace-shared:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
@@ -204,7 +204,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if !w.RunAsNonRoot {
+			if !w.RunAsNonRoot && workloadRuleState(&snap, i, "k8s-root-container", w.RunAsNonRoot) == findings.Warning {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-root-container:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "medium",
@@ -217,7 +217,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if w.HostPathMounts {
+			if w.HostPathMounts && workloadRuleState(&snap, i, "k8s-hostpath-mount", w.HostPathMounts) == findings.Fail {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-hostpath-mount:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",
@@ -234,7 +234,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if w.AutomountSAToken {
+			if w.AutomountSAToken && workloadRuleState(&snap, i, "k8s-sa-token-mounted", w.AutomountSAToken) == findings.Warning {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-sa-token-mounted:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "medium", Confidence: "high",
@@ -247,7 +247,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if w.WritableRootFS {
+			if w.WritableRootFS && workloadRuleState(&snap, i, "k8s-writable-rootfs", w.WritableRootFS) == findings.Warning {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-writable-rootfs:" + ref, Asset: asset,
 					State: findings.Warning, Severity: "low", Confidence: "high",
@@ -260,7 +260,7 @@ func EvaluateK8s(cluster string, modules []string, snap K8sSnapshot) ([]findings
 					mf = append(mf, f)
 				}
 			}
-			if w.ExposedAIPort {
+			if w.ExposedAIPort && workloadRuleState(&snap, i, "k8s-exposed-ai-service", w.ExposedAIPort) == findings.Fail {
 				if f, err := findings.New(findings.Input{
 					CheckID: "k8s.workloads", CheckVersion: "1", Key: "k8s-exposed-ai-service:" + ref, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",

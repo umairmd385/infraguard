@@ -103,6 +103,21 @@ class InstallDownload(Install):
         self.sums("0" * 64 + "  " + ASSET)
         self.assert_refused_leaving_old_binary()
 
+    def test_independent_pin_does_not_trust_the_release_manifest(self):
+        self.sums("0" * 64 + "  " + ASSET)
+        self.env["INFRAGUARD_SHA256"] = hashlib.sha256(FAKE).hexdigest()
+        got = self.install()
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual((self.bindir / "infraguard").read_bytes(), FAKE)
+
+    def test_independent_pin_rejects_mismatch_and_invalid_format(self):
+        for pin in ("0" * 64, "invalid"):
+            with self.subTest(pin=pin):
+                self.env["INFRAGUARD_SHA256"] = pin
+                got = self.install()
+                self.assertNotEqual(got.returncode, 0)
+                self.assertFalse((self.bindir / "infraguard").exists())
+
     def test_refuses_an_unlisted_binary(self):
         self.sums(hashlib.sha256(FAKE).hexdigest() + "  something-else")
         self.assert_refused_leaving_old_binary()

@@ -2,6 +2,8 @@ package report
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"io"
@@ -54,13 +56,46 @@ type groupView struct {
 }
 
 type view struct {
-	Notices      []string
-	Report       findings.Report
-	Groups       []groupView
-	Accepted     []findingView
-	HasGapBanner bool
-	GapSummary   string
+	Notices        []string
+	Report         findings.Report
+	Groups         []groupView
+	Accepted       []findingView
+	HasGapBanner   bool
+	GapSummary     string
+	SeverityCounts []severityCount
+	ScriptHash     string
 }
+
+type severityCount struct {
+	Name  string
+	Count int
+}
+
+// The fixed script only filters already escaped DOM text. It never interprets
+// report values as markup or sends data anywhere.
+const reportFilterScript = `
+const search = document.getElementById("finding-search");
+const resource = document.getElementById("resource-search");
+const severity = document.getElementById("severity-filter");
+function filterFindings() {
+  const query = search.value.toLowerCase();
+  const asset = resource.value.toLowerCase();
+  let count = 0;
+  document.querySelectorAll("[data-finding]").forEach(function(row) {
+    const match = (!severity.value || row.dataset.severity === severity.value) &&
+      row.textContent.toLowerCase().includes(query) &&
+      row.dataset.asset.toLowerCase().includes(asset);
+    row.hidden = !match;
+    if (match) count++;
+  });
+  document.querySelectorAll("[data-group]").forEach(function(group) {
+    group.hidden = !Array.from(group.querySelectorAll("[data-finding]")).some(function(row) { return !row.hidden; });
+  });
+  document.getElementById("filter-count").textContent = count + " matching findings";
+}
+[search, resource, severity].forEach(function(input) { input.addEventListener("input", filterFindings); });
+filterFindings();
+`
 
 func evidenceRows(f findings.Finding) []evidenceRow {
 	er := make([]evidenceRow, len(f.Evidence))
@@ -107,12 +142,23 @@ func buildView(rep findings.Report) view {
 			gap = append(gap, fmt.Sprintf("omitted %s %s=%d", o.CheckID, o.Severity, o.Count))
 		}
 	}
+	counts := map[string]int{}
+	for _, f := range rep.Findings {
+		counts[f.Severity]++
+	}
+	var severityCounts []severityCount
+	for _, severity := range []string{"critical", "high", "medium", "low", "info"} {
+		severityCounts = append(severityCounts, severityCount{severity, counts[severity]})
+	}
+	sum := sha256.Sum256([]byte(reportFilterScript))
 	return view{
-		Report:       rep,
-		Groups:       gv,
-		Accepted:     av,
-		HasGapBanner: len(gap) > 0,
-		GapSummary:   strings.Join(gap, " | "),
+		Report:         rep,
+		Groups:         gv,
+		Accepted:       av,
+		HasGapBanner:   len(gap) > 0,
+		GapSummary:     strings.Join(gap, " | "),
+		SeverityCounts: severityCounts,
+		ScriptHash:     base64.StdEncoding.EncodeToString(sum[:]),
 	}
 }
 
@@ -150,7 +196,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{.ScriptHash}}'; style-src 'unsafe-inline'; img-src 'none'; form-action 'none'; base-uri 'none'">
 <title>InfraGuard Report — {{.Report.RunID}}</title>
 <style>
   :root { color-scheme: light dark; --bg: #0f172a; --card: #1e293b; --fg: #e2e8f0; --muted: #94a3b8; --border: #334155; }
@@ -166,6 +212,8 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   code, pre { font-family: ui-monospace, monospace; font-size: 0.85rem; }
   .muted { color: var(--muted); font-size: 0.88rem; }
   .impact { white-space: pre-line; }
+  [hidden] { display: none !important; }
+  input, select { font: inherit; max-width: 100%; }
 </style>
 </head>
 <body>
@@ -177,6 +225,23 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   {{if not .Report.QuickScan}}<p class="muted">Trust Store: {{.Report.TrustStore}} (<code>{{.Report.TrustStoreSHA256}}</code>)</p>{{end}}
 </header>
 
+<section class="card">
+  <h2>Executive summary</h2>
+  <p>{{len .Report.Findings}} findings recorded. {{range .SeverityCounts}}<span class="badge sev-{{.Name}}">{{.Name}} {{.Count}}</span> {{end}}</p>
+  <p>Coverage {{.Report.Coverage.Status}} · {{.Report.Coverage.Conclusive}} of {{.Report.Coverage.Applicable}} applicable checks conclusive.</p>
+  <p class="muted">Report integrity depends on the source verification. Use the report verification and diff commands to verify the run and compare history.</p>
+</section>
+
+<section class="card" aria-label="Finding filters">
+  <h2>Filter findings</h2>
+  <p><label>Search <input id="finding-search" type="search"></label>
+  <label>Resource <input id="resource-search" type="search"></label>
+  <label>Severity <select id="severity-filter"><option value="">All</option>
+  {{range .SeverityCounts}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select></label></p>
+  <p id="filter-count" role="status" aria-live="polite"></p>
+  <noscript>Filtering requires the report's local script. All findings are shown.</noscript>
+</section>
+
 {{if .HasGapBanner}}
 <section class="card warn">
   <strong>Coverage Notice:</strong> Assessment is partial or scoped (<code>{{.GapSummary}}</code>). Unassessed or incomplete checks are unverified, never safe.
@@ -187,13 +252,13 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   <h2>Correlated Remediation Playbooks</h2>
   {{if not .Groups}}<p class="muted">{{if .Accepted}}No open findings; accepted findings are listed below.{{else}}No findings recorded in this report.{{end}}</p>{{end}}
   {{range .Groups}}
-  <article class="card">
+  <article class="card" data-group>
     <h3>[{{.AssetKind}}] {{.Asset}} <span class="badge sev-{{.HighestSev}}">{{.HighestSev}}</span></h3>
     {{if .ResolvedIPs}}<p class="muted">Resolved IPs: {{join .ResolvedIPs ", "}}</p>{{end}}
     {{if .Notes}}<ul>{{range .Notes}}<li><strong>Dependency:</strong> {{.}}</li>{{end}}</ul>{{end}}
     {{if .VerifyCmds}}<p class="muted">Safe verification hints: {{range .VerifyCmds}}<code>{{.}}</code> {{end}}</p>{{end}}
     {{range .StepViews}}
-    <div style="margin-top:0.75rem; padding-top:0.65rem; border-top:1px solid var(--border);">
+    <div data-finding data-severity="{{.F.Severity}}" data-asset="{{.F.Asset.Name}}" style="margin-top:0.75rem; padding-top:0.65rem; border-top:1px solid var(--border);">
       <p><strong>Step {{.Order}}:</strong> <span class="badge sev-{{.F.Severity}}">{{.F.Severity}}</span> <strong>{{.F.Title}}</strong> <span class="muted">({{.F.CheckID}} / {{.F.ID}} / confidence {{.F.Confidence}})</span>{{if .Note}} &mdash; <em>{{.Note}}</em>{{end}}</p>
       {{template "body" .}}
     </div>
@@ -210,7 +275,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   <h2>Accepted ({{len .Accepted}})</h2>
   <p class="muted">Covered by a finding exception. Still present; not part of the remediation order.</p>
   {{range .Accepted}}
-  <article class="card">
+  <article class="card" data-finding data-severity="{{.F.Severity}}" data-asset="{{.F.Asset.Name}}">
     <p><span class="badge sev-{{.F.Severity}}">{{.F.Severity}}</span> <strong>{{.F.Title}}</strong> [{{.F.Asset.Kind}}] <code>{{.F.Asset.Name}}</code></p>
     <p class="muted">{{.F.CheckID}} / {{.F.ID}} / key <code>{{.F.Key}}</code> / confidence {{.F.Confidence}}</p>
     <p>Exception <code>{{.F.Acceptance.ExceptionID}}</code> &middot; approved by {{.F.Acceptance.ApprovedBy}} &middot; reference {{.F.Acceptance.Reference}} &middot; not after {{.F.Acceptance.NotAfter}}</p>
@@ -247,6 +312,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
   </table>
 </section>
 {{end}}
+<script>` + reportFilterScript + `</script>
 </body>
 </html>
 `))

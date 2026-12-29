@@ -1,0 +1,9 @@
+[
+  {"id":"k8s-privileged-pod","unsafe":true,"result":"FAIL"},
+  {"id":"k8s-host-namespace-shared","unsafe":true,"result":"FAIL"},
+  {"id":"k8s-root-container","unsafe":false,"result":"WARNING"},
+  {"id":"k8s-hostpath-mount","unsafe":true,"result":"FAIL"},
+  {"id":"k8s-sa-token-mounted","unsafe":true,"result":"WARNING"},
+  {"id":"k8s-writable-rootfs","unsafe":true,"result":"WARNING"},
+  {"id":"k8s-exposed-ai-service","unsafe":true,"result":"FAIL"}
+]

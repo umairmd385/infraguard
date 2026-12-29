@@ -51,16 +51,34 @@ func snapshots(m map[scan.Kind]string) func(context.Context, scan.Kind, collect.
 	}
 }
 
+// runAuthorizedScan makes the operator's acknowledgement and target selection
+// explicit in tests that exercise live collection with fake collectors.
+func runAuthorizedScan(e Env, args ...string) (int, string, string) {
+	args = append(args, "--allow-live-collection", "--unsafe-legacy-collection")
+	if slices.Contains(args, "k8s") && !slices.Contains(args, "--context") {
+		args = append(args, "--context", "prod")
+	}
+	if slices.Contains(args, "aws") {
+		args = append(args, "--account", "123456789012")
+	}
+	if slices.Contains(args, "host") {
+		args = append(args, "--host", "Node-1")
+	}
+	code, out, err := run(e, args...)
+	err = strings.TrimPrefix(err, "WARNING: legacy collection uses local tools and credentials outside the network guard; no approval is recorded\n")
+	return code, out, err
+}
+
 func TestScanLiveShowsAndPassesTheContext(t *testing.T) {
-	const raw = "arn:aws:eks:r:123456789012:cluster/Prod\x1b[31m"
+	const raw = "prod"
 	got := map[scan.Kind]collect.Options{}
 	e := liveEnv(t, func(_ context.Context, k scan.Kind, o collect.Options) ([]byte, error) {
 		got[k] = o
 		return []byte(`{}`), nil
 	})
-	_, out, errs := run(e, "scan", "k8s", "host")
+	_, out, errs := runAuthorizedScan(e, "scan", "k8s", "host")
 	for _, want := range []string{
-		"Reading: kubernetes context arn:aws:eks:r:123456789012:cluster/Prod [31m\n",
+		"Reading: kubernetes context prod\n",
 		"Reading: host Node-1\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -79,12 +97,12 @@ func TestScanLiveShowsAndPassesTheContext(t *testing.T) {
 		t.Fatal("asked for the current context although one was named")
 		return "", nil
 	}
-	_, out, _ = run(e, "scan", "k8s", "--context", "team/Dev")
+	_, out, _ = runAuthorizedScan(e, "scan", "k8s", "--context", "team/Dev")
 	if o := got[scan.K8s]; o.KubeContext != "team/Dev" || o.Target != "dev" || !strings.Contains(out, "Reading: kubernetes context team/Dev\n") {
 		t.Errorf("--context: %+v %s", o, out)
 	}
-	_, out, _ = run(e, "scan", "aws")
-	if !strings.Contains(out, "Reading: the AWS account of your current credentials\n") || got[scan.AWS].Target != "" {
+	_, out, _ = runAuthorizedScan(e, "scan", "aws")
+	if !strings.Contains(out, "Reading: AWS account 123456789012\n") || got[scan.AWS].Account != "123456789012" {
 		t.Errorf("aws: %+v %s", got[scan.AWS], out)
 	}
 }
@@ -94,7 +112,7 @@ func TestScanCollectorWarningsAreCleaned(t *testing.T) {
 		io.WriteString(o.Stderr, "WARNING: pods \x1b[2J not read\n")
 		return []byte(`{}`), nil
 	})
-	_, _, errs := run(e, "scan", "host")
+	_, _, errs := runAuthorizedScan(e, "scan", "host")
 	if errs != "WARNING: pods  [2J not read\n" {
 		t.Fatalf("stderr %q", errs)
 	}
@@ -102,7 +120,7 @@ func TestScanCollectorWarningsAreCleaned(t *testing.T) {
 
 func TestScanTwoKindsShowsAttackPaths(t *testing.T) {
 	e := liveEnv(t, snapshots(map[scan.Kind]string{scan.K8s: liveK8s, scan.AWS: liveAWS}))
-	_, out, errs := run(e, "scan", "k8s", "aws")
+	_, out, errs := runAuthorizedScan(e, "scan", "k8s", "aws")
 	for _, want := range []string{
 		"Attack paths across k8s, aws: ",
 		"Kubernetes Workload Runs With an Administrator IAM Role",
@@ -116,14 +134,14 @@ func TestScanTwoKindsShowsAttackPaths(t *testing.T) {
 	if n := strings.Count(out, "Quick scan: no approval recorded"); n != 1 {
 		t.Errorf("notice %d times", n)
 	}
-	if _, out, _ := run(e, "scan", "aws"); strings.Contains(out, "Attack paths") {
+	if _, out, _ := runAuthorizedScan(e, "scan", "aws"); strings.Contains(out, "Attack paths") {
 		t.Errorf("one kind: %s", out)
 	}
 }
 
 func TestScanAKindThatFailsIsNotChecked(t *testing.T) {
 	e := liveEnv(t, snapshots(map[scan.Kind]string{scan.AWS: liveAWS}))
-	code, out, errs := run(e, "scan", "k8s", "aws")
+	code, out, errs := runAuthorizedScan(e, "scan", "k8s", "aws")
 	if code != ExitUnmet {
 		t.Fatalf("exit %d: %s %s", code, out, errs)
 	}
@@ -142,21 +160,23 @@ func TestScanAKindThatFailsIsNotChecked(t *testing.T) {
 
 	// Findings still fail the scan.
 	e = liveEnv(t, snapshots(map[scan.Kind]string{scan.Host: scanHost}))
-	if code, out, errs := run(e, "scan", "k8s", "host"); code != engine.ExitFindings {
+	if code, out, errs := runAuthorizedScan(e, "scan", "k8s", "host"); code != engine.ExitFindings {
 		t.Errorf("exit %d: %s %s", code, out, errs)
 	}
 	// So does a context that cannot be read, or a snapshot that is refused.
-	e = liveEnv(t, snapshots(map[scan.Kind]string{scan.AWS: `{}`}))
-	e.KubeContext = func(context.Context, collect.Options) (string, error) {
-		return "", fmt.Errorf("%w: kubectl is not on PATH", collect.ErrMissingTool)
-	}
-	code, out, errs = run(e, "scan", "k8s", "aws")
+	e = liveEnv(t, func(_ context.Context, k scan.Kind, _ collect.Options) ([]byte, error) {
+		if k == scan.K8s {
+			return nil, fmt.Errorf("%w: kubectl is not on PATH", collect.ErrMissingTool)
+		}
+		return []byte(`{}`), nil
+	})
+	code, out, errs = runAuthorizedScan(e, "scan", "k8s", "aws")
 	for _, want := range []string{"NOT CHECKED  k8s: not collected: collect: required program not found", "NOT CHECKED  aws: not judged: scan: snapshot names no"} {
 		if code != ExitUnmet || !strings.Contains(out, want) {
 			t.Errorf("exit %d, missing %q: %s %s", code, want, out, errs)
 		}
 	}
-	if strings.Contains(out, "Quick scan") || strings.Contains(out, "Reading: kubernetes") {
+	if strings.Contains(out, "Scanned: k8s") || strings.Contains(out, "Scanned: aws") {
 		t.Errorf("nothing was read: %s", out)
 	}
 }
@@ -175,7 +195,7 @@ func TestScanSignalsStopCollectionWithoutExiting(t *testing.T) {
 	e.ScanSignals = func() (<-chan os.Signal, func()) { return signals, func() { stopped = true } }
 	e.Signals = func() (<-chan os.Signal, func()) { t.Error("audit's signals were used"); return nil, func() {} }
 	e.Exit = func(int) { t.Error("exit skips the collector's cleanup") }
-	code, out, errs := run(e, "scan", "host", "aws")
+	code, out, errs := runAuthorizedScan(e, "scan", "host", "aws")
 	if code != ExitUnmet || !stopped || !slices.Equal(kinds, []scan.Kind{scan.Host}) {
 		t.Fatalf("exit %d stopped %v kinds %v: %s %s", code, stopped, kinds, out, errs)
 	}
@@ -282,7 +302,7 @@ func TestScanSaysWhatRegionsWereLeftOut(t *testing.T) {
 	}
 
 	e := liveEnv(t, snapshots(map[scan.Kind]string{scan.AWS: narrowed, scan.Host: host}))
-	_, out, errs = run(e, "scan", "host", "aws")
+	_, out, errs = runAuthorizedScan(e, "scan", "host", "aws")
 	for _, w := range append(want, "no findings · 0 areas not checked\n", "a missing chain is not an absent risk") {
 		if !strings.Contains(out, w) {
 			t.Errorf("two kinds, missing %q in %s %s", w, out, errs)
@@ -294,7 +314,7 @@ func TestScanSaysTheTimeLimitStoppedACollection(t *testing.T) {
 	e := liveEnv(t, func(context.Context, scan.Kind, collect.Options) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", collect.ErrFailed, context.DeadlineExceeded)
 	})
-	code, out, errs := run(e, "scan", "k8s", "aws")
+	code, out, errs := runAuthorizedScan(e, "scan", "k8s", "aws")
 	for _, want := range []string{
 		"NOT CHECKED  k8s: not collected: collect: collection failed: stopped after 10 minutes\n",
 		"NOT CHECKED  aws: not collected: collect: collection failed: stopped after 10 minutes; INFRAGUARD_AWS_REGIONS narrows the regions read\n",

@@ -221,3 +221,32 @@ func TestPublicGrantRangesAreJudgedWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionIsolationRequiresPinnedKubernetesGrant(t *testing.T) {
+	k8s := `version: 1
+grants:
+  - id: G-K8S
+    activity: kubernetes
+    network: cluster
+    assets: [prod]
+    activities: [k8s-readonly-audit]
+    not_before: "2026-12-01T00:00:00Z"
+    not_after: "2026-12-31T00:00:00Z"
+    approved_by: reviewer
+    reference: CHG-1
+    document: approval.txt
+    document_sha256: ` + digest + "\n"
+	pinned := k8s + "    connection_sha256: " + digest + "\n"
+	if _, err := ParseGrants([]byte(pinned + "    connection_isolation: application_only\n")); err != nil {
+		t.Fatal(err)
+	}
+	for name, doc := range map[string]string{
+		"no pin":           k8s + "    connection_isolation: application_only\n",
+		"unsupported mode": pinned + "    connection_isolation: enforced\n",
+		"wrong activity":   privateGrant + "    connection_sha256: " + digest + "\n",
+	} {
+		if _, err := ParseGrants([]byte(doc)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

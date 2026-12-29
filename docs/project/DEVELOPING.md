@@ -30,4 +30,4 @@ Review artifacts and evidence belong in `evidence/` of a working copy that is no
 
 ## Releases
 
-`scripts/release/package-release.sh` builds static `linux/amd64` and `linux/arm64` binaries, inspects them and writes `infraguard.cdx.json` and `SHA256SUMS`. Pushing a `v*` tag runs `.github/workflows/release.yml`, which publishes them as a pre-release.
+`scripts/release/package-release.sh` builds static `linux/amd64` and `linux/arm64` binaries, inspects them and writes `infraguard.cdx.json` and `SHA256SUMS`. The release workflow requires qualification of the tagged commit and a matching release key pair. It signs and verifies the artifacts and runner-generated build metadata before publishing a pre-release. See [Production readiness](PRODUCTION-READINESS.md) for key setup and open gates.

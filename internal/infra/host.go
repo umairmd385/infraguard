@@ -52,8 +52,8 @@ func ParseHostSnapshot(raw []byte) (HostSnapshot, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return HostSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
-	s.unproven = unprovenSections(raw, hostRequired)
 	s.src = newSource(raw, s.Metadata)
+	s.unproven = unprovenSections(s.src.doc, hostRequired)
 	return s, nil
 }
 

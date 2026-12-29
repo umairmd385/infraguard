@@ -27,7 +27,7 @@ trusted only to the extent ADR-0010 states.
 | T13 | Audit or report tampering | Hash chain; external copy made with `anchor` | Rewrite by writer without an external copy |
 | T14 | Production disruption | S07, S08 | Fragile services; parallel runs |
 | T15 | Config tricks | S13 | |
-| T16 | Compromised Go dependency or release | Few deps, `govulncheck`; release signing not yet in use | Upstream compromise |
+| T16 | Compromised Go dependency or release | Few deps, `govulncheck`, publisher signatures required by the release workflow | Upstream compromise, stolen signing key or untrusted key enrollment |
 | T17 | Privilege abuse | Unprivileged | Sandbox helper if chosen |
 | T18 | Malicious repository | Offline sandbox; containment | Parser flaws |
 | T19 | False assurance | S20, ADR-0008 | Readers ignore coverage |
@@ -55,3 +55,19 @@ trusted only to the extent ADR-0010 states.
 | T35 | Report schema downgrade | B5 | Version checks | report, diff | N35 | Hand-edited reports | M1-E, M6 |
 
 T21/T22 and T24/T32 are related but kept separate because their tests differ.
+
+## Live collection and release trust
+
+Live `scan` invokes trusted local tools with the operator's credentials. Its
+explicit target and acknowledgement reduce accidental targeting. Kubernetes
+credential plugins and changes to local configuration can still redirect traffic
+or execute code. Collector traffic is outside `netguard`, and a target name does
+not prove authorization. Use offline snapshots or the recorded `audit` path when
+those boundaries are required. See [ADR-0016](ADR/0016-explicit-live-scan-targets.md).
+
+Release signatures authenticate artifact bytes and names against an independently
+enrolled key. A compromised runner or signing key can produce valid signatures
+for malicious artifacts. Protect workflow changes, release tags and key access.
+Runner-generated provenance is not independent evidence of a clean build.
+
+Native Kubernetes collection uses the grant-pinned transport in [ADR-0017](ADR/0017-pinned-kubernetes-collection.md). Its restrictions are application-enforced. A compromised process or overprivileged token remains a risk.

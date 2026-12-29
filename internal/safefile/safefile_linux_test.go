@@ -40,6 +40,20 @@ func TestReadRegularFile(t *testing.T) {
 	}
 }
 
+func TestReadSecretRequiresPrivatePermissions(t *testing.T) {
+	d := tempDir(t)
+	for _, mode := range []os.FileMode{0o600, 0o400, 0o640, 0o604, 0o644} {
+		p := write(t, filepath.Join(d, "key"), "secret", mode)
+		_, err := ReadSecret(p, 100)
+		if mode&0o077 == 0 && err != nil {
+			t.Errorf("mode %o: %v", mode, err)
+		}
+		if mode&0o077 != 0 && !errors.Is(err, ErrSecretPermissions) {
+			t.Errorf("mode %o: expected permission error, got %v", mode, err)
+		}
+	}
+}
+
 // A descriptor from OpenDir stays bound to the directory instance it
 // verified, not to the path: replacing the path afterward (a classic TOCTOU
 // move) must not redirect a later ReadAt through it. Two independent Read

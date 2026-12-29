@@ -637,7 +637,11 @@ class Collectors(unittest.TestCase):
         self.assertFalse(protected(pab(*keys[:2])))
         self.assertFalse(protected())
         self.assertTrue(protected(bucket=pab(*keys)))
-        self.assertFalse(protected(pab(*keys), FAKE_DENY="account-public-access-block"))
+        s = self.collect("collect-aws.sh", FAKE_DENY="account-public-access-block",
+                         FAKE_OUT=json.dumps({"get-public-access-block": pab(*keys[:2])}))
+        self.assertEqual(s["s3_buckets"], [{"name": "b1", "public_policy": False}])
+        self.assertIn("s3_buckets", s["metadata"]["incomplete"])
+        self.assertTrue(protected(bucket=pab(*keys), FAKE_DENY="account-public-access-block"))
 
     def test_k8s_finished_pods_are_not_counted(self):
         def pod(name, phase, sa):

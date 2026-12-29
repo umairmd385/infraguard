@@ -8,7 +8,7 @@ out="${1:-aws-snapshot.json}"
 region="${AWS_REGION:-${AWS_DEFAULT_REGION:-ap-southeast-2}}"
 umask 077
 
-python3 - "$out" "$region" <<'PY'
+python3 -I - "$out" "$region" <<'PY'
 import datetime, fnmatch, json, os, re, subprocess, sys
 
 out_path, region = sys.argv[1], sys.argv[2]
@@ -204,11 +204,13 @@ except RuntimeError as exc:
     incomplete.add("s3_buckets")
 # The account's Public Access Block applies to every bucket, setting by setting.
 account_pab = {}
+account_pab_read = True
 try:
     account_pab = aws_json(["s3control", "get-public-access-block", "--account-id", account, "--region", region]).get("PublicAccessBlockConfiguration") or {}
 except RuntimeError as exc:
     if not missing_config(exc, "NoSuchPublicAccessBlockConfiguration"):
-        sys.stderr.write(f"WARNING: account Public Access Block not read, judging buckets on their own settings: {exc}\n")
+        account_pab_read = False
+        sys.stderr.write(f"WARNING: account Public Access Block not read: {exc}\n")
 
 for b in buckets:
     bname = b["Name"]
@@ -231,7 +233,13 @@ for b in buckets:
         incomplete.add("s3_buckets")
         continue
     pab_ok = all(cfg.get(k) is True or account_pab.get(k) is True for k in ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"))
-    s3_buckets.append({"name": bname, "public_access_block": pab_ok, "public_policy": bool(status.get("IsPublic", False))})
+    # A missing account-level read cannot establish that a bucket lacks a
+    # setting. Keep buckets proven protected locally, and mark the rest unknown.
+    if not pab_ok and not account_pab_read:
+        incomplete.add("s3_buckets")
+        s3_buckets.append({"name": bname, "public_policy": bool(status.get("IsPublic", False))})
+    else:
+        s3_buckets.append({"name": bname, "public_access_block": pab_ok, "public_policy": bool(status.get("IsPublic", False))})
 
 # Every enabled region, unless INFRAGUARD_AWS_REGIONS narrows it on purpose.
 # What a narrowed run leaves out is recorded, so that it can be said.

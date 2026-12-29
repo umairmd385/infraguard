@@ -13,13 +13,14 @@ import (
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/infra"
+	"github.com/umairmd385/infraguard/internal/kubecollect"
 	"github.com/umairmd385/infraguard/internal/netguard"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
 func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) (results engine.Results) {
-	if settings.Infra.SnapshotFile == "" {
+	if settings.Infra.SnapshotFile == "" && settings.Infra.KubernetesConnectionFile == "" {
 		return markAllInfra(plan, findings.Skipped, "connector_unavailable", false)
 	}
 
@@ -37,8 +38,27 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 		return markAllInfra(plan, findings.Error, "policy_violation", true)
 	}
 
-	raw, err := safefile.Read(settings.Infra.SnapshotFile, infra.MaxSnapshot)
+	var raw []byte
+	var err error
+	if settings.Infra.KubernetesConnectionFile != "" {
+		if len(run.Clusters()) != 1 {
+			return markAllInfra(plan, findings.Error, "collection_scope_invalid", false)
+		}
+		target := run.Clusters()[0]
+		collectionCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(guard.CollectionContext(), cancel)
+		defer stop()
+		defer cancel()
+		raw, err = kubecollect.Collect(collectionCtx, run, target, func(operation, decision string) error {
+			return guard.RecordCollection(target, operation, decision)
+		})
+	} else {
+		raw, err = safefile.Read(settings.Infra.SnapshotFile, infra.MaxSnapshot)
+	}
 	if err != nil {
+		if settings.Infra.KubernetesConnectionFile != "" {
+			return markAllInfra(plan, findings.Error, "collection_failed", false)
+		}
 		return markAllInfra(plan, findings.Error, "snapshot_unreadable", false)
 	}
 
@@ -91,6 +111,14 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 	// Added once everything is found: what the limits keep is chosen from the
 	// whole run.
 	var found []findings.Finding
+	// A module can produce several planned checks. Evaluate it once per target
+	// and reuse its results instead of rebuilding all findings for every check.
+	type moduleKey struct{ target, module string }
+	type moduleResult struct {
+		checks   []findings.Check
+		findings map[string][]findings.Finding
+	}
+	modules := map[moduleKey]moduleResult{}
 	isolation, ctx := engine.NewIsolation(ctx)
 	defer isolation.Close()
 	for i, pc := range plan {
@@ -111,17 +139,25 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			held.Defer(func() { guard.Release(h) })
 			held.Unfinished = h.Unfinished
 			inCheck(pc.ID)
-			var modChecks []findings.Check
-			var modFinds []findings.Finding
-			switch run.Activity() {
-			case "cloud":
-				modChecks, modFinds = infra.EvaluateAWS(pc.Target, []string{pc.Module}, awsSnap)
-			case "kubernetes":
-				modChecks, modFinds = infra.EvaluateK8s(pc.Target, []string{pc.Module}, k8sSnap)
-			case "host":
-				modChecks, modFinds = infra.EvaluateHost(pc.Target, []string{pc.Module}, hostSnap)
+			key := moduleKey{pc.Target, pc.Module}
+			mod, ok := modules[key]
+			if !ok {
+				var all []findings.Finding
+				switch run.Activity() {
+				case "cloud":
+					mod.checks, all = infra.EvaluateAWS(pc.Target, []string{pc.Module}, awsSnap)
+				case "kubernetes":
+					mod.checks, all = infra.EvaluateK8s(pc.Target, []string{pc.Module}, k8sSnap)
+				case "host":
+					mod.checks, all = infra.EvaluateHost(pc.Target, []string{pc.Module}, hostSnap)
+				}
+				mod.findings = make(map[string][]findings.Finding)
+				for _, f := range all {
+					mod.findings[f.CheckID] = append(mod.findings[f.CheckID], f)
+				}
+				modules[key] = mod
 			}
-			modFinds = slices.DeleteFunc(modFinds, func(f findings.Finding) bool { return f.CheckID != pc.ID })
+			modChecks, modFinds := mod.checks, mod.findings[pc.ID]
 			// A module may hold several checks; this plan entry is one of them.
 			if n := slices.IndexFunc(modChecks, func(c findings.Check) bool { return c.ID == pc.ID }); n >= 0 {
 				return modChecks[n], modFinds

@@ -45,7 +45,7 @@ type AWSSnapshot struct {
 	} `json:"ec2_instances,omitempty"`
 	S3Buckets []struct {
 		Name              string `json:"name"`
-		PublicAccessBlock bool   `json:"public_access_block"`
+		PublicAccessBlock *bool  `json:"public_access_block"`
 		PublicPolicy      bool   `json:"public_policy"`
 	} `json:"s3_buckets"`
 	SecurityGroups []struct {
@@ -86,8 +86,8 @@ func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
-	s.unproven = unprovenSections(raw, awsRequired)
 	s.src = newSource(raw, s.Metadata)
+	s.unproven = unprovenSections(s.src.doc, awsRequired)
 	return s, nil
 }
 
@@ -230,7 +230,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	if slices.Contains(modules, "aws-s3") {
 		var mf []findings.Finding
 		for i, b := range snap.S3Buckets {
-			if !b.PublicAccessBlock {
+			if b.PublicAccessBlock != nil && !*b.PublicAccessBlock {
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.s3", CheckVersion: "1", Key: "s3-public-access-block-missing:" + b.Name, Asset: asset,
 					State: findings.Fail, Severity: "high", Confidence: "high",

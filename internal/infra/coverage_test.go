@@ -34,6 +34,20 @@ func TestRegionalChecksRecordTheRegionsRead(t *testing.T) {
 	}
 }
 
+func TestUnknownBucketBlockDoesNotInventFinding(t *testing.T) {
+	s, err := ParseAWSSnapshot([]byte(`{"metadata":{"incomplete":["s3_buckets"]},"s3_buckets":[{"name":"bucket","public_policy":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks, found := EvaluateAWS("123456789012", []string{"aws-s3"}, s)
+	if c := checkByID(t, checks, "aws.s3"); c.Completeness != findings.Partial || c.State == findings.Pass {
+		t.Fatalf("unknown block reported complete: %+v", c)
+	}
+	if len(found) != 1 || found[0].Key != "s3-public-policy:bucket" {
+		t.Fatalf("expected only the observed public policy finding, got %+v", found)
+	}
+}
+
 func TestPublishedPoliciesCoverWhatTheCollectorsRead(t *testing.T) {
 	raw, role, _ := PublishedPolicies()
 	if !strings.Contains(string(raw), `"s3:GetAccountPublicAccessBlock"`) {

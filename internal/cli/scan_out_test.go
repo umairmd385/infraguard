@@ -168,7 +168,7 @@ func TestScanSaveFailureIsReported(t *testing.T) {
 func TestScanFormatJSON(t *testing.T) {
 	e := liveEnv(t, snapshots(map[scan.Kind]string{scan.K8s: liveK8s, scan.AWS: liveAWS}))
 	out := t.TempDir()
-	code, stdout, errs := run(e, "scan", "k8s", "aws", "host", "--format", "json", "--out", out)
+	code, stdout, errs := runAuthorizedScan(e, "scan", "k8s", "aws", "host", "--format", "json", "--out", out)
 	var reps []json.RawMessage
 	if err := json.Unmarshal([]byte(stdout), &reps); err != nil || len(reps) != 2 {
 		t.Fatalf("exit %d: %v %s %s", code, err, stdout, errs)
@@ -194,7 +194,7 @@ func TestScanFormatJSON(t *testing.T) {
 	}
 
 	e = liveEnv(t, snapshots(nil))
-	if code, stdout, _ := run(e, "scan", "host", "--format=json"); code != ExitUnmet || stdout != "[]\n" {
+	if code, stdout, _ := runAuthorizedScan(e, "scan", "host", "--format=json"); code != ExitUnmet || stdout != "[]\n" {
 		t.Errorf("nothing read: %d %q", code, stdout)
 	}
 }
