@@ -44,9 +44,13 @@ CAN TAKE OVER A NODE
 
 HARDENING
   3 mount a ServiceAccount token · 1 may run as root
-  2 namespaces without NetworkPolicy · 1 without Pod Security enforcement
+  2 namespaces without NetworkPolicy · 1 without Pod Security enforcement · 1 namespace with open outbound traffic
 
-Findings, platform included: 4 critical, 6 high, 8 medium · 0 areas not checked
+OTHER
+MEDIUM    NetworkPolicy enforcement is not verified              1
+          Fix: Use a network plugin that enforces NetworkPolicy, and test it.
+
+Findings, platform included: 4 critical, 6 high, 10 medium · 0 areas not checked
 Details and fixes: --all · Full report: --out DIR
 Quick scan: no approval recorded, result not tamper-evident.
 ```
