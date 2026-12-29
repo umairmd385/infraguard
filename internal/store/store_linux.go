@@ -63,6 +63,7 @@ type Run struct {
 	limits             limits
 	written, evidenced int64
 	count, omitted     int
+	hasInput           bool // the one input is kept
 	announced          bool // a digest is on record: no second publication
 	published, closed  bool
 	reserved           bool // the .reserve file still holds its allocation
@@ -315,7 +316,7 @@ func (r *Run) Audit(typ string, data map[string]string) error {
 		return ErrClosed
 	case r.published:
 		return ErrPublished
-	case typ == "report-publishing" || typ == "run-end" || typ == "evidence":
+	case typ == "report-publishing" || typ == "run-end" || typ == "evidence" || typ == "input":
 		return audit.ErrRecord // written only by this package
 	case typ == "cancellation":
 		// The one ordinary type allowed to describe why the run stopped,
@@ -330,10 +331,9 @@ func (r *Run) Audit(typ string, data map[string]string) error {
 	return r.append(typ, data)
 }
 
-// AddEvidence persists one observation and records its digest.
-func (r *Run) AddEvidence(e findings.Evidence) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// accepting says why the run takes no more files, or nil. The caller holds the
+// lock.
+func (r *Run) accepting() error {
 	switch {
 	case r.closed:
 		return ErrClosed
@@ -347,6 +347,61 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		// an already-cancelled run must not accept ordinary evidence
 		// writes either, the same as Audit already refuses them (M1E-R2-H03).
 		return context.Cause(r.ctx)
+	}
+	return nil
+}
+
+// persist makes a new file durable within the disk budget and charges it. Any
+// failure is permanent. The caller holds the lock.
+func (r *Run) persist(name string, body []byte) error {
+	size := int64(len(body))
+	if r.diskUsed()+size+audit.MaxLine > r.limits.disk {
+		return r.fail(ErrBudget)
+	}
+	f, err := createFile(r.dir, name)
+	if err != nil {
+		return r.fail(err)
+	}
+	err = writeAll(f, body)
+	if err == nil {
+		err = syncOrFail(f)
+	}
+	_ = f.Close()
+	if err == nil {
+		err = syncOrFail(r.dir)
+	}
+	if err != nil {
+		return r.fail(err)
+	}
+	r.written += size
+	return nil
+}
+
+// AddInput keeps the exact bytes of the snapshot the run evaluates and records
+// their digest. A run has at most one. They are not redacted.
+func (r *Run) AddInput(raw []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.accepting(); err != nil {
+		return err
+	}
+	if len(raw) == 0 || len(raw) > maxInput || r.hasInput {
+		return ErrInput
+	}
+	if err := r.persist(inputName, raw); err != nil {
+		return err
+	}
+	r.hasInput = true
+	sum := sha256.Sum256(raw)
+	return r.append("input", map[string]string{"file": inputName, "sha256": hex.EncodeToString(sum[:])})
+}
+
+// AddEvidence persists one observation and records its digest.
+func (r *Run) AddEvidence(e findings.Evidence) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.accepting(); err != nil {
+		return err
 	}
 	if err := e.Verify(); err != nil {
 		return err
@@ -367,28 +422,12 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		}
 		return ErrEvidenceLimit
 	}
-	if r.diskUsed()+size+audit.MaxLine > r.limits.disk {
-		return r.fail(ErrBudget)
-	}
 	name := fmt.Sprintf("evidence-%06d.json", r.count+1)
-	f, err := createFile(r.dir, name)
-	if err != nil {
-		return r.fail(err)
-	}
-	err = writeAll(f, body)
-	if err == nil {
-		err = syncOrFail(f)
-	}
-	_ = f.Close()
-	if err == nil {
-		err = syncOrFail(r.dir)
-	}
-	if err != nil {
-		return r.fail(err)
+	if err := r.persist(name, body); err != nil {
+		return err
 	}
 	r.count++
 	r.evidenced += size
-	r.written += size
 	sum := sha256.Sum256(body)
 	return r.append("evidence", map[string]string{"file": name, "sha256": hex.EncodeToString(sum[:])})
 }
@@ -666,15 +705,17 @@ func Inspect(root, runID string) (Result, error) {
 	if head.Seq != log.PublishedAt-1 {
 		return no("report's audit head is not the record immediately preceding its own publication")
 	}
-	if !evidenceIntact(dirfd, ledger) {
-		return no("an evidence file is missing or altered")
+	if !filesIntact(dirfd, ledger, rep.Digests["snapshot"]) {
+		return no("an evidence or input file is missing or altered")
 	}
 	return Result{Published: true, Digest: digest, Report: &rep, ReportRaw: body, LedgerRaw: ledger}, nil
 }
 
-// evidenceIntact checks every file the verified ledger recorded, against
+// filesIntact checks every file the verified ledger recorded, against
 // the same held directory descriptor the report and ledger were read from.
-func evidenceIntact(dirfd int, ledger []byte) bool {
+// A kept input must also be the snapshot the report names, if it names one.
+func filesIntact(dirfd int, ledger []byte, snapshot string) bool {
+	hasInput := false
 	br := bufio.NewReader(bytes.NewReader(ledger))
 	for {
 		line, err := br.ReadBytes('\n')
@@ -688,15 +729,22 @@ func evidenceIntact(dirfd int, ledger []byte) bool {
 		if err != nil || json.Unmarshal(line, &r) != nil {
 			return false
 		}
-		if r.Type != "evidence" {
+		name, max := r.Data["file"], int64(2*findings.MaxEvidence)
+		switch r.Type {
+		case "evidence":
+			var n int
+			if _, err := fmt.Sscanf(name, "evidence-%06d.json", &n); err != nil || name != fmt.Sprintf("evidence-%06d.json", n) {
+				return false
+			}
+		case "input":
+			if hasInput || name != inputName || snapshot != "" && snapshot != r.Data["sha256"] {
+				return false
+			}
+			hasInput, max = true, maxInput
+		default:
 			continue
 		}
-		name := r.Data["file"]
-		var n int
-		if _, err := fmt.Sscanf(name, "evidence-%06d.json", &n); err != nil || name != fmt.Sprintf("evidence-%06d.json", n) {
-			return false
-		}
-		body, err := safefile.ReadAt(dirfd, name, 2*findings.MaxEvidence)
+		body, err := safefile.ReadAt(dirfd, name, max)
 		if err != nil {
 			return false
 		}

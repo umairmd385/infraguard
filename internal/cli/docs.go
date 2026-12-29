@@ -78,7 +78,7 @@ var commandDocs = []CommandDoc{
 			{Name: "--snapshot FILE", Required: false, Description: "Judge this collected snapshot, at most 16 MiB, instead of collecting. One kind only."},
 			{Name: "--fail-on SEVERITY", Required: false, Description: "critical, high, medium, low, info or never. Default high."},
 			{Name: "--all", Required: false, Description: "Show every finding by problem, with its objects and fix, instead of the short view."},
-			{Name: "--out DIR", Required: false, Description: "Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it)."},
+			{Name: "--out DIR", Required: false, Description: "Save each report as <kind>-<target>-<UTC time>.json, .html and .sarif. The directory is created with mode 0700 and the files with 0600; an existing file is never overwritten. The scan also says what is new, fixed or could not be checked since the last report of the same target saved there; that file is not verified, and the comparison does not change the exit status. diff, report and correlate refuse files in a directory other users can write to (chmod go-w fixes it)."},
 			{Name: "--format FORMAT", Required: false, Description: "text or json. json prints an array of reports to standard output and everything else to standard error. Default text."},
 			{Name: "--show-script KIND", Required: false, Description: "Print the collector script for k8s, aws or host, and do nothing else."},
 		},

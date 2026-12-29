@@ -106,8 +106,8 @@
       "milestone": "M1-E-R1",
       "invariant": "A cancelled or failed run must still be able to durably record its own \"cancellation\" record; the fail-closed guard must not also block that one ordinary type",
       "file": "internal/store/store_linux.go",
-      "original": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase typ == \"cancellation\":\n\t\t// The one ordinary type allowed to describe why the run stopped,\n\t\t// even after it has: this is the controlled terminal failure\n\t\t// recording the fail-closed guard below must not also block, or a\n\t\t// cancelled run could never durably record its own cancellation.\n\tcase r.err != nil:",
-      "mutated": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase r.err != nil:",
+      "original": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\" || typ == \"input\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase typ == \"cancellation\":\n\t\t// The one ordinary type allowed to describe why the run stopped,\n\t\t// even after it has: this is the controlled terminal failure\n\t\t// recording the fail-closed guard below must not also block, or a\n\t\t// cancelled run could never durably record its own cancellation.\n\tcase r.err != nil:",
+      "mutated": "\tcase typ == \"report-publishing\" || typ == \"run-end\" || typ == \"evidence\" || typ == \"input\":\n\t\treturn audit.ErrRecord // written only by this package\n\tcase r.err != nil:",
       "detecting_test": "TestAbortedReportIsCompleteButNotSuccess",
       "detecting_package": "./internal/store/...",
       "expected_failure_mode": "recording why a run was cancelled fails with the run's own stored error instead of succeeding"

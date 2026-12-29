@@ -119,7 +119,8 @@ func printK8sSummary(out *output.Sink, list []findings.Finding, urgentLeft bool)
 			}
 			node.add(name, name, f.Severity, said, order)
 		case "k8s-sa-token-mounted", "k8s-root-container", "k8s-writable-rootfs",
-			"k8s-default-allow-namespace", "k8s-psa-missing", "k8s-psa-privileged":
+			"k8s-default-allow-namespace", "k8s-psa-missing", "k8s-psa-privileged",
+			"k8s-namespace-ingress-open", "k8s-namespace-egress-open":
 			hardening[rule]++
 		default:
 			other = append(other, f)
@@ -395,7 +396,9 @@ func printHardening(out *output.Sink, counts map[string]int) {
 	namespaces := line(
 		[3]string{"k8s-default-allow-namespace", "namespace without NetworkPolicy", "namespaces without NetworkPolicy"},
 		[3]string{"k8s-psa-missing", "without Pod Security enforcement", "without Pod Security enforcement"},
-		[3]string{"k8s-psa-privileged", "only at the privileged level", "only at the privileged level"})
+		[3]string{"k8s-psa-privileged", "only at the privileged level", "only at the privileged level"},
+		[3]string{"k8s-namespace-ingress-open", "namespace with open inbound traffic", "namespaces with open inbound traffic"},
+		[3]string{"k8s-namespace-egress-open", "namespace with open outbound traffic", "namespaces with open outbound traffic"})
 	if workloads == "" && namespaces == "" {
 		return
 	}

@@ -70,7 +70,7 @@ runs `k8s.exposure`. The `k8s-rbac` module also runs `k8s.escalation`. These nee
 
 Reason codes: `connector_unavailable` (no file configured), `snapshot_unreadable`,
 `snapshot_invalid`, `snapshot_stale`, `snapshot_incomplete`, `snapshot_target_unknown`,
-`snapshot_target_mismatch`.
+`snapshot_target_mismatch`, `snapshot_copy_failed` (the run folder could not keep its copy).
 
 `collect-k8s.sh` reads pods and the pod templates of Deployments, StatefulSets, DaemonSets,
 CronJobs and Jobs, so apply the current ClusterRole. `collect-aws.sh` also needs

@@ -32,7 +32,7 @@ What the pure standard packages import internally is not examined: that is an ap
 
 A check never names `netguard.Guard`. It declares an interface with the methods it needs
 from `Query`, `Addresses`, `Resolve`, `Handshake`, `HandshakeAt`, `Get`, and is given the guard as
-that. No interface in the closure may declare `AddEvidence`, `Close`, `Ended`, `Issue`,
+that. No interface in the closure may declare `AddEvidence`, `AddInput`, `Close`, `Ended`, `Issue`,
 `Population`, `ProviderGet`, `Publish`, `RecordExceptions`, `Release`, `Resolver` or
 `VerifyControl`, so none can be reached by type assertion. A test fails
 if the guard gains a method that is on neither list.

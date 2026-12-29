@@ -18,11 +18,13 @@ const (
 const (
 	reserveSize = 1 << 20
 	maxEvidence = 8192 // evidence files per run
+	maxInput    = 16 << 20
 
 	auditName   = "audit.jsonl"
 	reportName  = "report.json"
 	partialName = "report.json.partial"
 	reserveName = ".reserve"
+	inputName   = "input-snapshot.json"
 	dirName     = "run-directory"
 )
 
@@ -38,6 +40,7 @@ var (
 	ErrWrite         = errors.New("storage write failed")
 	ErrBudget        = errors.New("run disk budget exceeded")
 	ErrEvidenceLimit = errors.New("evidence limit reached; the item is counted as omitted")
+	ErrInput         = errors.New("the run's input is empty, too large or already kept")
 	ErrNotComplete   = errors.New("a failed or cancelled run cannot publish a complete report")
 	ErrPublished     = errors.New("report already published")
 	ErrClosed        = errors.New("run storage is closed")
@@ -54,7 +57,7 @@ var runIDs = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // itself ran to completion.
 type Result struct {
 	// Published: a report was published, matches the audit ledger, and every
-	// recorded evidence file is intact. It says nothing about the run's
+	// recorded evidence file and input is intact. It says nothing about the run's
 	// success or whether the assessment it describes completed.
 	Published bool
 	Reason    string // why not

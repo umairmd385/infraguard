@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/umairmd385/infraguard/internal/findings"
@@ -67,6 +69,7 @@ type AWSSnapshot struct {
 	} `json:"cloud_trails"`
 
 	unproven map[string]bool
+	src      source
 }
 
 // ParseAWSSnapshot strictly decodes an offline AWS snapshot JSON blob.
@@ -80,10 +83,11 @@ func ParseAWSSnapshot(raw []byte) (AWSSnapshot, error) {
 	if err := dec.Decode(&s); err != nil {
 		return AWSSnapshot{}, fmt.Errorf("%w: %v", ErrSnapshot, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return AWSSnapshot{}, fmt.Errorf("%w: trailing JSON data", ErrSnapshot)
 	}
 	s.unproven = unprovenSections(raw, awsRequired)
+	s.src = newSource(raw, s.Metadata)
 	return s, nil
 }
 
@@ -138,6 +142,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				Title:        "AWS root user MFA is disabled",
 				Impact:       "Compromised root credentials allow unrestricted control over the AWS account.",
 				Verification: "Enable hardware or virtual MFA on root user and re-export AWS IAM posture.",
+				Evidence:     snap.src.item("/root_mfa_enabled", map[string]string{"value": "false"}),
 				Remediation:  findings.Remediation{General: "Enable MFA on the AWS root user and avoid routine root usage."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -150,12 +155,13 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				Title:        "Active AWS root access keys exist",
 				Impact:       "Long-lived root API keys bypass MFA and grant full account privileges.",
 				Verification: "Delete root access keys in IAM console and confirm zero keys remain.",
+				Evidence:     snap.src.item("/root_access_keys_active", map[string]string{"value": "true"}),
 				Remediation:  findings.Remediation{General: "Delete active root access keys and use short-lived IAM roles."},
 			}); err == nil {
 				mf = append(mf, f)
 			}
 		}
-		for _, u := range snap.IAMUsers {
+		for i, u := range snap.IAMUsers {
 			if u.WildcardAdmin {
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.iam", CheckVersion: "1", Key: "iam-wildcard-admin:" + u.Name, Asset: asset,
@@ -163,6 +169,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Title:        "IAM user " + u.Name + " has wildcard administrator permissions",
 					Impact:       "Wildcard privileges enable full lateral escalation and resource modification.",
 					Verification: "Review attached/inline IAM policies for user " + u.Name + ".",
+					Evidence:     snap.src.item(at("/iam_users", i), map[string]string{"name": u.Name, "wildcard_admin": "true"}),
 					Remediation: findings.Remediation{
 						General:          "Replace wildcard IAM policies with least-privilege scoped roles.",
 						PlatformSpecific: command("aws iam list-attached-user-policies --user-name "+u.Name+" && aws iam detach-user-policy ...", u.Name),
@@ -172,13 +179,14 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				}
 			}
 		}
-		for _, ep := range snap.IAMEscalationPaths {
+		for i, ep := range snap.IAMEscalationPaths {
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.iam", CheckVersion: "1", Key: "iam-escalation-path:" + ep.Principal + ":" + ep.Action, Asset: asset,
 				State: findings.Fail, Severity: "high", Confidence: "high",
 				Title:        "IAM principal " + ep.Principal + " has privilege escalation edge " + ep.Action,
 				Impact:       "Indirect IAM edges (PassRole, CreatePolicyVersion, unconstrained AssumeRole) let compromised roles escalate to admin.",
 				Verification: "Inspect IAM trust and inline/managed policy permissions for " + ep.Principal + " around " + ep.Action + ".",
+				Evidence:     snap.src.item(at("/iam_escalation_paths", i), map[string]string{"principal": ep.Principal, "action": ep.Action}),
 				Remediation: findings.Remediation{
 					General:          "Constrain " + ep.Action + " with explicit Resource ARNs, iam:PassedToService conditions, or sts:ExternalId.",
 					PlatformSpecific: []string{"Terraform: restrict aws_iam_policy_document actions/resources and enforce iam:PassedToService conditions"},
@@ -189,7 +197,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		}
 		// An admin role is normally intended: it is listed so that correlate can
 		// link it to a workload that assumes it.
-		for _, role := range snap.IAMAdminRoles {
+		for i, role := range snap.IAMAdminRoles {
 			if strings.HasPrefix(role, ssoReservedPrefix) {
 				continue
 			}
@@ -199,6 +207,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				Title:        "IAM role " + role + " has administrator access",
 				Impact:       "Whatever can assume this role controls the account.",
 				Verification: "Review the trust policy and attached policies of role " + role + ".",
+				Evidence:     snap.src.item(at("/iam_admin_roles", i), map[string]string{"value": role}),
 				Remediation:  findings.Remediation{General: "Confirm that every principal trusted by this role needs administrator access."},
 			}); err == nil {
 				mf = append(mf, f)
@@ -220,7 +229,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 
 	if slices.Contains(modules, "aws-s3") {
 		var mf []findings.Finding
-		for _, b := range snap.S3Buckets {
+		for i, b := range snap.S3Buckets {
 			if !b.PublicAccessBlock {
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.s3", CheckVersion: "1", Key: "s3-public-access-block-missing:" + b.Name, Asset: asset,
@@ -228,6 +237,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Title:        "S3 bucket " + b.Name + " lacks Public Access Block",
 					Impact:       "Accidental ACL or policy changes may expose bucket objects publicly.",
 					Verification: "Check GetPublicAccessBlock for bucket " + b.Name + ".",
+					Evidence:     snap.src.item(at("/s3_buckets", i), map[string]string{"name": b.Name, "public_access_block": "false"}),
 					Remediation:  findings.Remediation{General: "Enable all four S3 Public Access Block settings at account and bucket level."},
 				}); err == nil {
 					mf = append(mf, f)
@@ -240,6 +250,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Title:        "S3 bucket " + b.Name + " permits public policy access",
 					Impact:       "Unauthenticated principals may read or alter bucket contents.",
 					Verification: "Inspect GetBucketPolicyStatus for bucket " + b.Name + ".",
+					Evidence:     snap.src.item(at("/s3_buckets", i), map[string]string{"name": b.Name, "public_policy": "true"}),
 					Remediation:  findings.Remediation{General: "Restrict S3 bucket policy principals to explicit IAM roles or VPC endpoints."},
 				}); err == nil {
 					mf = append(mf, f)
@@ -252,9 +263,19 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	if slices.Contains(modules, "aws-vpc") {
 		var mf []findings.Finding
 		unproven := snap.unproven["security_groups"]
-		for _, sg := range snap.SecurityGroups {
+		for i, sg := range snap.SecurityGroups {
 			if sg.IngressWorld {
 				first := len(mf)
+				// One item, shared by every finding of the group.
+				fields := map[string]string{
+					"id": sg.ID, "default_vpc": strconv.FormatBool(sg.DefaultVPC), "ingress_world": "true",
+					"ports": joinPorts(sg.Ports), "port_ranges": joinRanges(sg.PortRanges), "all_ports": strconv.FormatBool(sg.AllPorts),
+				}
+				if sg.Interfaces != nil {
+					fields["interfaces"] = strconv.Itoa(*sg.Interfaces)
+					fields["public_interfaces"] = strconv.Itoa(sg.PublicInterfaces)
+				}
+				ev := snap.src.item(at("/security_groups", i), fields)
 				if sg.AllPorts {
 					if f, err := findings.New(findings.Input{
 						CheckID: "aws.vpc", CheckVersion: "1", Key: "vpc-open-all-ports:" + sg.ID, Asset: asset,
@@ -262,6 +283,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 						Title:        "Security group " + sg.ID + " permits inbound traffic from the internet on every port",
 						Impact:       openIngress + " It covers every TCP port or all protocols, including administration and data store ports.",
 						Verification: "Verify DescribeSecurityGroups ingress rules on " + sg.ID + ".",
+						Evidence:     ev,
 						Remediation:  findings.Remediation{General: "Replace the all-traffic rule with rules for the specific ports and sources required."},
 					}); err == nil {
 						mf = append(mf, f)
@@ -274,7 +296,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					}
 				}
 				spans = append(spans, sg.PortRanges...)
-				finds, ok := portFindings(asset, sg.ID, sg.Ports, spans)
+				finds, ok := portFindings(asset, sg.ID, sg.Ports, spans, ev)
 				mf = append(mf, finds...)
 				unproven = unproven || !ok
 				if sg.DefaultVPC {
@@ -284,6 +306,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 						Title:        "Default VPC security group " + sg.ID + " permits inbound traffic from the internet",
 						Impact:       openIngress + " Workloads launched in the default VPC inherit this rule.",
 						Verification: "Review default VPC usage and security group rules.",
+						Evidence:     ev,
 						Remediation:  findings.Remediation{General: "Retire unused default VPC ingress rules and deploy workloads into custom private subnets."},
 					}); err == nil {
 						mf = append(mf, f)
@@ -292,7 +315,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				noteAttachment(mf[first:], sg.Interfaces, sg.PublicInterfaces)
 			}
 		}
-		for _, inst := range snap.EC2Instances {
+		for i, inst := range snap.EC2Instances {
 			if inst.IMDSv1Enabled {
 				sev := "high"
 				if inst.PublicIP {
@@ -305,6 +328,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Impact: "Any SSRF or open reverse proxy on the instance can steal temporary IAM role credentials via http://169.254.169.254/.",
 					Verification: verification("Check MetadataOptions.HttpTokens on the instance named above.",
 						"Run aws ec2 describe-instances --instance-ids "+inst.ID+" --query 'Reservations[].Instances[].MetadataOptions'.", inst.ID),
+					Evidence: snap.src.item(at("/ec2_instances", i), map[string]string{"id": inst.ID, "imdsv1_enabled": "true", "public_ip": strconv.FormatBool(inst.PublicIP)}),
 					Remediation: findings.Remediation{
 						General:          "Require IMDSv2 session tokens (HttpTokens: required) on every EC2 instance.",
 						PlatformSpecific: command("aws ec2 modify-instance-metadata-options --instance-id "+inst.ID+" --http-tokens required --http-endpoint enabled", inst.ID),
@@ -325,7 +349,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 	if slices.Contains(modules, "aws-cloudtrail") {
 		var mf []findings.Finding
 		hasMultiRegionLogging := false
-		for _, tr := range snap.CloudTrails {
+		for i, tr := range snap.CloudTrails {
 			if tr.IsLogging && tr.MultiRegion {
 				hasMultiRegionLogging = true
 			}
@@ -336,6 +360,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					Title:        "CloudTrail " + tr.Name + " has log file integrity validation disabled",
 					Impact:       "Tampering or deletion of delivered CloudTrail logs cannot be detected cryptographically.",
 					Verification: "Check LogFileValidationEnabled on trail " + tr.Name + ".",
+					Evidence:     snap.src.item(at("/cloud_trails", i), map[string]string{"name": tr.Name, "log_file_validation": "false"}),
 					Remediation:  findings.Remediation{General: "Enable CloudTrail log file validation."},
 				}); err == nil {
 					mf = append(mf, f)
@@ -344,12 +369,20 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 		}
 		// An unread trail list says nothing about whether a trail is logging.
 		if !hasMultiRegionLogging && snap.CloudTrails != nil && (snap.Metadata == nil || !slices.Contains(snap.Metadata.Incomplete, "cloud_trails") || snap.Metadata.TrailListRead) {
+			// The list's length, then the first trails read; 8 items at most.
+			ev := snap.src.item("/cloud_trails", map[string]string{"count": strconv.Itoa(len(snap.CloudTrails))})
+			for i, tr := range snap.CloudTrails[:min(len(snap.CloudTrails), 7)] {
+				ev = append(ev, snap.src.item(at("/cloud_trails", i), map[string]string{
+					"name": tr.Name, "multi_region": strconv.FormatBool(tr.MultiRegion), "is_logging": strconv.FormatBool(tr.IsLogging),
+				})...)
+			}
 			if f, err := findings.New(findings.Input{
 				CheckID: "aws.cloudtrail", CheckVersion: "1", Key: "cloudtrail-not-multiregion", Asset: asset,
 				State: findings.Fail, Severity: "high", Confidence: "high",
 				Title:        "No active multi-region CloudTrail is logging",
 				Impact:       "API activity in unmonitored AWS regions leaves blind spots during incident investigation.",
 				Verification: "Verify DescribeTrails shows at least one active multi-region trail.",
+				Evidence:     ev,
 				Remediation:  findings.Remediation{General: "Configure an organization or account-wide multi-region CloudTrail with logging enabled."},
 			}); err == nil {
 				mf = append(mf, f)

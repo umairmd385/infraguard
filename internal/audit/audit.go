@@ -39,7 +39,7 @@ var (
 
 var (
 	types = []string{"run-start", "authorization", "handle", "blocked", "query", "connection",
-		"control_proof", "subprocess", "exception", "cancellation", "evidence", "error", "report-publishing", "run-end"}
+		"control_proof", "subprocess", "exception", "cancellation", "evidence", "input", "error", "report-publishing", "run-end"}
 	// These may use the reserved space.
 	terminal = []string{"cancellation", "report-publishing", "run-end"}
 	// executionStates mirrors findings.Report's Execution vocabulary
