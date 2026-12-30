@@ -70,11 +70,12 @@ build-platform attestation. The installer supports independently pinned checksum
 - Use `audit` for assessments that need scope controls and records. [Pinned Kubernetes collection](../guide/pinned-kubernetes.md) is application-restricted and remains unqualified on Linux. Legacy live `scan`
   runs collectors with the operator's credentials outside the network guard.
 - Use least-privilege collector credentials and private storage for reports.
-  Stored audit snapshots are unredacted, and unencrypted unless
-  `reporting.encryption_key_file` is set. That encrypts the input snapshot and
-  evidence files only; reports and the ledger stay plaintext
-  ([ADR-0022](../design/ADR/0022-encrypted-run-files.md)). Set retention and
-  access policies in your storage system.
+  Stored input snapshots are unredacted. Without a key they are plaintext.
+  `reporting.encryption_key_file` encrypts input and evidence only.
+  Add `reporting.confidential: true` to encrypt the report and audit event data
+  as well. Structural ledger metadata remains visible. See the
+  [protection matrix](../guide/confidential-reporting.md) for exports, rotation
+  and host-level limitations. Set retention and access policies in storage.
 - Export anchors to separate storage. Where signer identity matters, sign with
   `--sign-key` and verify with an independently enrolled `--trusted-key`.
 - Treat incomplete results and unverified reports as requiring investigation.

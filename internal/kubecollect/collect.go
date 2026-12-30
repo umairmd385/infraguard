@@ -62,10 +62,11 @@ func read(ctx context.Context, c cluster, what netguard.ClusterRead, next string
 }
 
 type metadata struct {
-	Name      string            `json:"name"`
-	Namespace string            `json:"namespace"`
-	UID       string            `json:"uid"`
-	Labels    map[string]string `json:"labels"`
+	Name        string            `json:"name"`
+	Namespace   string            `json:"namespace"`
+	UID         string            `json:"uid"`
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
 }
 
 type list[T any] struct {
@@ -234,7 +235,11 @@ func collect(ctx context.Context, c cluster, modules ...[]string) ([]byte, error
 			}
 		}
 	}
-	return buildSnapshot(c.Target(), now(), namespaces, pods, missing)
+	raw, err := buildSnapshot(c.Target(), now(), namespaces, pods, missing)
+	if err != nil || len(modules) == 0 {
+		return raw, err
+	}
+	return enrichSecurity(ctx, c, raw, get, modules[0])
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -242,14 +247,18 @@ func now() string { return time.Now().UTC().Format(time.RFC3339) }
 func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod, missing ...[]string) ([]byte, error) {
 	ns := make([]map[string]any, 0, len(namespaces))
 	for _, n := range namespaces {
-		if n.Metadata.Name == "" {
+		if !objectName.MatchString(n.Metadata.Name) {
 			return nil, errCollection
 		}
-		ns = append(ns, map[string]any{"name": n.Metadata.Name, "pod_security_enforce": n.Metadata.Labels["pod-security.kubernetes.io/enforce"]})
+		level := n.Metadata.Labels["pod-security.kubernetes.io/enforce"]
+		if level != "privileged" && level != "baseline" && level != "restricted" {
+			level = ""
+		}
+		ns = append(ns, map[string]any{"name": n.Metadata.Name, "pod_security_enforce": level})
 	}
 	workloads := make([]map[string]any, 0, len(pods))
 	for _, p := range pods {
-		if p.Metadata.Name == "" || p.Metadata.Namespace == "" {
+		if !objectName.MatchString(p.Metadata.Name) || !objectName.MatchString(p.Metadata.Namespace) {
 			return nil, errCollection
 		}
 		privileged, writable, ai := false, false, false

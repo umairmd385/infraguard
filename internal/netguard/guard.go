@@ -52,6 +52,7 @@ var createStore = func(parent context.Context, root, runID string) (ledger, erro
 
 // Guard belongs to one run and the storage it created for that run.
 type Guard struct {
+	root   string
 	run    *authz.Run
 	store  ledger
 	ctx    context.Context // ends with the run, the storage or Close
@@ -177,6 +178,16 @@ func OpenIn(a *Assessment, root string) (*Guard, error) {
 	return open(a.ctx, a.run, root)
 }
 
+// InspectPublished verifies this guard's own run without releasing its key.
+func (g *Guard) InspectPublished() (store.Result, error) {
+	if g == nil || g.run == nil || g.root == "" {
+		return store.Result{}, ErrRefused
+	}
+	key, _ := g.run.EncryptionKey()
+	defer clear(key)
+	return store.InspectWithKey(g.root, g.run.RunID(), key)
+}
+
 func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	if err := run.Check(); err != nil {
 		return nil, err
@@ -218,7 +229,7 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 			return nil, errors.Join(run.Check(), store.ErrSeal)
 		}
 	}
-	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
+	g := &Guard{root: root, run: run, store: s, handles: map[*handle]bool{},
 		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}, flights: map[string]*flight{},
 		permit: run.ScopePermitsAll, port: 443, roots: trust.pool,
 		trustSource: trust.source, trustSHA256: trust.sha256, maxConnections: maxConnections, maxRequests: maxRequests,

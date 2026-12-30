@@ -1,8 +1,8 @@
 # Pinned Kubernetes collection
 
 Use `audit` with a Kubernetes grant for recorded authorization. The native
-collector currently reads pods and namespace labels only. Other checks can
-remain unknown. Legacy `scan` and generated `run.sh` collectors run local tools
+collector reads namespaces and pods, with additional reads selected by
+the workload, RBAC and network modules. Checks can remain unknown. Legacy `scan` and generated `run.sh` collectors run local tools
 outside the guard and require explicit unsafe opt-in.
 
 ## Prepare the binding
@@ -54,11 +54,17 @@ unavailable ledger storage fail closed. The process that holds the token
 restricts its connections in application code, which does not constrain a
 compromised InfraGuard process.
 
-For independent enforcement of the endpoint, run the audit under the system unit
-shown in [ADR-0019](../design/ADR/0019-guard-owned-cluster-transport.md). A
-`systemd --user` unit does not enforce address rules.
+The application-only mode does not independently enforce network confinement.
+Administrator-owned enforcement remains a release blocker. See the
+[confinement design](../project/PHASE-7-CONFINEMENT-DESIGN.md).
 
-When `k8s-workloads` is selected, native collection also lists Deployments,
-StatefulSets, DaemonSets, Jobs and CronJobs. The read-only role includes these
-list permissions. Unavailable controller reads leave workload coverage partial.
+`k8s-workloads` lists Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and
+ServiceAccounts. `k8s-rbac` lists Roles, ClusterRoles, RoleBindings and
+ClusterRoleBindings and resolves observed rules with namespace scope.
+`k8s-network` lists NetworkPolicies, Services and Ingresses. The
+[read-only role](../../internal/infra/k8s_native_readonly_clusterrole.yaml)
+includes these permissions. Missing roles or denied reads leave coverage
+incomplete. Aggregated role rules are assessed as currently observed.
+NetworkPolicy and service declarations do not prove enforcement or reachability.
+Admission configurations and Gateway API resources remain uncollected.
 No Secret values are requested.

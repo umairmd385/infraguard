@@ -142,8 +142,12 @@ var k8sReadOnlyClusterRoleYAML []byte
 var allowedAWSActions = []string{
 	"sts:GetCallerIdentity",
 	"iam:GetAccountSummary",
+	"iam:GetAccountPasswordPolicy",
 	"iam:ListUsers",
 	"iam:ListUserPolicies",
+	"iam:GetLoginProfile",
+	"iam:ListMFADevices",
+	"iam:ListAccessKeys",
 	"iam:ListAttachedUserPolicies",
 	"iam:GetAccountAuthorizationDetails",
 	"s3:ListAllMyBuckets",
@@ -170,6 +174,7 @@ var allowedAWSActions = []string{
 var accountWideAWSActions = []string{
 	"sts:GetCallerIdentity",
 	"iam:GetAccountSummary",
+	"iam:GetAccountPasswordPolicy",
 	"iam:ListUsers",
 	"iam:GetAccountAuthorizationDetails",
 	"s3:ListAllMyBuckets",

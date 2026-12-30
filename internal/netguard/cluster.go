@@ -38,13 +38,21 @@ const (
 	ClusterDaemonSets
 	ClusterJobs
 	ClusterCronJobs
+	ClusterRoles
+	ClusterClusterRoles
+	ClusterRoleBindings
+	ClusterClusterRoleBindings
+	ClusterServiceAccounts
+	ClusterNetworkPolicies
+	ClusterServices
+	ClusterIngresses
 )
 
 // Limits of one cluster connection.
 const (
 	MaxClusterResponse = 8 << 20
 	maxClusterBytes    = 64 << 20
-	maxClusterRequests = 2 + 7*100 // the identity reads and 100 pages of each list
+	maxClusterRequests = 2 + 15*100 // the identity reads and 100 pages of each list
 	maxContinue        = 4096
 	clusterInterval    = 100 * time.Millisecond
 )
@@ -56,14 +64,22 @@ var ErrCluster = errors.New("kubernetes read refused or failed")
 var clusterReads = map[ClusterRead]struct{ operation, method, path, body string }{
 	ClusterWhoAmI: {"identity", http.MethodPost, "/apis/authentication.k8s.io/v1/selfsubjectreviews",
 		`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`},
-	ClusterSystemNamespace: {"cluster_identity", http.MethodGet, "/api/v1/namespaces/kube-system", ""},
-	ClusterNamespaces:      {"namespaces", http.MethodGet, "/api/v1/namespaces", ""},
-	ClusterPods:            {"pods", http.MethodGet, "/api/v1/pods", ""},
-	ClusterDeployments:     {"deployments", http.MethodGet, "/apis/apps/v1/deployments", ""},
-	ClusterStatefulSets:    {"statefulsets", http.MethodGet, "/apis/apps/v1/statefulsets", ""},
-	ClusterDaemonSets:      {"daemonsets", http.MethodGet, "/apis/apps/v1/daemonsets", ""},
-	ClusterJobs:            {"jobs", http.MethodGet, "/apis/batch/v1/jobs", ""},
-	ClusterCronJobs:        {"cronjobs", http.MethodGet, "/apis/batch/v1/cronjobs", ""},
+	ClusterSystemNamespace:     {"cluster_identity", http.MethodGet, "/api/v1/namespaces/kube-system", ""},
+	ClusterNamespaces:          {"namespaces", http.MethodGet, "/api/v1/namespaces", ""},
+	ClusterPods:                {"pods", http.MethodGet, "/api/v1/pods", ""},
+	ClusterDeployments:         {"deployments", http.MethodGet, "/apis/apps/v1/deployments", ""},
+	ClusterStatefulSets:        {"statefulsets", http.MethodGet, "/apis/apps/v1/statefulsets", ""},
+	ClusterDaemonSets:          {"daemonsets", http.MethodGet, "/apis/apps/v1/daemonsets", ""},
+	ClusterJobs:                {"jobs", http.MethodGet, "/apis/batch/v1/jobs", ""},
+	ClusterCronJobs:            {"cronjobs", http.MethodGet, "/apis/batch/v1/cronjobs", ""},
+	ClusterRoles:               {"roles", http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/roles", ""},
+	ClusterClusterRoles:        {"clusterroles", http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/clusterroles", ""},
+	ClusterRoleBindings:        {"rolebindings", http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/rolebindings", ""},
+	ClusterClusterRoleBindings: {"clusterrolebindings", http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", ""},
+	ClusterServiceAccounts:     {"serviceaccounts", http.MethodGet, "/api/v1/serviceaccounts", ""},
+	ClusterNetworkPolicies:     {"networkpolicies", http.MethodGet, "/apis/networking.k8s.io/v1/networkpolicies", ""},
+	ClusterServices:            {"services", http.MethodGet, "/api/v1/services", ""},
+	ClusterIngresses:           {"ingresses", http.MethodGet, "/apis/networking.k8s.io/v1/ingresses", ""},
 }
 
 // Cluster is the pinned connection of one run's one cluster.
@@ -145,7 +161,8 @@ func (c *Cluster) Reject(read ClusterRead) error {
 func (c *Cluster) Read(ctx context.Context, read ClusterRead, next string) ([]byte, error) {
 	r, ok := clusterReads[read]
 	list := read == ClusterNamespaces || read == ClusterPods || read == ClusterDeployments ||
-		read == ClusterStatefulSets || read == ClusterDaemonSets || read == ClusterJobs || read == ClusterCronJobs
+		read == ClusterStatefulSets || read == ClusterDaemonSets || read == ClusterJobs || read == ClusterCronJobs ||
+		read == ClusterRoles || read == ClusterClusterRoles || read == ClusterRoleBindings || read == ClusterClusterRoleBindings || read == ClusterServiceAccounts || read == ClusterNetworkPolicies || read == ClusterServices || read == ClusterIngresses
 	if !ok || next != "" && (!list || len(next) > maxContinue) {
 		return nil, ErrCluster
 	}

@@ -136,6 +136,9 @@ func collect(ctx context.Context, a account, modules ...[]string) ([]byte, error
 
 	snapshot := map[string]any{}
 	c.summary(regions[0], snapshot)
+	if len(modules) == 0 || slices.Contains(modules[0], "aws-iam") {
+		c.iamPosture(regions[0], snapshot)
+	}
 	var buckets []infra.S3Bucket
 	if len(modules) == 0 || slices.Contains(modules[0], "aws-s3") {
 		c.accountBlock(regions[0], snapshot)

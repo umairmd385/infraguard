@@ -15,6 +15,7 @@ import (
 
 // AWSSnapshot holds read-only posture metadata exported for one AWS account (M7).
 type AWSSnapshot struct {
+	IAMPosture                 *IAMPosture       `json:"iam_posture,omitempty"`
 	Metadata                   *SnapshotMetadata `json:"metadata,omitempty"`
 	S3AccountPublicAccessBlock *bool             `json:"s3_account_public_access_block,omitempty"`
 	RootMFAEnabled             *bool             `json:"root_mfa_enabled"`
@@ -172,6 +173,53 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
+		if snap.IAMPosture != nil {
+			for i, p := range snap.IAMPosture.Principals {
+				if p.Kind != "user" {
+					continue
+				}
+				add := func(signal, title, severity, guidance string) {
+					if f, err := findings.New(findings.Input{
+						CheckID: "aws.iam", CheckVersion: "1", Key: "iam-credential:" + p.ARN + ":" + signal,
+						Asset: asset, State: findings.Warning, Severity: severity, Confidence: "high",
+						Title:        title + " for " + p.ARN,
+						Impact:       "IAM user credentials require appropriate protection and regular review.",
+						Verification: "Review the current IAM user credential configuration.",
+						Evidence:     snap.src.item(at("/iam_posture/principals", i), map[string]string{"arn": p.ARN, "signal": signal}),
+						Remediation:  findings.Remediation{General: guidance},
+					}); err == nil {
+						mf = append(mf, f)
+					}
+				}
+				if p.ConsoleAccess != nil && *p.ConsoleAccess && p.MFADevices != nil && *p.MFADevices == 0 {
+					add("console-without-mfa", "Console user has no registered MFA device", "high", "Require MFA for console access or remove the login profile.")
+				}
+				if p.OldActiveKeys != nil && *p.OldActiveKeys > 0 {
+					add("old-active-key", "User has an active access key older than 90 days", "medium", "Review key usage and replace long-lived keys with temporary credentials where possible.")
+				}
+			}
+			for i, o := range snap.IAMPosture.Observations {
+				if o.Signal != "wildcard-admin" && o.Signal != "wildcard-action" && o.Signal != "wildcard-resource" && o.Signal != "broad-trust" && o.Signal != "sensitive-action" {
+					continue
+				}
+				severity := "medium"
+				if o.Signal == "wildcard-admin" || o.Signal == "broad-trust" {
+					severity = "high"
+				}
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.iam", CheckVersion: "1", Key: "iam-observed:" + o.Principal + ":" + o.Policy + ":" + o.Signal,
+					Asset: asset, State: findings.Warning, Severity: severity, Confidence: "medium",
+					Title:        "IAM policy observation " + o.Signal + " for " + o.Principal,
+					Impact:       "A policy statement may grant broad or sensitive access. Conditions and other policy layers can restrict access.",
+					Verification: "Review the policy and all applicable denies, boundaries, session and organization controls.",
+					Evidence:     snap.src.item(at("/iam_posture/observations", i), map[string]string{"principal": o.Principal, "policy": o.Policy, "signal": o.Signal}),
+					Remediation:  findings.Remediation{General: "Scope actions, resources and trust principals to the minimum required."},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
+		}
+
 		for i, u := range snap.IAMUsers {
 			if u.WildcardAdmin {
 				if f, err := findings.New(findings.Input{
@@ -224,11 +272,15 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 				mf = append(mf, f)
 			}
 		}
-		addCheck("aws.iam", map[string]bool{
+		iamSections := map[string]bool{
 			"root_mfa_enabled": snap.RootMFAEnabled != nil, "root_access_keys_active": snap.RootAccessKeysActive != nil,
 			"iam_users": snap.IAMUsers != nil, "iam_escalation_paths": snap.IAMEscalationPaths != nil,
 			"iam_admin_roles": snap.IAMAdminRoles != nil,
-		}, mf)
+		}
+		if snap.IAMPosture != nil || snap.Metadata != nil && slices.Contains(snap.Metadata.Incomplete, "iam_posture") {
+			iamSections["iam_posture"] = snap.IAMPosture != nil
+		}
+		addCheck("aws.iam", iamSections, mf)
 		observeSSOAdmins(&checks[len(checks)-1], snap.IAMAdminRoles)
 		for _, t := range snap.IAMRoleTrust {
 			checks[len(checks)-1].RoleTrust = append(checks[len(checks)-1].RoleTrust, findings.RoleTrust{

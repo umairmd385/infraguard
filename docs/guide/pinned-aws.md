@@ -1,13 +1,18 @@
 # Pinned native AWS collection
 
-`audit` can read a first set of AWS services itself. Read
-[ADR-0021](../design/ADR/0021-pinned-aws-collection.md) for what it covers: IAM
-account summary, security groups, EC2 metadata options, CloudTrail and S3 bucket
-public-access settings, policy status, encryption, versioning, logging,
-ownership and ACL metadata. The bucket policy document is read transiently
-and only its presence is retained. S3 object contents are never read.
-IAM policies and effective permissions remain unassessed. It has been tested
-against synthetic responses only.
+`audit` reads the selected AWS services through the pinned guard. IAM
+collection includes account summary, users, groups, roles, attached and inline
+policies, default managed policy versions, trust policies, boundaries, password
+policy and per-user login, MFA and access-key metadata. Only counts and key
+age are retained for credentials. Policy documents are summarized and discarded.
+The collector reports observed statements and sensitive actions. It cannot
+prove effective access without session, organization, resource policy and
+condition context. Legacy effective-access checks can remain unknown.
+
+Other reads cover security groups, EC2 metadata, CloudTrail and S3 posture.
+S3 policy bodies are discarded and object contents are never read. Collection
+has bounded request and response budgets. Denied, truncated or unsupported
+data leaves coverage incomplete. Tests use synthetic responses only.
 
 Use short-lived session credentials of a read-only role
 (`internal/infra/aws_readonly_policy.json`). Keep the files in a private

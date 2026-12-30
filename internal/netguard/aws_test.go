@@ -214,6 +214,42 @@ func TestAWSRefusesAnythingElse(t *testing.T) {
 	}
 }
 
+func TestAWSIAMReadsAreBoundAndEncoded(t *testing.T) {
+	f := newAWSFixture(t, ok200)
+	a := f.open(t)
+	for _, tc := range []struct {
+		read AWSRead
+		arg  string
+	}{
+		{AWSAuthorizationDetails, "page+token"},
+		{AWSPasswordPolicy, ""},
+		{AWSLoginProfile, "alice"},
+		{AWSMFADevices, "alice"},
+		{AWSAccessKeys, "alice"},
+	} {
+		if _, err := a.Read(context.Background(), tc.read, "ap-south-1", tc.arg); err != nil {
+			t.Fatal(tc.read, err)
+		}
+	}
+	got := strings.Join(f.requests(), "\n")
+	for _, want := range []string{
+		"Action=GetAccountAuthorizationDetails&Marker=page%2Btoken&MaxItems=1000&Version=2010-05-08",
+		"Action=GetAccountPasswordPolicy&Version=2010-05-08",
+		"Action=GetLoginProfile&UserName=alice&Version=2010-05-08",
+		"Action=ListMFADevices&MaxItems=1000&UserName=alice&Version=2010-05-08",
+		"Action=ListAccessKeys&MaxItems=1000&UserName=alice&Version=2010-05-08",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	for _, name := range []string{"", "alice&Action=DeleteUser", "arn:aws:iam::123456789012:user/alice"} {
+		if _, err := a.Read(context.Background(), AWSAccessKeys, "ap-south-1", name); !errors.Is(err, ErrAWS) {
+			t.Errorf("accepted invalid user %q: %v", name, err)
+		}
+	}
+}
+
 func TestAWSTellsDenialFromFailureFromStop(t *testing.T) {
 	status := http.StatusForbidden
 	f := newAWSFixture(t, func(w http.ResponseWriter, _ *http.Request) {

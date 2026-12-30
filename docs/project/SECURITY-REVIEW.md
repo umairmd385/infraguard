@@ -76,3 +76,25 @@ unknown-expression handling and no-provider execution in
 inherited security contexts. Verify native Linux storage and network behavior,
 all output channels, and release gates independently. Local tests do not
 constitute independent acceptance.
+
+## Phase 8 review scope
+
+Review the fixed IAM authorization-details, password-policy and per-user
+credential metadata reads in `internal/netguard` and `internal/awscollect`.
+Confirm account binding, pagination, request budgets, missing documents,
+conditions, explicit denies and permission boundaries. Observed statements
+cannot establish effective access without session, organization and resource
+policy context. Verify that access key identifiers and MFA serial numbers are
+not persisted.
+
+Review Kubernetes role resolution, namespace scope, aggregated role rules,
+subject handling, resource-name restrictions and missing references in
+`internal/kubecollect`. Review declared NetworkPolicies, services and ingresses
+against the minimal native ClusterRole. Network policy declarations do not
+prove enforcement or reachability. Admission configuration and Gateway API
+collection remain unimplemented.
+
+Review the [confidentiality matrix](../guide/confidential-reporting.md), key
+ownership at the network guard boundary and every plaintext output channel.
+Current local tests are not independent acceptance. Native Linux qualification,
+administrator-owned network enforcement and hardware durability remain open.

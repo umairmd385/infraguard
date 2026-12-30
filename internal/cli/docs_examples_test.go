@@ -49,6 +49,14 @@ func TestDocumentedCommandsParse(t *testing.T) {
 		cmd, _, _ = strings.Cut(cmd, " |")
 		cmd, _, _ = strings.Cut(cmd, " &&")
 		args := strings.Fields(cmd)[1:]
+		if len(args) > 0 && slices.Contains([]string{"report", "diff", "history", "correlate", "anchor"}, args[0]) {
+			var valid bool
+			args, _, valid = extractDecryptKey(args)
+			if !valid {
+				t.Errorf("invalid decryption flag: %s", line)
+				continue
+			}
+		}
 		c, ok := parse(args)
 		if !ok {
 			t.Errorf("does not parse: %s", line)

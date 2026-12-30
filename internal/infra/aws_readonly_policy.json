@@ -7,6 +7,7 @@
       "Action": [
         "sts:GetCallerIdentity",
         "iam:GetAccountSummary",
+        "iam:GetAccountPasswordPolicy",
         "iam:ListUsers",
         "iam:GetAccountAuthorizationDetails",
         "s3:ListAllMyBuckets",
@@ -27,6 +28,9 @@
       "Effect": "Allow",
       "Action": [
         "iam:ListUserPolicies",
+        "iam:GetLoginProfile",
+        "iam:ListMFADevices",
+        "iam:ListAccessKeys",
         "iam:ListAttachedUserPolicies",
         "s3:GetBucketPublicAccessBlock",
         "s3:GetBucketPolicyStatus",

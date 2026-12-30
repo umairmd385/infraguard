@@ -50,7 +50,7 @@ components across at most 128 documents.
 Supply a reviewed database and its SHA-256 from an independent trusted channel.
 
 ```sh
-infraguard assess --path ./bom.json --advisories ./advisories.json \\
+infraguard assess --path ./bom.json --advisories ./advisories.json \
   --advisories-sha256 "$TRUSTED_SHA256"
 ```
 

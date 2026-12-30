@@ -50,6 +50,11 @@ const (
 	AWSS3ACL
 	AWSS3AccountBlock
 	AWSS3Policy
+	AWSAuthorizationDetails
+	AWSPasswordPolicy
+	AWSLoginProfile
+	AWSMFADevices
+	AWSAccessKeys
 )
 
 // Limits of one account connection.
@@ -78,26 +83,33 @@ type awsOperation struct {
 }
 
 var awsReads = map[AWSRead]awsOperation{
-	AWSCallerIdentity:      {"GetCallerIdentity", "sts", "2011-06-15", false},
-	AWSAccountSummary:      {"GetAccountSummary", "iam", "2010-05-08", false},
-	AWSRegions:             {"DescribeRegions", "ec2", "2016-11-15", false},
-	AWSVpcs:                {"DescribeVpcs", "ec2", "2016-11-15", true},
-	AWSSecurityGroups:      {"DescribeSecurityGroups", "ec2", "2016-11-15", true},
-	AWSInstances:           {"DescribeInstances", "ec2", "2016-11-15", true},
-	AWSNetworkInterfaces:   {"DescribeNetworkInterfaces", "ec2", "2016-11-15", true},
-	AWSTrails:              {"DescribeTrails", "cloudtrail", "", false},
-	AWSTrailStatus:         {"GetTrailStatus", "cloudtrail", "", false},
-	AWSS3Buckets:           {"ListBuckets", "s3", "", true},
-	AWSS3PublicAccessBlock: {"GetBucketPublicAccessBlock", "s3", "", false},
-	AWSS3PolicyStatus:      {"GetBucketPolicyStatus", "s3", "", false},
-	AWSS3Encryption:        {"GetBucketEncryption", "s3", "", false},
-	AWSS3Versioning:        {"GetBucketVersioning", "s3", "", false},
-	AWSS3Logging:           {"GetBucketLogging", "s3", "", false},
-	AWSS3Ownership:         {"GetBucketOwnershipControls", "s3", "", false},
-	AWSS3Policy:            {"GetBucketPolicy", "s3", "", false},
-	AWSS3AccountBlock:      {"GetAccountPublicAccessBlock", "s3-control", "", false},
-	AWSS3ACL:               {"GetBucketAcl", "s3", "", false},
+	AWSCallerIdentity:       {"GetCallerIdentity", "sts", "2011-06-15", false},
+	AWSAccountSummary:       {"GetAccountSummary", "iam", "2010-05-08", false},
+	AWSRegions:              {"DescribeRegions", "ec2", "2016-11-15", false},
+	AWSVpcs:                 {"DescribeVpcs", "ec2", "2016-11-15", true},
+	AWSSecurityGroups:       {"DescribeSecurityGroups", "ec2", "2016-11-15", true},
+	AWSInstances:            {"DescribeInstances", "ec2", "2016-11-15", true},
+	AWSNetworkInterfaces:    {"DescribeNetworkInterfaces", "ec2", "2016-11-15", true},
+	AWSTrails:               {"DescribeTrails", "cloudtrail", "", false},
+	AWSTrailStatus:          {"GetTrailStatus", "cloudtrail", "", false},
+	AWSS3Buckets:            {"ListBuckets", "s3", "", true},
+	AWSS3PublicAccessBlock:  {"GetBucketPublicAccessBlock", "s3", "", false},
+	AWSS3PolicyStatus:       {"GetBucketPolicyStatus", "s3", "", false},
+	AWSS3Encryption:         {"GetBucketEncryption", "s3", "", false},
+	AWSS3Versioning:         {"GetBucketVersioning", "s3", "", false},
+	AWSS3Logging:            {"GetBucketLogging", "s3", "", false},
+	AWSS3Ownership:          {"GetBucketOwnershipControls", "s3", "", false},
+	AWSS3Policy:             {"GetBucketPolicy", "s3", "", false},
+	AWSS3AccountBlock:       {"GetAccountPublicAccessBlock", "s3-control", "", false},
+	AWSS3ACL:                {"GetBucketAcl", "s3", "", false},
+	AWSAuthorizationDetails: {"GetAccountAuthorizationDetails", "iam", "2010-05-08", true},
+	AWSPasswordPolicy:       {"GetAccountPasswordPolicy", "iam", "2010-05-08", false},
+	AWSLoginProfile:         {"GetLoginProfile", "iam", "2010-05-08", false},
+	AWSMFADevices:           {"ListMFADevices", "iam", "2010-05-08", false},
+	AWSAccessKeys:           {"ListAccessKeys", "iam", "2010-05-08", false},
 }
+
+var iamUserName = regexp.MustCompile(`^[A-Za-z0-9_+=,.@-]{1,64}$`)
 
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
@@ -189,6 +201,10 @@ func (a *AWS) Read(ctx context.Context, read AWSRead, region, arg string) ([]byt
 	if !ok || !slices.Contains(a.b.Regions, region) || len(arg) > maxAWSToken {
 		return nil, ErrAWS
 	}
+	userRead := read == AWSLoginProfile || read == AWSMFADevices || read == AWSAccessKeys
+	if userRead && !iamUserName.MatchString(arg) {
+		return nil, ErrAWS
+	}
 	if read == AWSS3AccountBlock && arg != "" {
 		return nil, ErrAWS
 	}
@@ -200,7 +216,7 @@ func (a *AWS) Read(ctx context.Context, read AWSRead, region, arg string) ([]byt
 		if m := trailARN.FindStringSubmatch(arg); m == nil || m[1] != a.b.Account {
 			return nil, ErrAWS
 		}
-	} else if arg != "" && !op.paged {
+	} else if arg != "" && !op.paged && !userRead {
 		return nil, ErrAWS
 	}
 	a.mu.Lock()
@@ -261,10 +277,23 @@ func (a *AWS) send(ctx context.Context, op awsOperation, region, arg string) ([]
 		// S3 uses a signed GET with a bounded, fixed query below.
 	} else if op.version != "" {
 		form := url.Values{"Action": {op.name}, "Version": {op.version}}
+		if op.name == "GetLoginProfile" || op.name == "ListMFADevices" || op.name == "ListAccessKeys" {
+			form.Set("UserName", arg)
+			if op.name != "GetLoginProfile" {
+				form.Set("MaxItems", "1000")
+			}
+		}
 		if op.paged {
-			form.Set("MaxResults", "1000")
-			if arg != "" {
-				form.Set("NextToken", arg)
+			if op.service == "iam" {
+				form.Set("MaxItems", "1000")
+				if arg != "" {
+					form.Set("Marker", arg)
+				}
+			} else {
+				form.Set("MaxResults", "1000")
+				if arg != "" {
+					form.Set("NextToken", arg)
+				}
 			}
 		}
 		body = []byte(form.Encode())
@@ -389,6 +418,14 @@ func (a *AWS) send(ctx context.Context, op awsOperation, region, arg string) ([]
 		return nil, ErrAWSUnavailable
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
 		return nil, ErrAWSDenied
+	case resp.StatusCode == http.StatusNotFound && op.service == "iam" && (op.name == "GetLoginProfile" || op.name == "GetAccountPasswordPolicy"):
+		var doc struct {
+			Code string `xml:"Error>Code"`
+		}
+		if xml.Unmarshal(raw, &doc) == nil && doc.Code == "NoSuchEntity" {
+			return nil, ErrAWSNotConfigured
+		}
+		return nil, ErrAWSUnavailable
 	case resp.StatusCode == http.StatusNotFound && (op.service == "s3" || op.service == "s3-control"):
 		var doc struct {
 			Code string `xml:"Code"`

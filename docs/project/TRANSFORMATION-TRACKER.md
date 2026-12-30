@@ -1,5 +1,47 @@
 # Production transformation tracker
 
+## Phase 8 status
+
+InfraGuard remains **pre-release**. The owner-approved Phase 7 baseline is
+`b176482d2d8f189097d0c0e0db32db4f6f4a2a84` on `phase-8-qualification`.
+The baseline source fingerprint was
+`a5d0a3b23c64a6fbbd698675c9349e338a3cfef27a09b2fb3defac384f26080d`.
+The current working-tree fingerprint is `0760fd609811173a24bd3131db28f83436b69b25e0566e5cd3400a5e5f13ad96`, calculated
+with `python3 scripts/qualification/source-identity.py`. The tracker and ignored
+files are excluded. The current changes are uncommitted. No push or release
+was performed. See [qualification evidence](PHASE-8-QUALIFICATION.md).
+
+| Original task | Status | Evidence and remaining acceptance |
+|---|---|---|
+| P7-01 | LOCALLY_VERIFIED | Baseline reviewed and committed locally with owner approval |
+| P7-02 | IN_PROGRESS | Guard key ownership and documentation examples corrected. Independent review and exhaustive channel tests remain |
+| P7-03 | BLOCKED | Native arm64 diagnostic build, vet and selected race tests passed. Full ext4, namespace, packet and amd64 gates remain |
+| P7-04 | BLOCKED | Application-only restriction remains. Administrator-owned enforcement and independent verification required |
+| P7-05 | LOCALLY_VERIFIED | Historical independent signing fixtures retained. Native transport qualification remains open |
+| P7-06 | IN_PROGRESS | Protection matrix reconciled. Portable crypto and selected race tests pass. Native rotation, recovery and channel qualification remain |
+| P7-07 | IN_PROGRESS | Existing S3 synthetic tests pass. Native transport and qualified execution remain open |
+| P7-08 | IN_PROGRESS | Typed IAM identity, policy, trust, boundary, password and credential metadata reads implemented. Synthetic tests pass. Effective access and full native qualification remain open |
+| P7-09 | IN_PROGRESS | Typed RBAC, ServiceAccount, NetworkPolicy, Service and Ingress reads implemented. Missing role and denied-read tests pass. Admission configurations, Gateway API and native qualification remain open |
+| P7-10 | IN_PROGRESS | Literal Terraform assessment remains partial |
+| P7-11 | IN_PROGRESS | Dockerfile and Kubernetes offline syntax coverage remains partial |
+| P7-12 | IN_PROGRESS | Secret detection precision and comprehensive output-channel tests remain open |
+| P7-13 | IN_PROGRESS | Go advisory matching remains limited |
+| P7-14 | IN_PROGRESS | Domain and protocol catalogue integration remains open |
+| P7-15 | NOT_STARTED | Unified assessment workflow and per-module coverage remain open |
+| P7-16 | IN_PROGRESS | Three portable Terraform benchmark runs at four sizes recorded. Full pipeline and Linux budgets remain |
+| P7-17 | NOT_STARTED | Evidence-backed graph deferred until collectors stabilize |
+| P7-18 | NOT_STARTED | Technical control mappings and licensing review remain open |
+| P7-19 | IN_PROGRESS | Reporting improvements and remediation verification remain open |
+| P7-20 | IN_PROGRESS | End-to-end offline onboarding and CI example qualification remain open |
+| P7-21 | NOT_STARTED | Reproducible competitor correctness harness remains open |
+| P7-22 | IN_PROGRESS | Release authenticity, vulnerability scan and independent publisher enrollment remain open |
+| P7-23 | BLOCKED | Independent review and hardware durability require owner-provided resources |
+| P7-24 | IN_PROGRESS | 368 source matches and 26 scheduled fuzz targets counted. Full execution requires a frozen candidate |
+
+The next actionable task is owner approval to freeze the current source,
+followed by the mandatory native qualification matrix. No task is marked
+QUALIFIED or EXTERNALLY_VERIFIED on the strength of local diagnostics.
+
 ## Phase 7 status
 
 InfraGuard remains **pre-release**. The starting commit was

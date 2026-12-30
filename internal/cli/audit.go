@@ -38,8 +38,6 @@ var expectFor = func(planner.Check) *engine.Scope { return nil }
 func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag *output.Sink) int {
 	start := time.Now()
 	settings := run.Settings()
-	reportKey, _ := run.EncryptionKey()
-	defer clear(reportKey)
 	plan := planner.Build(run).Checks
 	if len(plan) > engine.MaxChecks {
 		diag.Line("refusing to audit: the plan exceeds %d checks", engine.MaxChecks)
@@ -161,7 +159,7 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 	// storage may cut an oversized report down.
 	var published store.Result
 	if err == nil {
-		published, err = store.InspectWithKey(root, run.RunID(), reportKey)
+		published, err = guard.InspectPublished()
 		if err == nil && !published.Published {
 			err = fmt.Errorf("published report does not verify: %s", published.Reason)
 		}
