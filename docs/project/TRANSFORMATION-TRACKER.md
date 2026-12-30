@@ -6,10 +6,18 @@ InfraGuard remains **pre-release**. The owner-approved Phase 7 baseline is
 `b176482d2d8f189097d0c0e0db32db4f6f4a2a84` on `phase-8-qualification`.
 The baseline source fingerprint was
 `a5d0a3b23c64a6fbbd698675c9349e338a3cfef27a09b2fb3defac384f26080d`.
-The current working-tree fingerprint is `0760fd609811173a24bd3131db28f83436b69b25e0566e5cd3400a5e5f13ad96`, calculated
+The candidate fingerprint is `0760fd609811173a24bd3131db28f83436b69b25e0566e5cd3400a5e5f13ad96`, calculated
 with `python3 scripts/qualification/source-identity.py`. The tracker and ignored
-files are excluded. The current changes are uncommitted. No push or release
-was performed. See [qualification evidence](PHASE-8-QUALIFICATION.md).
+files are excluded. The approved source was committed locally as
+`202cacd59bb0eb4e07c6c0ff59417e2e6300cb54`. No push or release was performed.
+See [qualification evidence](PHASE-8-QUALIFICATION.md).
+
+The local gating-script tests and `go mod verify` passed. A targeted mutation
+run on the committed candidate caught `P7-S3-ACCOUNT-BLOCK` on Darwin arm64.
+Its evidence is under `evidence/qualification/mutations/20261230T174852Z`.
+Five-second Darwin fuzz diagnostics passed for the AWS and Kubernetes
+collector targets. These runs do not satisfy the full Linux mutation and
+scheduled fuzz gates.
 
 | Original task | Status | Evidence and remaining acceptance |
 |---|---|---|
@@ -38,8 +46,8 @@ was performed. See [qualification evidence](PHASE-8-QUALIFICATION.md).
 | P7-23 | BLOCKED | Independent review and hardware durability require owner-provided resources |
 | P7-24 | IN_PROGRESS | 368 source matches and 26 scheduled fuzz targets counted. Full execution requires a frozen candidate |
 
-The next actionable task is owner approval to freeze the current source,
-followed by the mandatory native qualification matrix. No task is marked
+The next actionable task is to run the mandatory native qualification
+matrix on the frozen candidate. No task is marked
 QUALIFIED or EXTERNALLY_VERIFIED on the strength of local diagnostics.
 
 ## Phase 7 status
