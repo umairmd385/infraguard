@@ -1,35 +1,14 @@
 package netguard
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"slices"
 	"strconv"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/findings"
 )
-
-// CollectionContext ends when the guard, storage or assessment ends.
-func (g *Guard) CollectionContext() context.Context { return g.ctx }
-
-// RecordCollection records a native Kubernetes collection decision before
-// the request or its result is used. No credentials or response bodies enter
-// the ledger.
-func (g *Guard) RecordCollection(target, operation, decision string) error {
-	if g.healthy() != nil || g.run.Check() != nil || g.run.Activity() != "kubernetes" ||
-		g.run.Digests()["connection"] == "" ||
-		!slices.Contains(g.run.Clusters(), target) ||
-		!slices.Contains([]string{"identity", "cluster_identity", "namespaces", "pods"}, operation) ||
-		!slices.Contains([]string{"allowed", "completed", "failed"}, decision) {
-		return errors.New("collection decision refused")
-	}
-	return g.record("authorization", map[string]string{"asset": target, "operation": operation,
-		"decision": decision, "connection_sha256": g.run.Digests()["connection"]})
-}
 
 // The guard creates the run's storage and keeps it (ADR-0013). These are the
 // only things a supervisor may add to it.

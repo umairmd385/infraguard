@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/infra"
 )
 
 // problem is the findings of one scan that share a rule, a severity and a fix.
@@ -22,66 +23,13 @@ type problem struct {
 }
 
 // ruleTitles names each rule in general terms, whatever object it is about.
-var ruleTitles = map[string]string{
-	"aws-ec2-imdsv1-enabled":         "EC2 instance allows IMDSv1",
-	"cloudtrail-not-multiregion":     "No multi-region CloudTrail is logging",
-	"cloudtrail-validation-disabled": "CloudTrail log validation is disabled",
-	"iam-admin-role":                 "Role has administrator access",
-	"iam-escalation-path":            "Principal can escalate privileges",
-	"iam-wildcard-admin":             "User has wildcard administrator access",
-	"root-access-keys-present":       "Root user has access keys",
-	"root-mfa-disabled":              "Root user has no MFA",
-	"s3-public-access-block-missing": "Bucket lacks Public Access Block",
-	"s3-public-policy":               "Bucket policy allows public access",
-	"vpc-default-open":               "Default security group is open to the internet",
-	"vpc-open-admin-port":            "Admin port is open to the internet",
-	"vpc-open-ai-port":               "AI or vector port is open to the internet",
-	"vpc-open-all-ports":             "Every port is open to the internet",
-	"vpc-open-data-port":             "Data store port is open to the internet",
-	"vpc-open-port":                  "Other ports are open to the internet",
-
-	"k8s-admin-ui-unknown-scheme": "Admin UI may be routed externally",
-	"k8s-cluster-admin-binding":   "Subject is bound to cluster-admin",
-	"k8s-default-allow-namespace": "Namespace has no NetworkPolicy",
-	"k8s-namespace-egress-open":   "Namespace does not deny outbound traffic by default",
-	"k8s-namespace-ingress-open":  "Namespace does not deny inbound traffic by default",
-
-	"k8s-netpol-enforcement-unverified": "NetworkPolicy enforcement is not verified",
-	"k8s-internal-admin":                "Admin tool or data store is offered inside the cluster",
-	pathRule:                            "Subject can reach control of the cluster",
-	"k8s-exposed-admin-ui":              "Admin UI is routed externally",
-	"k8s-exposed-ai-service":            "Workload declares an AI service port",
-	"k8s-host-namespace-shared":         "Workload shares host namespaces",
-	"k8s-hostpath-mount":                "Workload mounts node hostPath volumes",
-	"k8s-irsa-role":                     "Workload is annotated with an IAM role",
-	"k8s-open-loadbalancer":             "LoadBalancer is open to the internet",
-	"k8s-plain-http-gateway":            "Gateway serves plain HTTP",
-	"k8s-plain-http-ingress":            "Ingress serves plain HTTP",
-	"k8s-privileged-pod":                "Privileged workload",
-	"k8s-psa-missing":                   "Namespace has no Pod Security enforcement",
-	"k8s-psa-privileged":                "Namespace enforces only the privileged level",
-	"k8s-power-admission":               "Binding can change admission control",
-	"k8s-power-approve-certs":           "Binding can approve certificates",
-	"k8s-power-exec":                    "Binding can exec into pods",
-	"k8s-power-grant":                   "Binding can grant itself roles",
-	"k8s-power-impersonate":             "Binding can impersonate",
-	"k8s-power-kubelet":                 "Binding can reach the kubelet",
-	"k8s-power-mint-tokens":             "Binding can mint ServiceAccount tokens",
-	"k8s-power-run-workloads":           "Binding can run workloads",
-	"k8s-rbac-secrets-access":           "Binding grants access to Secrets",
-	"k8s-rbac-wildcard":                 "Binding grants wildcard rules",
-	"k8s-root-container":                "Workload may run as root",
-	"k8s-sa-token-mounted":              "Workload mounts a ServiceAccount token",
-	"k8s-writable-rootfs":               "Workload has a writable root filesystem",
-
-	"docker-icc-enabled":          "Containers can talk to each other freely",
-	"docker-no-new-privs-missing": "Containers may gain new privileges",
-	"docker-socket-mounted":       "Container is privileged or mounts docker.sock",
-	"docker-unencrypted-tcp":      "Docker listens on unencrypted TCP",
-	"host-insecure-sysctl":        "Insecure kernel setting",
-	"host-ssh-password-auth":      "SSH allows password login",
-	"host-ssh-root-login":         "SSH allows root login",
-}
+var ruleTitles = func() map[string]string {
+	titles := map[string]string{}
+	for _, r := range infra.Rules() {
+		titles[r.ID] = r.Title
+	}
+	return titles
+}()
 
 // groupFindings puts every finding into exactly one problem: workloads before
 // platform, then by severity, then the problem with the most objects.

@@ -21,7 +21,7 @@ fi
 
 # gated qualification tests (each has its own step, TestNucleiEndToEnd the
 # nuclei-e2e job) and subprocess helpers
-allowed="TestQualifyShutdownLatency TestQualifyFullReportLifecycle TestQualifyResourceLimits TestCrashHelper TestCrossProcessHelper TestConcurrentOSProcessesDoNotCorruptEachOthersRun TestNucleiEndToEnd"
+allowed="TestQualifyShutdownLatency TestQualifyFullReportLifecycle TestQualifyResourceLimits TestCrashHelper TestCrossProcessHelper TestConcurrentOSProcessesDoNotCorruptEachOthersRun TestNucleiEndToEnd TestExportSARIFSchemaFixtures"
 [ "$(go env GOARCH)" = amd64 ] || allowed="$allowed TestUnsupportedArchitectureBinaryRefuses"
 
 pkgs="$(go list ./...)" # a failing list stops here; it must not shrink the test set

@@ -292,6 +292,35 @@ func (r *Run) KubernetesBinding() (clusterbind.Binding, bool) {
 	return *r.s.clusterBinding, true
 }
 
+// AWSBinding returns a grant-pinned account connection containing secret keys.
+// Callers must never log or serialize it.
+func (r *Run) AWSBinding() (clusterbind.AWSBinding, bool) {
+	if r.Check() != nil || r.s.awsBinding == nil {
+		return clusterbind.AWSBinding{}, false
+	}
+	b := *r.s.awsBinding
+	b.Regions = slices.Clone(b.Regions)
+	return b, true
+}
+
+// EncryptionKey is the key this run encrypts its raw files with, if it has one.
+// Callers must never log or serialize it.
+func (r *Run) EncryptionKey() ([]byte, bool) {
+	if r.Check() != nil || r.s.encryptionKey == nil {
+		return nil, false
+	}
+	return slices.Clone(r.s.encryptionKey), true
+}
+
+// ConnectionIsolation is the grant's acknowledged isolation mode for the bound
+// cluster connection, empty without one or once the run has ended.
+func (r *Run) ConnectionIsolation() string {
+	if r.Check() != nil {
+		return ""
+	}
+	return r.s.connectionIsolation
+}
+
 // Hosts lists declared host target names (M9).
 func (r *Run) Hosts() []string {
 	if !r.live() {

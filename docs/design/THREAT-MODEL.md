@@ -70,4 +70,4 @@ enrolled key. A compromised runner or signing key can produce valid signatures
 for malicious artifacts. Protect workflow changes, release tags and key access.
 Runner-generated provenance is not independent evidence of a clean build.
 
-Native Kubernetes collection uses the grant-pinned transport in [ADR-0017](ADR/0017-pinned-kubernetes-collection.md). Its restrictions are application-enforced. A compromised process or overprivileged token remains a risk.
+Native Kubernetes collection uses the grant-pinned transport in [ADR-0017](ADR/0017-pinned-kubernetes-collection.md), owned by `netguard` ([ADR-0019](ADR/0019-guard-owned-cluster-transport.md)). Its restrictions are application-enforced. A compromised process or overprivileged token remains a risk. The process that holds the token also parses the responses ([ADR-0020](ADR/0020-remove-collector-worker.md)) and is not OS-confined. Native AWS collection ([ADR-0021](ADR/0021-pinned-aws-collection.md)) holds static or session keys in the same process under the same limits.

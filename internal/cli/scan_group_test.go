@@ -119,7 +119,9 @@ func TestGroupingOrderTitlesAndObjects(t *testing.T) {
 	}
 }
 
-func TestEveryRuleHasATitle(t *testing.T) {
+// everyRuleFindings raises every rule this build has at least once.
+func everyRuleFindings(t *testing.T) []findings.Finding {
+	t.Helper()
 	parse := func(err error) {
 		if err != nil {
 			t.Fatal(err)
@@ -139,7 +141,7 @@ func TestEveryRuleHasATitle(t *testing.T) {
 	parse(err)
 	k8s, err := infra.ParseK8sSnapshot([]byte(`{
 		"metadata": {"powers_recorded": true},
-		"workloads": [{"namespace": "a", "name": "w", "privileged": true, "host_namespace": true,
+		"workloads": [{"namespace": "a", "name": "w", "privileged": true, "host_namespace": true, "run_as_non_root": false,
 			"host_path_mounts": true, "automount_sa_token": true, "writable_rootfs": true,
 			"exposed_ai_port": true, "service_account_names": ["s"]}],
 		"rbac_bindings": [{"name": "crb/b", "subject": "User:u", "cluster_admin": true,
@@ -173,7 +175,11 @@ func TestEveryRuleHasATitle(t *testing.T) {
 	list = append(list, more...)
 	_, more = infra.EvaluateHost("h1", []string{"docker-daemon", "host-sysctl", "host-ssh"}, host)
 	list = append(list, more...)
+	return list
+}
 
+func TestEveryRuleHasATitle(t *testing.T) {
+	list := everyRuleFindings(t)
 	want := []string{
 		"root-mfa-disabled", "root-access-keys-present", "iam-wildcard-admin", "iam-escalation-path",
 		"iam-admin-role", "s3-public-access-block-missing", "s3-public-policy", "vpc-open-all-ports",

@@ -224,11 +224,20 @@ func (d *decoder) grant(path string, n *node) Grant {
 	if !sha256Hex.MatchString(g.DocumentSHA256) {
 		bad("document_sha256", "must be 64 lowercase hexadecimal characters")
 	}
-	if o.m["connection_sha256"] != nil && (g.Activity != "kubernetes" || !sha256Hex.MatchString(g.ConnectionSHA256)) {
-		bad("connection_sha256", "requires a Kubernetes grant and 64 lowercase hexadecimal characters")
+	pinnable := g.Activity == "kubernetes" || g.Activity == "cloud"
+	if o.m["connection_sha256"] != nil && (!pinnable || !sha256Hex.MatchString(g.ConnectionSHA256)) {
+		bad("connection_sha256", "requires a Kubernetes or cloud grant and 64 lowercase hexadecimal characters")
 	}
-	if o.m["connection_isolation"] != nil && (g.Activity != "kubernetes" || g.ConnectionSHA256 == "" || g.ConnectionIsolation != "application_only") {
-		bad("connection_isolation", "requires a pinned Kubernetes connection and explicit application_only acknowledgement")
+	switch {
+	case o.m["connection_isolation"] == nil:
+	case g.ConnectionIsolation == "isolated_worker":
+		bad("connection_isolation", "isolated_worker was removed (ADR-0020): replace it with application_only")
+	case !pinnable || g.ConnectionSHA256 == "" || !ConnectionIsolationMode(g.ConnectionIsolation):
+		bad("connection_isolation", "requires a pinned connection and explicit application_only acknowledgement")
 	}
 	return g
 }
+
+// ConnectionIsolationMode reports whether a grant acknowledges how a pinned
+// connection runs: in this process, restricted by application code only.
+func ConnectionIsolationMode(mode string) bool { return mode == "application_only" }

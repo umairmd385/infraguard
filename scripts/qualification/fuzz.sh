@@ -14,6 +14,8 @@ while read -r package target; do
   go test "./internal/$package" -run '^$' -fuzz "^$target\$" -fuzztime "$FUZZTIME"
 done <<'TARGETS'
 audit FuzzVerify
+kubecollect FuzzCollect
+awscollect FuzzCollect
 findings FuzzDecode
 hostname FuzzCanonical
 config FuzzParse

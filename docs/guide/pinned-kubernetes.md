@@ -34,10 +34,12 @@ these fields. Replace every example value with independently verified data.
 In the audit configuration set `infra.kubernetes_connection_file: binding.json`
 instead of `infra.snapshot_file`. Declare exactly one cluster in scope. In the
 selected Kubernetes grant add `connection_sha256` with the SHA-256 of the
-exact binding file and `connection_isolation: application_only` to explicitly
-acknowledge the absence of OS-enforced isolation. Without this acknowledgement
-the run is refused. Have the approver review the binding before issuing the
-grant. Never put the token in the binding, command line or logs.
+exact binding file and `connection_isolation: application_only`. It
+acknowledges that the connection is restricted by application code, not by the
+operating system. Without it the run is refused. (`isolated_worker` was removed
+before any release; see [ADR-0020](../design/ADR/0020-remove-collector-worker.md).)
+Have the approver review the binding before issuing the grant. Never put the
+token in the binding, command line or logs.
 
 ```bash
 infraguard validate --config k8s.yaml
@@ -48,6 +50,10 @@ infraguard audit --config k8s.yaml
 
 If the token expires or rotates, obtain a new token, update the binding and
 approve its new digest. Redirects, identity mismatches, changed files and
-unavailable ledger storage fail closed. Network restrictions are enforced by
-the native client within the application. They do not constrain other processes
-or a compromised InfraGuard process. See [ADR-0017](../design/ADR/0017-pinned-kubernetes-collection.md).
+unavailable ledger storage fail closed. The process that holds the token
+restricts its connections in application code, which does not constrain a
+compromised InfraGuard process.
+
+For independent enforcement of the endpoint, run the audit under the system unit
+shown in [ADR-0019](../design/ADR/0019-guard-owned-cluster-transport.md). A
+`systemd --user` unit does not enforce address rules.

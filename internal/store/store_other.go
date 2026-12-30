@@ -17,6 +17,9 @@ func Create(context.Context, string, string, func() time.Time) (*Run, error) {
 	return nil, ErrUnsupported
 }
 
+// Seal refuses.
+func (*Run) Seal([]byte) error { return ErrUnsupported }
+
 // Publish refuses.
 func (*Run) Publish(findings.Report) (string, error) { return "", ErrUnsupported }
 

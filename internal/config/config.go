@@ -95,6 +95,7 @@ type Passive struct{ Providers []string }
 type Infra struct {
 	SnapshotFile             string
 	KubernetesConnectionFile string
+	AWSConnectionFile        string
 	MaxSnapshotAge           time.Duration
 }
 
@@ -111,7 +112,10 @@ type Policy struct {
 // Reporting selects report output.
 type Reporting struct {
 	OutputDirectory string
-	Formats         []string
+	// EncryptionKeyFile holds the key a run encrypts its input and evidence
+	// with; empty keeps them in plaintext.
+	EncryptionKeyFile string
+	Formats           []string
 }
 
 var (
@@ -176,6 +180,17 @@ func Load(path string) (*Config, error) {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
 	c.Reporting.OutputDirectory = out
+	if key := c.Reporting.EncryptionKeyFile; key != "" {
+		resolved, err := outputDirectory(path, key)
+		if err != nil {
+			return nil, invalid("reporting.encryption_key_file", 0, "encryption key: "+err.Error())
+		}
+		// A key kept with what it encrypts protects nothing.
+		if strings.HasPrefix(resolved, out+"/") {
+			return nil, invalid("reporting.encryption_key_file", 0, "encryption key must not be inside the report directory")
+		}
+		c.Reporting.EncryptionKeyFile = resolved
+	}
 	for i, rp := range c.Scope.Repositories {
 		resolved, err := outputDirectory(path, rp)
 		if err != nil {
@@ -196,6 +211,13 @@ func Load(path string) (*Config, error) {
 			return nil, invalid("infra.kubernetes_connection_file", 0, err.Error())
 		}
 		c.Infra.KubernetesConnectionFile = resolved
+	}
+	if c.Infra.AWSConnectionFile != "" {
+		resolved, err := outputDirectory(path, c.Infra.AWSConnectionFile)
+		if err != nil {
+			return nil, invalid("infra.aws_connection_file", 0, err.Error())
+		}
+		c.Infra.AWSConnectionFile = resolved
 	}
 	abs, err := safefile.Absolute(path)
 	if err != nil {
@@ -547,7 +569,7 @@ func (c *Config) settings(d *decoder, root object) {
 		c.Passive.Providers = providers
 	}
 
-	infra := root.child("infra", "snapshot_file", "max_snapshot_age", "kubernetes_connection_file")
+	infra := root.child("infra", "snapshot_file", "max_snapshot_age", "kubernetes_connection_file", "aws_connection_file")
 	snap := infra.str("snapshot_file", "")
 	connection := infra.str("kubernetes_connection_file", "")
 	if connection != "" {
@@ -555,6 +577,12 @@ func (c *Config) settings(d *decoder, root object) {
 			d.fail("infra.kubernetes_connection_file", infra.m["kubernetes_connection_file"], "requires kubernetes activity, no snapshot_file, and a relative path")
 		}
 		c.Infra.KubernetesConnectionFile = connection
+	}
+	if aws := infra.str("aws_connection_file", ""); aws != "" {
+		if c.Assessment.Activity != "cloud" || snap != "" || !isLocalFilePath(aws) {
+			d.fail("infra.aws_connection_file", infra.m["aws_connection_file"], "requires cloud activity, no snapshot_file, and a relative path")
+		}
+		c.Infra.AWSConnectionFile = aws
 	}
 	maxAge := infra.duration("max_snapshot_age", 0, 720*time.Hour)
 	isInfraActivity := c.Assessment.Activity == "cloud" || c.Assessment.Activity == "kubernetes" || c.Assessment.Activity == "host"
@@ -591,10 +619,16 @@ func (c *Config) settings(d *decoder, root object) {
 		d.fail("policy.additional_mandatory_checks", policy.m["additional_mandatory_checks"], "names no check known to this build")
 	}
 
-	reporting := root.child("reporting", "output_directory", "formats")
+	reporting := root.child("reporting", "output_directory", "formats", "encryption_key_file")
 	c.Reporting.OutputDirectory = reporting.str("output_directory", "./reports")
 	if c.Reporting.OutputDirectory == "" {
 		d.fail("reporting.output_directory", reporting.m["output_directory"], "must not be empty")
+	}
+	if key := reporting.str("encryption_key_file", ""); key != "" {
+		if !isLocalFilePath(key) {
+			d.fail("reporting.encryption_key_file", reporting.m["encryption_key_file"], "encryption key must be a relative path inside the configuration directory")
+		}
+		c.Reporting.EncryptionKeyFile = key
 	}
 	c.Reporting.Formats = []string{"json"}
 	if reporting.m["formats"] != nil {

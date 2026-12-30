@@ -56,7 +56,7 @@ func parseProtect(args []string) (protectFlags, bool) {
 		*field = v
 	}
 	keyOK := f.key != "" && f.mode != "redact" || f.key == "" && f.mode == "redact"
-	return f, (f.kind == "snapshot" || f.kind == "evidence") && f.in != "" && f.out != "" && keyOK
+	return f, (f.kind == "snapshot" || f.kind == "evidence" || f.kind == "stored" && f.mode == "open") && f.in != "" && f.out != "" && keyOK
 }
 
 func runProtect(f protectFlags, diag *output.Sink) int {
@@ -103,7 +103,9 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 	}
 	defer clear(key)
 	limit := int64(protection.MaxPlaintext)
-	if f.mode == "open" {
+	if f.kind == "stored" {
+		limit += protection.StoredOverhead
+	} else if f.mode == "open" {
 		limit = protection.MaxEnvelope
 	}
 	raw, err := safefile.Read(f.in, limit)
@@ -113,9 +115,20 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 	}
 	defer clear(raw)
 	var result []byte
-	if f.mode == "seal" {
+	switch {
+	case f.kind == "stored":
+		// A file a run encrypted is bound to the run and its name: both are
+		// taken from where it lies.
+		in, aerr := safefile.Absolute(f.in)
+		name, sealed := strings.CutSuffix(path.Base(in), ".enc")
+		if aerr != nil || !sealed {
+			err = protection.ErrProtected
+			break
+		}
+		result, err = protection.OpenStored(key, path.Base(path.Dir(in)), name, raw)
+	case f.mode == "seal":
 		result, err = protection.Seal(f.kind, key, raw)
-	} else {
+	default:
 		result, err = protection.Open(f.kind, key, raw)
 	}
 	if err != nil {

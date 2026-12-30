@@ -548,7 +548,7 @@ func splitCSPPolicies(vals []string) []cspPolicy {
 func hasNonceOrHash(tokens []string) bool {
 	for _, raw := range tokens {
 		tok := strings.ToLower(raw)
-		if !strings.HasPrefix(tok, "'") || !strings.HasSuffix(tok, "'") {
+		if len(tok) < 2 || !strings.HasPrefix(tok, "'") || !strings.HasSuffix(tok, "'") {
 			continue
 		}
 		inner := tok[1 : len(tok)-1]

@@ -1,5 +1,6 @@
-// Package clusterbind loads an explicitly pinned Kubernetes connection.
-// It deliberately supports only a static bearer token and an IP endpoint.
+// Package clusterbind loads explicitly pinned provider connections: a Kubernetes
+// API server with a static bearer token at an IP endpoint, or an AWS account with
+// static or session keys and approved regions.
 package clusterbind
 
 import (
@@ -58,35 +59,9 @@ func load(path, expected string, read, readSecret func(string, int64) ([]byte, e
 	if err != nil || len(expected) != 64 || hash(raw) != expected {
 		return zero, "", "", errors.New("connection binding is unreadable or does not match grant")
 	}
-	// encoding/json otherwise accepts duplicate and case-insensitive keys.
-	keys := json.NewDecoder(bytes.NewReader(raw))
-	first, err := keys.Token()
-	if err != nil || first != json.Delim('{') {
-		return zero, "", "", errors.New("invalid connection binding")
-	}
-	seen := map[string]bool{}
-	for keys.More() {
-		tok, err := keys.Token()
-		key, ok := tok.(string)
-		if err != nil || !ok || seen[key] || !slices.Contains([]string{
-			"version", "endpoint", "server_name", "ca_pem", "cluster_uid", "username", "token_file", "token_sha256",
-		}, key) {
-			return zero, "", "", errors.New("invalid connection field")
-		}
-		seen[key] = true
-		var value json.RawMessage
-		if keys.Decode(&value) != nil {
-			return zero, "", "", errors.New("invalid connection field")
-		}
-	}
 	var doc document
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
-		return zero, "", "", errors.New("invalid connection binding")
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return zero, "", "", errors.New("trailing connection data")
+	if err := strict(raw, &doc, "version", "endpoint", "server_name", "ca_pem", "cluster_uid", "username", "token_file", "token_sha256"); err != nil {
+		return zero, "", "", err
 	}
 	endpoint, err := netip.ParseAddrPort(doc.Endpoint)
 	if err != nil || !(endpoint.Addr().IsGlobalUnicast() || endpoint.Addr().IsLoopback() || endpoint.Addr().IsLinkLocalUnicast()) || endpoint.Addr().Zone() != "" || endpoint.Port() == 0 {
@@ -118,4 +93,36 @@ func load(path, expected string, read, readSecret func(string, int64) ([]byte, e
 		return zero, "", "", errors.New("invalid bearer token")
 	}
 	return Binding{Endpoint: endpoint, ServerName: doc.ServerName, ClusterUID: doc.ClusterUID, Username: doc.Username, CAPEM: doc.CAPEM, Token: value}, tokenPath, hash(token), nil
+}
+
+// strict decodes one JSON object holding only the named keys, each at most once:
+// encoding/json otherwise accepts duplicate and case-insensitive keys.
+func strict(raw []byte, into any, allowed ...string) error {
+	keys := json.NewDecoder(bytes.NewReader(raw))
+	first, err := keys.Token()
+	if err != nil || first != json.Delim('{') {
+		return errors.New("invalid connection binding")
+	}
+	seen := map[string]bool{}
+	for keys.More() {
+		tok, err := keys.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || seen[key] || !slices.Contains(allowed, key) {
+			return errors.New("invalid connection field")
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if keys.Decode(&value) != nil {
+			return errors.New("invalid connection field")
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		return errors.New("invalid connection binding")
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return errors.New("trailing connection data")
+	}
+	return nil
 }

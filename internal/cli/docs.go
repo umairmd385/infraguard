@@ -31,12 +31,15 @@ type CommandDoc struct {
 var commandDocs = []CommandDoc{
 	{
 		Name: "rules", Group: "Read the results",
-		Short:    "List the versioned Kubernetes workload rules.",
-		Synopsis: "infraguard rules [--format text|json]",
-		Summary:  "Lists the currently catalogued workload rules, required evidence, remediation and limitations. Other rule families are not yet in this catalogue.",
+		Short:    "List and explain the versioned infrastructure rules.",
+		Synopsis: "infraguard rules [explain ID | --provider aws|kubernetes|host] [--format text|json]",
+		Summary:  "Lists the rules that judge AWS, Kubernetes and host snapshots. explain shows one rule's evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not in this catalogue, and no compliance mapping is claimed.",
 		Network:  "None", Platforms: "All",
-		Flags:    []FlagDoc{{Name: "--format text|json", Description: "Output format. Defaults to text."}},
-		Examples: []string{"infraguard rules --format json"},
+		Flags: []FlagDoc{
+			{Name: "--provider NAME", Description: "List the rules of aws, kubernetes or host."},
+			{Name: "--format text|json", Description: "Output format. Defaults to text."},
+		},
+		Examples: []string{"infraguard rules --provider aws", "infraguard rules explain vpc-open-admin-port"},
 	},
 	{
 		Name:      "init",
@@ -179,11 +182,11 @@ var commandDocs = []CommandDoc{
 	{
 		Name: "protect", Group: "Read the results",
 		Short:    "Encrypt, decrypt or redact a bounded export.",
-		Synopsis: "infraguard protect seal|open|redact --kind snapshot|evidence --in FILE --out FILE [--key FILE] [--field POINTER]",
-		Summary:  "Seal and open require a private hex key file in a separate directory. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.",
+		Synopsis: "infraguard protect seal|open|redact --kind snapshot|evidence|stored --in FILE --out FILE [--key FILE] [--field POINTER]",
+		Summary:  "Seal and open require a private hex key file in a separate directory. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.",
 		Network:  "None", Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--kind KIND", Required: true, Description: "snapshot or evidence. The kind is authenticated with the export."},
+			{Name: "--kind KIND", Required: true, Description: "snapshot or evidence, authenticated with the export; stored, for open only, is a *.enc file of a run."},
 			{Name: "--in FILE", Required: true, Description: "Input file, up to 64 MiB."},
 			{Name: "--out FILE", Required: true, Description: "New output file in an existing private directory."},
 			{Name: "--key FILE", Description: "Required for seal and open. Private file containing a 64-character hex key."},

@@ -6,7 +6,14 @@ What changed for someone using InfraGuard. All releases so far are pre-releases.
 
 ### Security and reliability
 
+- `infraguard rules` now lists every AWS, Kubernetes and host rule, filters by `--provider`, and `rules explain ID` describes one. Its JSON adds `check_id`, `severities` and `states`.
+- `reporting.encryption_key_file` makes `audit` encrypt each run's input snapshot and evidence files; `protect open --kind stored` decrypts them. Reports and the ledger stay plaintext.
+- `audit` can collect part of an AWS account itself from a grant-pinned connection (`infra.aws_connection_file`): root MFA and keys, internet-facing security groups, EC2 metadata options and CloudTrail. S3 and IAM policies are not read and stay incomplete. Tested against synthetic responses only.
+- Native collection sends at most ten requests a second, through the network guard, and refuses a pinned link-local or cloud metadata address.
+- Releases require each architecture job and mandatory step of qualification to have succeeded, not only the run.
+- The scanner sandbox now marks every inherited descriptor close-on-exec, including those numbered 1024 and above.
 - Live scans require explicit collection acknowledgement and target selection. Saved snapshots remain available offline.
+- A `Content-Security-Policy` header whose script source is a lone `'` no longer crashes the HTTP header check.
 - An unreadable AWS account public-access block no longer produces an unsupported S3 finding.
 - Audit anchors can be signed and verified with pinned keys. Release artifacts require publisher signatures and exact-commit qualification in the release workflow.
 

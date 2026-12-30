@@ -5,6 +5,21 @@ evidence export up to 64 MiB. It preserves the original bytes. It does not
 redact, validate or change a finding. The original audit run remains unchanged
 and may still contain plaintext. A decrypted export is plaintext too.
 
+## Encrypted run files
+
+Set `reporting.encryption_key_file` to make `audit` encrypt the input snapshot
+and evidence files of each run. `report.json` and the ledger stay plaintext;
+[ADR-0022](../design/ADR/0022-encrypted-run-files.md) lists what is not covered.
+Keep the key file private and outside the report directory, and back it up: a
+lost key loses those files.
+
+```bash
+infraguard protect open --kind stored --in reports/<run>/input-snapshot.json.enc --out recovered/input.json --key keys/reports.hex
+```
+
+The run ID and file name are taken from the path, so decrypt the file where the
+run left it, or in a copy with the same run-folder and file names.
+
 Provision a random 32-byte key through your key management system. Put its
 64 hex characters in a mode-0600 file in a separate trusted directory. Keep
 keys out of reports, source control and command arguments. Back up keys in

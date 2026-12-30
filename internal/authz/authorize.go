@@ -13,6 +13,7 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/config"
+	"github.com/umairmd385/infraguard/internal/protection"
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
@@ -112,6 +113,9 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 	if err := s.loadExceptions(c); err != nil {
 		return nil, err
 	}
+	if err := s.loadEncryptionKey(c); err != nil {
+		return nil, err
+	}
 	if a.Activity == "repository" {
 		for _, repoPath := range s.repositories {
 			fd, err := safefile.OpenDir(repoPath)
@@ -161,6 +165,26 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// loadEncryptionKey reads the key a run encrypts its raw files with. A
+// configured key that cannot be used refuses the run.
+func (s *snapshot) loadEncryptionKey(c *config.Config) error {
+	path := c.Reporting.EncryptionKeyFile
+	if path == "" {
+		return nil
+	}
+	raw, err := safefile.ReadSecret(path, 256)
+	if err != nil {
+		return refuse("encryption key", "cannot be read as a private file")
+	}
+	key, err := protection.ParseKey(raw)
+	if err != nil {
+		return refuse("encryption key", "must be 64 hexadecimal characters")
+	}
+	s.encryptionKey = key
+	s.files = append(s.files, watched{path: path, max: 256, digest: digest(raw), secret: true})
+	return nil
 }
 
 func (s *snapshot) applyGrant(c *config.Config) error {
@@ -253,16 +277,35 @@ func (s *snapshot) applyGrant(c *config.Config) error {
 	}
 
 	if path := c.Infra.KubernetesConnectionFile; path != "" {
-		if s.activity != "kubernetes" || len(s.clusters) != 1 || g.ConnectionSHA256 == "" || g.ConnectionIsolation != "application_only" {
-			return refuse("connection binding", "requires one cluster, a pinned connection and explicit application_only isolation acknowledgement")
+		if s.activity != "kubernetes" || len(s.clusters) != 1 || g.ConnectionSHA256 == "" || !config.ConnectionIsolationMode(g.ConnectionIsolation) {
+			return refuse("connection binding", "requires one cluster, a pinned connection and an connection_isolation: application_only")
 		}
 		binding, tokenPath, tokenDigest, err := clusterbind.Load(path, g.ConnectionSHA256)
 		if err != nil {
 			return refuse("connection binding", err.Error())
 		}
 		s.clusterBinding = &binding
+		s.connectionIsolation = g.ConnectionIsolation
 		s.files = append(s.files, watched{path: path, max: 128 << 10, digest: g.ConnectionSHA256},
 			watched{path: tokenPath, max: 64 << 10, digest: tokenDigest, secret: true})
+		s.digests["connection"] = g.ConnectionSHA256
+	}
+	if path := c.Infra.AWSConnectionFile; path != "" {
+		if s.activity != "cloud" || len(s.accounts) != 1 || g.ConnectionSHA256 == "" || !config.ConnectionIsolationMode(g.ConnectionIsolation) {
+			return refuse("connection binding", "requires one account, a pinned connection and connection_isolation: application_only")
+		}
+		binding, secrets, err := clusterbind.LoadAWS(path, g.ConnectionSHA256)
+		if err != nil {
+			return refuse("connection binding", err.Error())
+		}
+		if binding.Account != s.accounts[0] {
+			return refuse("connection binding", "is for another AWS account than the one in scope")
+		}
+		s.awsBinding = &binding
+		s.files = append(s.files, watched{path: path, max: 128 << 10, digest: g.ConnectionSHA256})
+		for _, f := range secrets {
+			s.files = append(s.files, watched{path: f.Path, max: 64 << 10, digest: f.Digest, secret: true})
+		}
 		s.digests["connection"] = g.ConnectionSHA256
 	}
 	s.grantID = g.ID

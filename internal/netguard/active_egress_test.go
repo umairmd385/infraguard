@@ -52,6 +52,15 @@ func newEcho(t *testing.T) *echo {
 	return e
 }
 
+// count waits for the server to have accepted want connections, then returns how
+// many it has: a dial completes before the other end's Accept returns.
+func (e *echo) count(want int32) int32 {
+	for end := time.Now().Add(3 * time.Second); e.accepted.Load() < want && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	return e.accepted.Load()
+}
+
 func sockDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ig-e-*") // t.TempDir is too long for a socket
@@ -397,7 +406,7 @@ func TestActiveEgressPermitsNothingAfterALedgerFailure(t *testing.T) { // S15
 			if _, _, line := ask(t, e, connectTo("127.0.0.1", s.port)); strings.Contains(line, "200") {
 				t.Errorf("permitted afterwards: %q", line)
 			}
-			if got := s.accepted.Load(); got != want {
+			if got := s.count(want); got != want {
 				t.Errorf("%d connections, want %d", got, want)
 			}
 			if e.Context().Err() == nil || (name != "refusal" && !h.Unfinished()) {
@@ -435,8 +444,8 @@ func TestActiveEgressEndsWithItsAuthority(t *testing.T) {
 			if _, _, line := ask(t, e, connectTo("127.0.0.1", s.port)); strings.Contains(line, "200") {
 				t.Errorf("permitted afterwards: %q", line)
 			}
-			if s.accepted.Load() != 1 {
-				t.Errorf("%d connections", s.accepted.Load())
+			if got := s.count(1); got != 1 {
+				t.Errorf("%d connections", got)
 			}
 		})
 	}

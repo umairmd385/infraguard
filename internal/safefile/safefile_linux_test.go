@@ -4,6 +4,7 @@ package safefile
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,7 +44,8 @@ func TestReadRegularFile(t *testing.T) {
 func TestReadSecretRequiresPrivatePermissions(t *testing.T) {
 	d := tempDir(t)
 	for _, mode := range []os.FileMode{0o600, 0o400, 0o640, 0o604, 0o644} {
-		p := write(t, filepath.Join(d, "key"), "secret", mode)
+		// A new file each time: an unprivileged user cannot rewrite a 0400 one.
+		p := write(t, filepath.Join(d, fmt.Sprintf("key-%o", mode)), "secret", mode)
 		_, err := ReadSecret(p, 100)
 		if mode&0o077 == 0 && err != nil {
 			t.Errorf("mode %o: %v", mode, err)

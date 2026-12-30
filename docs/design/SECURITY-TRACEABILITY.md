@@ -48,6 +48,14 @@ Residual risks remain open until independently reviewed.
 | Requirement | Tests | Remaining evidence |
 |---|---|---|
 | Grant-pinned binding and revocation | [TestPinnedClusterBindingIsWatched](../../internal/authz/cluster_binding_linux_test.go) | Linux runtime and independent review |
-| Endpoint and operation restriction | [TestPinnedDial](../../internal/kubecollect/collect_test.go) / [TestRejectUnapprovedOperations](../../internal/kubecollect/collect_test.go) | OS isolation remains open |
+| Endpoint and operation restriction | [TestPinnedDial](../../internal/netguard/cluster_test.go) / [TestRejectUnapprovedOperations](../../internal/netguard/cluster_test.go) | Operating-system confinement remains open |
+| Worker has no way out | [TestWorkerCannotLeaveItsChannel](../../internal/sandbox/worker_linux_test.go) | arm64 run and independent review |
+| Only the guard holds the network and token | [TestOnlyNetguardImportsNetworking](../../internal/netguard/boundary_test.go) | One process; code boundary |
+| Ledger failure stops reads | [TestClusterStopsAtTheFirstUnwrittenRecord](../../internal/netguard/cluster_test.go) | Real-storage failure not injected for this path |
+| Every parent-side isolation check refuses | [TestContainmentCheckRefusesEveryGap](../../internal/sandbox/containment_linux_test.go) | arm64 run |
+| Packet-level behaviour | [pinned-collector.sh](../../scripts/qualification/pinned-collector.sh) | The host network is not OS-confined; see ADR-0019 |
 | Identity mismatch and malformed responses | [TestNativeCollectionIdentityAndScope](../../internal/kubecollect/collect_test.go) | Live provider qualification remains open |
+| AWS requests are fixed, signed and recorded | [TestAWSReadsAreFixedSignedAndRecorded](../../internal/netguard/aws_test.go) / [TestAWSRefusesAnythingElse](../../internal/netguard/aws_test.go) | Never run against AWS |
+| Unread AWS data is never PASS | [TestUnreadIsNeverSecure](../../internal/awscollect/collect_test.go) | Response formats come from documentation, not a live account |
+| Encrypted run files leave no plaintext and verify without the key | [TestSealedRunKeepsNoPlaintext](../../internal/store/sealed_linux_test.go) / [TestAuditWithAnUnusableKeyIsRefused](../../internal/cli/sealed_audit_linux_test.go) | Reports and ledger are plaintext |
 | Authenticated export | [TestProtectedExport](../../internal/protection/protection_test.go) / [TestProtectCreatesPrivateNonOverwritingExports](../../internal/cli/protect_linux_test.go) | Key management and Linux CLI qualification |

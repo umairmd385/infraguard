@@ -8,7 +8,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 
 | Command | What it does | Group |
 |---|---|---|
-| [`rules`](#rules) | List the versioned Kubernetes workload rules. | Read the results |
+| [`rules`](#rules) | List and explain the versioned infrastructure rules. | Read the results |
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
 | [`scan`](#scan) | Check a cluster, AWS account or host, with no configuration. | Start here |
 | [`discover-script`](#discover-script) | Print a script that suggests your init command. | Start here |
@@ -30,20 +30,22 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 
 ## `rules`
 
-**List the versioned Kubernetes workload rules.**
+**List and explain the versioned infrastructure rules.**
 
-Lists the currently catalogued workload rules, required evidence, remediation and limitations. Other rule families are not yet in this catalogue.
+Lists the rules that judge AWS, Kubernetes and host snapshots. explain shows one rule's evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not in this catalogue, and no compliance mapping is claimed.
 
-- **Usage:** `infraguard rules [--format text|json]`
+- **Usage:** `infraguard rules [explain ID | --provider aws|kubernetes|host] [--format text|json]`
 - **Network:** None
 - **Platforms:** All
 
 | Flag | Required | Description |
 |---|---|---|
+| `--provider NAME` | No | List the rules of aws, kubernetes or host. |
 | `--format text|json` | No | Output format. Defaults to text. |
 
 ```sh
-infraguard rules --format json
+infraguard rules --provider aws
+infraguard rules explain vpc-open-admin-port
 ```
 
 ## `init`
@@ -207,15 +209,15 @@ infraguard audit --config baseline.yaml --no-exceptions
 
 **Encrypt, decrypt or redact a bounded export.**
 
-Seal and open require a private hex key file in a separate directory. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
+Seal and open require a private hex key file in a separate directory. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
 
-- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence --in FILE --out FILE [--key FILE] [--field POINTER]`
+- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence|stored --in FILE --out FILE [--key FILE] [--field POINTER]`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
 | Flag | Required | Description |
 |---|---|---|
-| `--kind KIND` | Yes | snapshot or evidence. The kind is authenticated with the export. |
+| `--kind KIND` | Yes | snapshot or evidence, authenticated with the export; stored, for open only, is a *.enc file of a run. |
 | `--in FILE` | Yes | Input file, up to 64 MiB. |
 | `--out FILE` | Yes | New output file in an existing private directory. |
 | `--key FILE` | No | Required for seal and open. Private file containing a 64-character hex key. |

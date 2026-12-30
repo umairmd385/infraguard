@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"github.com/umairmd385/infraguard/internal/protection"
 	"net/netip"
 	"os"
 	"slices"
@@ -33,6 +34,7 @@ type ledger interface {
 	Context() context.Context
 	Err() error
 	Distrust(cause error)
+	Seal(key []byte) error
 	AddEvidence(findings.Evidence) error
 	AddInput(raw []byte) error
 	Publish(findings.Report) (string, error)
@@ -196,6 +198,15 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Before anything raw can be stored. A run with a key that cannot be applied
+	// does not start.
+	key, sealed := run.EncryptionKey()
+	if configured := run.Settings().Reporting.EncryptionKeyFile != ""; configured {
+		if !sealed || s.Seal(key) != nil {
+			_ = s.Close()
+			return nil, errors.Join(run.Check(), store.ErrSeal)
+		}
+	}
 	g := &Guard{run: run, store: s, handles: map[*handle]bool{},
 		resolver: resolver, maxQueries: maxDNSQueries, answers: map[string]Answer{}, flights: map[string]*flight{},
 		permit: run.ScopePermitsAll, port: 443, roots: trust.pool,
@@ -208,6 +219,9 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	data := map[string]string{"activity": run.Activity(), "network": run.Network(), "config": run.Digests()["config"], "resolver": resolver.String(), "trust_store": g.trustSource, "trust_sha256": g.trustSHA256}
 	if id := run.GrantID(); id != "" {
 		data["grant"] = id
+	}
+	if sealed {
+		data["encryption"], data["key_id"] = "aes-256-gcm", protection.KeyID(key)
 	}
 	if err := s.Audit("authorization", data); err != nil {
 		g.Close()

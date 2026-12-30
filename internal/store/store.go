@@ -26,6 +26,8 @@ const (
 	reserveName = ".reserve"
 	inputName   = "input-snapshot.json"
 	dirName     = "run-directory"
+	// sealedSuffix marks a file encrypted with the run's key.
+	sealedSuffix = ".enc"
 )
 
 // Errors.
@@ -46,6 +48,7 @@ var (
 	ErrClosed        = errors.New("run storage is closed")
 	ErrLocked        = errors.New("another run is using this report directory")
 	ErrLock          = errors.New("the report directory cannot be locked")
+	ErrSeal          = errors.New("encryption needs a 32-byte key before anything is stored")
 )
 
 var runIDs = regexp.MustCompile(`^[0-9a-f]{32}$`)

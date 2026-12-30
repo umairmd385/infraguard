@@ -1,154 +1,60 @@
-// Package kubecollect implements a narrow, native Kubernetes read-only client.
-// It never reads kubeconfig, invokes tools, resolves DNS or uses proxy settings.
+// Package kubecollect turns the reads of a pinned cluster connection into an
+// inventory snapshot. It has no network access and no credential: the guard
+// makes each request (ADR-0017, ADR-0019).
 package kubecollect
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/url"
-	"strconv"
 	"time"
 
-	"github.com/umairmd385/infraguard/internal/authz"
-	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/infra"
+	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
-const maxPage = 8 << 20
 const maxPages = 100
 
 var errCollection = errors.New("kubernetes collection failed")
 
-// Recorder persists an admission or outcome before it is relied upon.
-type Recorder func(operation, decision string) error
-
-type client struct {
-	binding   clusterbind.Binding
-	run       lifetime
-	http      *http.Client
-	record    Recorder
-	bytesRead int
+// cluster is the part of netguard.Cluster a collection uses.
+type cluster interface {
+	Read(ctx context.Context, read netguard.ClusterRead, next string) ([]byte, error)
+	Reject(netguard.ClusterRead) error
+	Expected() (username, uid string)
+	Target() string
 }
 
-type lifetime interface {
-	Check() error
-	Context() context.Context
+// Guard is the part of netguard.Guard a collection uses.
+type Guard interface {
+	OpenCluster(target string) (*netguard.Cluster, error)
 }
 
 // Collect reads only the explicitly supported resources for one granted cluster.
 // Any identity, authorization, transport or size failure aborts the collection.
-func Collect(ctx context.Context, run *authz.Run, target string, record Recorder) ([]byte, error) {
-	b, ok := run.KubernetesBinding()
-	if !ok || len(run.Clusters()) != 1 || run.Clusters()[0] != target || record == nil {
+// mode is the grant's connection_isolation: its acknowledgement that the
+// collector is restricted by application code only (ADR-0020).
+func Collect(ctx context.Context, g Guard, target, mode string) ([]byte, error) {
+	if mode != "application_only" {
 		return nil, errCollection
 	}
-	timeout := run.Settings().Assessment.OperationTimeout
-	c, authority, closeTransport, err := newClient(b, run, timeout, record)
+	c, err := g.OpenCluster(target)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errCollection, err)
 	}
-	defer closeTransport()
-	return c.collect(ctx, authority, target)
+	defer c.Close()
+	return collect(ctx, c)
 }
 
-func newClient(b clusterbind.Binding, run lifetime, timeout time.Duration, record Recorder) (*client, string, func(), error) {
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM([]byte(b.CAPEM)) {
-		return nil, "", nil, errCollection
-	}
-	authority := net.JoinHostPort(b.ServerName, strconv.Itoa(int(b.Endpoint.Port())))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	transport := &http.Transport{
-		Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false,
-		TLSNextProto:    map[string]func(string, *tls.Conn) http.RoundTripper{},
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: b.ServerName, MinVersion: tls.VersionTLS12},
-		DialContext:     pinnedDial(run, authority, b.Endpoint.String(), dialer.DialContext),
-	}
-	if timeout <= 0 {
-		return nil, "", nil, errCollection
-	}
-	c := client{binding: b, run: run, record: record, http: &http.Client{
-		Transport: transport, Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
-	return &c, authority, transport.CloseIdleConnections, nil
-}
-
-func pinnedDial(run lifetime, authority, endpoint string, dial func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if network != "tcp" || addr != authority || run.Check() != nil {
-			return nil, errCollection
-		}
-		return dial(ctx, "tcp", endpoint)
-	}
-}
-
-// permitted limits even internal callers to the fixed API contract.
-func permitted(operation, method, path string, body []byte) bool {
-	switch operation {
-	case "identity":
-		return method == http.MethodPost && path == "/apis/authentication.k8s.io/v1/selfsubjectreviews" &&
-			string(body) == `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`
-	case "cluster_identity":
-		return method == http.MethodGet && path == "/api/v1/namespaces/kube-system" && len(body) == 0
-	case "namespaces", "pods":
-		u, err := url.ParseRequestURI(path)
-		if err != nil || method != http.MethodGet || len(body) != 0 || u.Path != "/api/v1/"+operation || len(u.RawQuery) > 4096 {
-			return false
-		}
-		q, err := url.ParseQuery(u.RawQuery)
-		return err == nil && q.Get("limit") == "500" && len(q["limit"]) == 1 &&
-			(len(q) == 1 || len(q) == 2 && len(q["continue"]) == 1 && q.Get("continue") != "")
-	}
-	return false
-}
-
-func (c *client) request(ctx context.Context, authority, operation, method, path string, body []byte, dst any) error {
-	if !permitted(operation, method, path, body) || c.run.Check() != nil || ctx.Err() != nil {
-		return errCollection
-	}
-	if err := c.record(operation, "allowed"); err != nil {
-		return errCollection
-	}
-	// Cancel in-flight requests on authorization expiry, revocation or storage failure.
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(c.run.Context(), cancel)
-	defer stop()
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+authority+path, bytes.NewReader(body))
+// read fetches and decodes one response.
+func read(ctx context.Context, c cluster, what netguard.ClusterRead, next string, dst any) error {
+	raw, err := c.Read(ctx, what, next)
 	if err != nil {
 		return errCollection
 	}
-	req.Header.Set("Authorization", "Bearer "+c.binding.Token)
-	req.Header.Set("Accept", "application/json")
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		_ = c.record(operation, "failed")
-		return errCollection
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		_ = c.record(operation, "failed")
-		return errCollection
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPage+1))
-	c.bytesRead += len(raw)
-	if err != nil || len(raw) > maxPage || c.bytesRead > 64<<20 || json.Unmarshal(raw, dst) != nil || c.run.Check() != nil {
-		_ = c.record(operation, "failed")
-		return errCollection
-	}
-	if err := c.record(operation, "completed"); err != nil {
+	if json.Unmarshal(raw, dst) != nil {
+		_ = c.Reject(what)
 		return errCollection
 	}
 	return nil
@@ -191,17 +97,24 @@ type container struct {
 	Ports []struct{ ContainerPort int }
 }
 
-func pages[T any](ctx context.Context, c *client, authority, op, path string) ([]T, error) {
+type namespace struct {
+	Metadata metadata `json:"metadata"`
+}
+
+var (
+	namespaceList list[namespace]
+	podList       list[pod]
+)
+
+// pages follows continue tokens until the list ends. The second argument only
+// names the element type.
+func pages[T any](get func(next string, page any) error, _ list[T]) ([]T, error) {
 	var items []T
 	next := ""
 	seen := map[string]bool{}
 	for i := 0; i < maxPages; i++ {
-		q := url.Values{"limit": {"500"}}
-		if next != "" {
-			q.Set("continue", next)
-		}
 		var page list[T]
-		if err := c.request(ctx, authority, op, http.MethodGet, path+"?"+q.Encode(), nil, &page); err != nil {
+		if err := get(next, &page); err != nil {
 			return nil, err
 		}
 		if page.Items == nil {
@@ -223,7 +136,10 @@ func pages[T any](ctx context.Context, c *client, authority, op, path string) ([
 	return nil, errCollection
 }
 
-func (c *client) collect(ctx context.Context, authority, target string) ([]byte, error) {
+// verifyIdentity refuses a credential or cluster other than the bound ones,
+// before any inventory is read.
+func verifyIdentity(ctx context.Context, c cluster) error {
+	username, uid := c.Expected()
 	var identity struct {
 		Status struct {
 			UserInfo struct {
@@ -231,33 +147,47 @@ func (c *client) collect(ctx context.Context, authority, target string) ([]byte,
 			} `json:"userInfo"`
 		} `json:"status"`
 	}
-	if err := c.request(ctx, authority, "identity", http.MethodPost, "/apis/authentication.k8s.io/v1/selfsubjectreviews", []byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`), &identity); err != nil {
-		return nil, err
+	if err := read(ctx, c, netguard.ClusterWhoAmI, "", &identity); err != nil {
+		return err
 	}
-	if identity.Status.UserInfo.Username != c.binding.Username {
-		_ = c.record("identity", "failed")
-		return nil, fmt.Errorf("%w: credential identity mismatch", errCollection)
+	if identity.Status.UserInfo.Username != username {
+		_ = c.Reject(netguard.ClusterWhoAmI)
+		return fmt.Errorf("%w: credential identity mismatch", errCollection)
 	}
 	var system struct {
 		Metadata metadata `json:"metadata"`
 	}
-	if err := c.request(ctx, authority, "cluster_identity", http.MethodGet, "/api/v1/namespaces/kube-system", nil, &system); err != nil {
+	if err := read(ctx, c, netguard.ClusterSystemNamespace, "", &system); err != nil {
+		return err
+	}
+	if system.Metadata.UID != uid {
+		_ = c.Reject(netguard.ClusterSystemNamespace)
+		return fmt.Errorf("%w: cluster identity mismatch", errCollection)
+	}
+	return nil
+}
+
+func collect(ctx context.Context, c cluster) ([]byte, error) {
+	if err := verifyIdentity(ctx, c); err != nil {
 		return nil, err
 	}
-	if system.Metadata.UID != c.binding.ClusterUID {
-		_ = c.record("cluster_identity", "failed")
-		return nil, fmt.Errorf("%w: cluster identity mismatch", errCollection)
+	get := func(what netguard.ClusterRead) func(string, any) error {
+		return func(next string, page any) error { return read(ctx, c, what, next, page) }
 	}
-	namespaces, err := pages[struct {
-		Metadata metadata `json:"metadata"`
-	}](ctx, c, authority, "namespaces", "/api/v1/namespaces")
+	namespaces, err := pages(get(netguard.ClusterNamespaces), namespaceList)
 	if err != nil {
 		return nil, err
 	}
-	pods, err := pages[pod](ctx, c, authority, "pods", "/api/v1/pods")
+	pods, err := pages(get(netguard.ClusterPods), podList)
 	if err != nil {
 		return nil, err
 	}
+	return buildSnapshot(c.Target(), now(), namespaces, pods)
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod) ([]byte, error) {
 	ns := make([]map[string]any, 0, len(namespaces))
 	for _, n := range namespaces {
 		if n.Metadata.Name == "" {
@@ -318,7 +248,7 @@ func (c *client) collect(ctx context.Context, authority, target string) ([]byte,
 	}
 	// Only the two observed sections are supplied. Pod-only inventory cannot
 	// establish controller, RBAC, network policy or service-account completeness.
-	snapshot := map[string]any{"metadata": map[string]any{"target": target, "exported_at": time.Now().UTC().Format(time.RFC3339),
+	snapshot := map[string]any{"metadata": map[string]any{"target": target, "exported_at": exportedAt,
 		"incomplete": []string{"workloads"}}, "namespaces": ns, "workloads": workloads}
 	raw, err := json.Marshal(snapshot)
 	if err != nil || len(raw) > infra.MaxSnapshot {

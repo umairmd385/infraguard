@@ -38,6 +38,9 @@ type snapshot struct {
 	files                             []watched
 	settings                          config.Config
 	clusterBinding                    *clusterbind.Binding
+	connectionIsolation               string
+	awsBinding                        *clusterbind.AWSBinding
+	encryptionKey                     []byte
 	exceptions                        findings.ExceptionSet
 
 	notBefore, notAfter time.Time // zero without a grant

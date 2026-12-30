@@ -7,6 +7,11 @@ Live quick scans have a separate trust boundary described in
 and operator acknowledgement, plus an explicit unsafe compatibility opt-in.
 Their collectors run outside `netguard`. Native Kubernetes audit collection uses
 the pinned transport described in [ADR-0017](ADR/0017-pinned-kubernetes-collection.md).
+The connection belongs to `netguard` ([ADR-0019](ADR/0019-guard-owned-cluster-transport.md)); responses are
+processed in the same process ([ADR-0020](ADR/0020-remove-collector-worker.md)). The only socket call outside
+the guard is the unnamed local pair of the sandbox worker, which has no production caller.
+Native AWS audit collection uses the pinned connection of
+[ADR-0021](ADR/0021-pinned-aws-collection.md).
 Generated legacy collection scripts require `INFRAGUARD_UNSAFE_LEGACY_COLLECTION=1`.
 
 ## Requirements

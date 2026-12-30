@@ -1,243 +1,113 @@
 package kubecollect
 
 import (
+	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/json"
-	"encoding/pem"
-	"errors"
 	"fmt"
-	"math/big"
-	"net"
-	"net/http"
-	"net/netip"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/umairmd385/infraguard/internal/clusterbind"
 	"github.com/umairmd385/infraguard/internal/infra"
+	"github.com/umairmd385/infraguard/internal/netguard"
 )
 
-type testLife struct{ ctx context.Context }
+// fakeCluster answers reads from memory: one page of namespaces, two of pods.
+type fakeCluster struct {
+	user, uid string
+	body      map[netguard.ClusterRead]string // replaces the answer
+	onRead    func(netguard.ClusterRead) error
+	reads     []string
+	rejected  []netguard.ClusterRead
+}
 
-func (l testLife) Check() error             { return l.ctx.Err() }
-func (l testLife) Context() context.Context { return l.ctx }
+func (f *fakeCluster) Target() string             { return "prod" }
+func (f *fakeCluster) Expected() (string, string) { return "auditor", "cluster-uid" }
+func (f *fakeCluster) Reject(r netguard.ClusterRead) error {
+	f.rejected = append(f.rejected, r)
+	return nil
+}
+func (f *fakeCluster) Read(ctx context.Context, what netguard.ClusterRead, next string) ([]byte, error) {
+	f.reads = append(f.reads, fmt.Sprintf("%d:%s", what, next))
+	if f.onRead != nil {
+		if err := f.onRead(what); err != nil {
+			return nil, err
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if body, ok := f.body[what]; ok {
+		return []byte(body), nil
+	}
+	switch what {
+	case netguard.ClusterWhoAmI:
+		return fmt.Appendf(nil, `{"status":{"userInfo":{"username":%q}}}`, orElse(f.user, "auditor")), nil
+	case netguard.ClusterSystemNamespace:
+		return fmt.Appendf(nil, `{"metadata":{"uid":%q}}`, orElse(f.uid, "cluster-uid")), nil
+	case netguard.ClusterNamespaces:
+		return []byte(`{"items":[{"metadata":{"name":"default"}}]}`), nil
+	}
+	name, following := "one", "t2"
+	if next == "t2" {
+		name, following = "two", ""
+	}
+	return fmt.Appendf(nil, `{"metadata":{"continue":%q},"items":[{"metadata":{"namespace":"default","name":%q},"spec":{"containers":[{"securityContext":{"privileged":true}}]}}]}`, following, name), nil
+}
+
+func orElse(s, other string) string {
+	if s == "" {
+		return other
+	}
+	return s
+}
 
 func TestNativeCollectionIdentityAndScope(t *testing.T) {
-	for _, tc := range []struct {
-		name, user, uid                   string
-		redirect, refuseRecord, malformed bool
-		wantOK                            bool
+	for name, tc := range map[string]struct {
+		cluster fakeCluster
+		wantOK  bool
+		reads   int
 	}{
-		{name: "valid", user: "auditor", uid: "cluster-uid", wantOK: true},
-		{name: "wrong user", user: "other", uid: "cluster-uid"},
-		{name: "wrong cluster", user: "auditor", uid: "other"},
-		{name: "redirect", user: "auditor", uid: "cluster-uid", redirect: true},
-		{name: "ledger failed", user: "auditor", uid: "cluster-uid", refuseRecord: true},
-		{name: "malformed", user: "auditor", uid: "cluster-uid", malformed: true},
+		"valid":         {fakeCluster{}, true, 5},
+		"wrong user":    {fakeCluster{user: "other"}, false, 1},
+		"wrong cluster": {fakeCluster{uid: "other"}, false, 2},
+		"malformed":     {fakeCluster{body: map[netguard.ClusterRead]string{netguard.ClusterPods: "not json"}}, false, 4},
+		"no items":      {fakeCluster{body: map[netguard.ClusterRead]string{netguard.ClusterPods: "{}"}}, false, 4},
+		"token loops": {fakeCluster{body: map[netguard.ClusterRead]string{
+			netguard.ClusterPods: `{"metadata":{"continue":"again"},"items":[]}`}}, false, 5},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var paths []string
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				paths = append(paths, r.URL.Path)
-				if r.Header.Get("Authorization") != "Bearer secret" {
-					t.Error("missing token")
-				}
-				if tc.redirect {
-					http.Redirect(w, r, "https://example.invalid/", http.StatusFound)
-					return
-				}
-				if tc.malformed {
-					fmt.Fprint(w, "not json")
-					return
-				}
-				switch r.URL.Path {
-				case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
-					if r.Method != http.MethodPost {
-						t.Error("wrong method")
-					}
-					fmt.Fprintf(w, `{"status":{"userInfo":{"username":%q}}}`, tc.user)
-				case "/api/v1/namespaces/kube-system":
-					fmt.Fprintf(w, `{"metadata":{"uid":%q}}`, tc.uid)
-				case "/api/v1/namespaces":
-					fmt.Fprint(w, `{"items":[{"metadata":{"name":"default","labels":{}}}]}`)
-				case "/api/v1/pods":
-					fmt.Fprint(w, `{"items":[{"metadata":{"namespace":"default","name":"test"},"spec":{"containers":[{"securityContext":{"privileged":true}}]}}]}`)
-				default:
-					t.Errorf("unexpected path %s", r.URL.Path)
-				}
-			})
-			ca, cert := testCertificate(t)
-			endpoint := netip.MustParseAddrPort("127.0.0.1:443")
-			listener := &pipeListener{ch: make(chan net.Conn), done: make(chan struct{})}
-			server := &http.Server{Handler: handler}
-			go func() {
-				_ = server.Serve(tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
-			}()
-			defer server.Close()
-			defer listener.Close()
-
-			b := clusterbind.Binding{Endpoint: endpoint, ServerName: "example.com", CAPEM: string(ca), Token: "secret", Username: "auditor", ClusterUID: "cluster-uid"}
-			var records []string
-			record := func(op, decision string) error {
-				records = append(records, op+":"+decision)
-				if tc.refuseRecord {
-					return errors.New("ledger failed")
-				}
-				return nil
+		t.Run(name, func(t *testing.T) {
+			f := tc.cluster
+			raw, err := collect(context.Background(), &f)
+			if (err == nil) != tc.wantOK || len(f.reads) != tc.reads {
+				t.Fatalf("err=%v reads=%v", err, f.reads)
 			}
-			c, authority, closeFn, err := newClient(b, testLife{context.Background()}, time.Second, record)
-			if err != nil {
-				t.Fatal(err)
+			if !tc.wantOK {
+				return
 			}
-			defer closeFn()
-			transport := c.http.Transport.(*http.Transport)
-			originalDial := transport.DialContext
-			if _, err := originalDial(context.Background(), "tcp", "substitute.invalid:443"); err == nil {
-				t.Fatal("accepted substituted endpoint")
+			snap, err := infra.ParseK8sSnapshot(raw)
+			if err != nil || len(snap.Workloads) != 2 || !snap.Workloads[0].Privileged {
+				t.Fatalf("snapshot=%s err=%v", raw, err)
 			}
-			transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if network != "tcp" || addr != authority {
-					return nil, errCollection
-				}
-				a, b := net.Pipe()
-				select {
-				case listener.ch <- b:
-					return a, nil
-				case <-ctx.Done():
-					a.Close()
-					b.Close()
-					return nil, ctx.Err()
-				}
-			}
-
-			raw, err := c.collect(context.Background(), authority, "prod")
-			if (err == nil) != tc.wantOK {
-				t.Fatalf("err=%v paths=%v records=%v", err, paths, records)
-			}
-			if tc.refuseRecord && len(paths) != 0 {
-				t.Fatalf("request escaped failed ledger: %v", paths)
-			}
-			if (tc.user != "auditor" || tc.uid != "cluster-uid") && len(paths) > 2 {
-				t.Fatalf("read after identity mismatch: %v", paths)
-			}
-			if tc.name == "wrong user" || tc.name == "wrong cluster" {
-				want := "identity:failed"
-				if tc.name == "wrong cluster" {
-					want = "cluster_identity:failed"
-				}
-				if records[len(records)-1] != want {
-					t.Fatalf("missing identity refusal: %v", records)
-				}
-			}
-			if tc.wantOK {
-				snap, err := infra.ParseK8sSnapshot(raw)
-				if err != nil || len(snap.Workloads) != 1 || !snap.Workloads[0].Privileged {
-					t.Fatalf("snapshot=%s err=%v", raw, err)
-				}
-				if len(records) != 8 {
-					t.Fatalf("records=%v", records)
-				}
-				var v map[string]any
-				if json.Unmarshal(raw, &v) != nil {
-					t.Fatal("invalid snapshot")
-				}
-				workload := v["workloads"].([]any)[0].(map[string]any)
-				if _, present := workload["automount_sa_token"]; present {
-					t.Fatal("asserted an unobserved ServiceAccount default")
-				}
+			if bytes.Contains(raw, []byte("automount_sa_token")) {
+				t.Fatal("asserted an unobserved ServiceAccount default")
 			}
 		})
 	}
 }
 
-func TestRejectUnapprovedOperations(t *testing.T) {
-	for _, x := range []struct{ op, method, path, body string }{
-		{"pods", "DELETE", "/api/v1/pods?limit=500", ""},
-		{"pods", "GET", "/api/v1/secrets?limit=500", ""},
-		{"pods", "GET", "/api/v1/pods?limit=500&watch=true", ""},
-		{"namespaces", "GET", "/api/v1/namespaces?limit=500&limit=500", ""},
-		{"identity", "POST", "/api/v1/secrets", "{}"},
-		{"unknown", "GET", "/api/v1/pods?limit=500", ""},
-	} {
-		if permitted(x.op, x.method, x.path, []byte(x.body)) {
-			t.Errorf("permitted %+v", x)
+// The API server's answers are parsed by the process that holds the
+// credential, so no answer may crash it or yield a snapshot that does not parse.
+func FuzzCollect(f *testing.F) {
+	f.Add(`{"items":[{"metadata":{"name":"default"}}]}`, `{"items":[]}`)
+	f.Add(`{"items":[{}]}`, `{"items":[{"metadata":{"namespace":"a","name":"b"},"spec":{"volumes":[{"hostPath":{}}],"containers":[null]}}]}`)
+	f.Add(`not json`, `{"metadata":{"continue":"x"},"items":[]}`)
+	f.Fuzz(func(t *testing.T, namespaces, pods string) {
+		c := &fakeCluster{body: map[netguard.ClusterRead]string{netguard.ClusterNamespaces: namespaces, netguard.ClusterPods: pods}}
+		raw, err := collect(context.Background(), c)
+		if err != nil {
+			return
 		}
-	}
-}
-
-func TestCancelledRunCannotSend(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	c := client{run: testLife{ctx}, record: func(string, string) error { t.Fatal("recorded admission after cancellation"); return nil }}
-	if c.request(context.Background(), "unused", "cluster_identity", "GET", "/api/v1/namespaces/kube-system", nil, new(any)) == nil {
-		t.Fatal("cancelled request succeeded")
-	}
-}
-
-type pipeListener struct {
-	ch   chan net.Conn
-	done chan struct{}
-	once sync.Once
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case c := <-l.ch:
-		return c, nil
-	case <-l.done:
-		return nil, net.ErrClosed
-	}
-}
-func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
-func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443} }
-
-func testCertificate(t *testing.T) ([]byte, tls.Certificate) {
-	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "example.com"},
-		DNSNames: []string{"example.com"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}
-}
-
-func TestPinnedDial(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	calls := 0
-	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
-		calls++
-		if network != "tcp" || addr != "192.0.2.1:443" {
-			t.Fatalf("unexpected dial %s %s", network, addr)
+		if _, err := infra.ParseK8sSnapshot(raw); err != nil {
+			t.Fatalf("unparsable snapshot %q: %v", raw, err)
 		}
-		a, b := net.Pipe()
-		b.Close()
-		return a, nil
-	}
-	pinned := pinnedDial(testLife{ctx}, "cluster.example:443", "192.0.2.1:443", dial)
-	if _, err := pinned(ctx, "tcp", "other.example:443"); err == nil || calls != 0 {
-		t.Fatal("substituted endpoint accepted")
-	}
-	c, err := pinned(ctx, "tcp", "cluster.example:443")
-	if err != nil || calls != 1 {
-		t.Fatal("pinned endpoint refused")
-	}
-	c.Close()
-	cancel()
-	if _, err := pinned(context.Background(), "tcp", "cluster.example:443"); err == nil || calls != 1 {
-		t.Fatal("expired authorization dialed")
-	}
+	})
 }

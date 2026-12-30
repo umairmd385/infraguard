@@ -38,6 +38,7 @@ passive:
 infra:
   snapshot_file: ""             # relative path to verified offline JSON snapshot (cloud/kubernetes/host)
   kubernetes_connection_file: "" # optional grant-pinned native connection, exclusive with snapshot_file
+  aws_connection_file: ""       # optional grant-pinned native AWS connection, exclusive with snapshot_file
   max_snapshot_age: ""          # optional max age (e.g. 6h, up to 720h) against metadata.exported_at
                                 # snapshot completeness and metadata.target rules: LIMITATIONS.md
 authorization: {grants_file: "", grant_id: ""}
@@ -48,6 +49,8 @@ policy:
   additional_mandatory_checks: []
   exceptions_file: ""         # optional; relative path to finding exceptions (below)
 reporting: {output_directory: ./reports, formats: [json]}
+# reporting.encryption_key_file: optional private key file, outside the report
+# directory; encrypts each run's input and evidence files (ADR-0022).
 secrets: {shodan_api_key_env: ""}
 ```
 
@@ -62,6 +65,13 @@ exact bytes and `connection_isolation: application_only`. The private token
 file and its digest are part of the binding. Runs without this explicit
 acknowledgement are refused.
 See [pinned collection](../guide/pinned-kubernetes.md) for the format and limits.
+
+## Native AWS collection
+
+Set `infra.aws_connection_file` to a relative binding file for one account. The
+cloud grant must include `connection_sha256` and
+`connection_isolation: application_only`. It covers part of the AWS checks; see
+[the guide](../guide/pinned-aws.md).
 
 ## Infrastructure snapshots
 

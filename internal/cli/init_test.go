@@ -211,10 +211,19 @@ func (r scriptRun) stub(t *testing.T, name, body string) {
 func (r scriptRun) run(vars ...string) (string, int, string) {
 	_ = os.Remove(filepath.Join(r.root, "calls"))
 	cmd := exec.Command("bash", filepath.Join(r.ws, "run.sh"))
-	cmd.Env = append(append(os.Environ(), "PATH="+r.bin+":"+os.Getenv("PATH"), "INFRAGUARD=infraguard", "INFRAGUARD_KUBE_CONTEXT="), vars...)
+	cmd.Env = append(append(os.Environ(), "PATH="+r.bin+":"+os.Getenv("PATH"), "INFRAGUARD=infraguard", "INFRAGUARD_KUBE_CONTEXT=",
+		"INFRAGUARD_UNSAFE_LEGACY_COLLECTION=1"), vars...)
 	out, _ := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(filepath.Join(r.root, "calls"))
 	return string(out), cmd.ProcessState.ExitCode(), string(calls)
+}
+
+func TestRunScriptCollectsNothingWithoutTheUnsafeOptIn(t *testing.T) {
+	r := newScriptRun(t, "--cluster", "stage")
+	out, code, calls := r.run("FAKE_CONTEXT=stage", "INFRAGUARD_UNSAFE_LEGACY_COLLECTION=")
+	if code != engine.ExitIncomplete || strings.Contains(calls, "kubectl get") || strings.Contains(calls, "audit ") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, calls)
+	}
 }
 
 func TestRunScriptNeverAuditsTheWrongCluster(t *testing.T) {

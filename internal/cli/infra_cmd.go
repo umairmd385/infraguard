@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/authz"
+	"github.com/umairmd385/infraguard/internal/awscollect"
 	"github.com/umairmd385/infraguard/internal/config"
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
@@ -20,7 +21,8 @@ import (
 )
 
 func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, plan []planner.Check, settings config.Config, exceptions findings.ExceptionSet) (results engine.Results) {
-	if settings.Infra.SnapshotFile == "" && settings.Infra.KubernetesConnectionFile == "" {
+	connected := settings.Infra.KubernetesConnectionFile != "" || settings.Infra.AWSConnectionFile != ""
+	if settings.Infra.SnapshotFile == "" && !connected {
 		return markAllInfra(plan, findings.Skipped, "connector_unavailable", false)
 	}
 
@@ -45,18 +47,17 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			return markAllInfra(plan, findings.Error, "collection_scope_invalid", false)
 		}
 		target := run.Clusters()[0]
-		collectionCtx, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(guard.CollectionContext(), cancel)
-		defer stop()
-		defer cancel()
-		raw, err = kubecollect.Collect(collectionCtx, run, target, func(operation, decision string) error {
-			return guard.RecordCollection(target, operation, decision)
-		})
+		raw, err = kubecollect.Collect(ctx, guard, target, run.ConnectionIsolation())
+	} else if settings.Infra.AWSConnectionFile != "" {
+		if len(run.Accounts()) != 1 {
+			return markAllInfra(plan, findings.Error, "collection_scope_invalid", false)
+		}
+		raw, err = awscollect.Collect(ctx, guard, run.Accounts()[0])
 	} else {
 		raw, err = safefile.Read(settings.Infra.SnapshotFile, infra.MaxSnapshot)
 	}
 	if err != nil {
-		if settings.Infra.KubernetesConnectionFile != "" {
+		if connected {
 			return markAllInfra(plan, findings.Error, "collection_failed", false)
 		}
 		return markAllInfra(plan, findings.Error, "snapshot_unreadable", false)

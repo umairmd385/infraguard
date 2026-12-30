@@ -112,10 +112,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           bash scripts/qualification/mandatory.sh evidence/collection.log \
-            "TestPinnedClusterBindingIsWatched TestNativeCollectionIdentityAndScope TestRejectUnapprovedOperations TestPinnedDial TestProtectedExport TestRedactPreservesSourceAndPointers TestRedactRejectsAmbiguousOrInvalidInput" -- \
+            "TestPinnedClusterBindingIsWatched TestNativeCollectionIdentityAndScope TestProtectedExport TestRedactPreservesSourceAndPointers TestRedactRejectsAmbiguousOrInvalidInput" -- \
             go test -race -count=1 -v ./internal/authz ./internal/clusterbind ./internal/kubecollect ./internal/protection
+          bash scripts/qualification/mandatory.sh evidence/cluster-transport.log "" -- \
+            bash scripts/fixture/run-fixture-tests.sh --race --run 'Cluster|PinnedDial|Unapproved|AWS|Published' \
+            --require TestClusterReadsAreFixedAndRecorded --require TestRejectUnapprovedOperations \
+            --require TestPinnedDial --require TestClusterStopsAtTheFirstUnwrittenRecord \
+            --require TestSignMatchesThePublishedExample --require TestAWSReadsAreFixedSignedAndRecorded --require TestAWSRefusesAnythingElse \
+            --require TestAWSRefusesAForbiddenAddress --require TestAWSCollectionThroughTheGuard ./internal/netguard
           bash scripts/qualification/mandatory.sh evidence/protect-cli.log TestProtectCreatesPrivateNonOverwritingExports -- \
             go test -race -count=1 -v -run '^TestProtectCreatesPrivateNonOverwritingExports$' ./internal/cli
+
+      - name: Worker sandbox and pinned collector
+        id: pinned
+        if: ${{ !cancelled() }}
+        run: bash scripts/qualification/mandatory.sh evidence/pinned.log "" -- bash scripts/qualification/pinned-collector.sh
 
       - name: Offline SARIF schema validation
         id: sarif
@@ -227,6 +238,7 @@ jobs:
             race:${{ steps.race.outcome }}:${{ steps.race.outputs.code }}
             repeat-store:${{ steps.repeat_store.outcome }}:
             collection:${{ steps.collection.outcome }}:${{ steps.collection.outputs.code }}
+            pinned:${{ steps.pinned.outcome }}:${{ steps.pinned.outputs.code }}
             sarif:${{ steps.sarif.outcome }}:${{ steps.sarif.outputs.code }}
             repeat-netguard:${{ steps.repeat_netguard.outcome }}:${{ steps.repeat_netguard.outputs.code }}
             ledger:${{ steps.ledger.outcome }}:${{ steps.ledger.outputs.code }}

@@ -17,6 +17,10 @@ func TestProtectCreatesPrivateNonOverwritingExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The default umask can leave it group writable, which key reading refuses.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	keys := filepath.Join(dir, "keys")
 	exports := filepath.Join(dir, "exports")
 	for _, p := range []string{keys, exports} {

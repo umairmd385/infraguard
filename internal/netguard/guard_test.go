@@ -83,6 +83,7 @@ func (f *fakeStore) Context() context.Context { return f.ctx }
 func (f *fakeStore) Distrust(error)           {}
 func (f *fakeStore) Err() error               { f.mu.Lock(); defer f.mu.Unlock(); return f.fail }
 func (f *fakeStore) Close() error             { f.cancel(); return nil }
+func (f *fakeStore) Seal([]byte) error        { return f.fail }
 
 func (f *fakeStore) sent() []string {
 	f.mu.Lock()

@@ -39,6 +39,7 @@ type initPayload struct {
 	BinaryMode     uint32   `json:"binary_mode"`
 	MaskFiles      []string `json:"mask_files,omitempty"`
 	CanaryPort     int      `json:"canary_port,omitempty"`
+	Worker         string   `json:"worker,omitempty"` // run this registered worker instead of a target
 }
 
 // openSafeBinary verifies symlink-free ancestor directories, regular file ownership
@@ -161,19 +162,7 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 	proc, err = os.StartProcess(helper, []string{helper, initArg}, &os.ProcAttr{
 		Env:   []string{},
 		Files: []*os.File{devNull, outW, errW, binFile, pr},
-		Sys: &syscall.SysProcAttr{
-			Cloneflags: syscall.CLONE_NEWUSER |
-				syscall.CLONE_NEWNET |
-				syscall.CLONE_NEWNS |
-				syscall.CLONE_NEWPID |
-				syscall.CLONE_NEWIPC |
-				syscall.CLONE_NEWUTS,
-			UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-			GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-			GidMappingsEnableSetgroups: false,
-			Setpgid:                    true,
-			Pdeathsig:                  unix.SIGKILL,
-		},
+		Sys:   sandboxAttr(),
 	})
 	_ = outW.Close()
 	_ = errW.Close()
@@ -222,6 +211,23 @@ func runSandboxed(ctx context.Context, spec Spec, binFile *os.File, argv, env []
 	return Result{ExitCode: ps.ExitCode(), Stdout: outBytes, Stderr: errBytes}, nil
 }
 
+// sandboxAttr puts a child in new namespaces as the only user of them.
+func sandboxAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		Cloneflags: syscall.CLONE_NEWUSER |
+			syscall.CLONE_NEWNET |
+			syscall.CLONE_NEWNS |
+			syscall.CLONE_NEWPID |
+			syscall.CLONE_NEWIPC |
+			syscall.CLONE_NEWUTS,
+		UidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings:                []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+		GidMappingsEnableSetgroups: false,
+		Setpgid:                    true,
+		Pdeathsig:                  unix.SIGKILL,
+	}
+}
+
 // EnterInit executes inside fresh Linux namespaces before running the verified target.
 // Host code calls EnterInit at process startup before initializing other state.
 func EnterInit(args []string) (bool, int) {
@@ -253,6 +259,12 @@ func runInitChild() error {
 	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
 		_ = binFD.Close()
 		return err
+	}
+
+	if cfg.Worker != "" {
+		if err := closeInherited(); err != nil {
+			return err
+		}
 	}
 
 	// Isolate mount propagation before creating and pivoting onto a private tmpfs.
@@ -353,8 +365,8 @@ func runInitChild() error {
 	}
 	// Mark descriptors >= 3 FD_CLOEXEC so execve closes them atomically without
 	// closing Go's netpoll epoll FD while sysmon is still running pre-execve.
-	for fd := 3; fd < 1024; fd++ {
-		_, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
+	if err := unix.CloseRange(3, ^uint(0), unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		return fmt.Errorf("mark descriptors close-on-exec: %w", err)
 	}
 	if err := setRLimits(cfg.Limits, cfg.CPUSeconds); err != nil {
 		return err
@@ -363,6 +375,9 @@ func runInitChild() error {
 
 	// The memory limit counts this process too, so one that goes on running
 	// takes it here and one that only has to start the target takes it last.
+	if cfg.Worker != "" {
+		return runWorker(cfg.Worker, cfg.Limits)
+	}
 	if cfg.CanaryPort != 0 || cfg.LoopbackBridge {
 		lim := unix.Rlimit{Cur: uint64(cfg.Limits.MemoryBytes), Max: uint64(cfg.Limits.MemoryBytes)}
 		if err := unix.Setrlimit(unix.RLIMIT_DATA, &lim); err != nil {

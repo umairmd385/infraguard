@@ -71,13 +71,15 @@ const usage = "usage: infraguard COMMAND [flags]; for all commands run: infragua
 // command is a parsed command line.
 type command struct {
 	name, config, input, format, topic, prev, curr, dir, runID, verify string
-	signKey, trustedKey                                                string
-	reports                                                            []string
-	shell                                                              string
-	noExceptions                                                       bool // audit only
-	init                                                               initFlags
-	scan                                                               scanFlags
-	protect                                                            protectFlags
+	// rules
+	ruleID, ruleProvider string
+	signKey, trustedKey  string
+	reports              []string
+	shell                string
+	noExceptions         bool // audit only
+	init                 initFlags
+	scan                 scanFlags
+	protect              protectFlags
 }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
@@ -116,14 +118,7 @@ func parse(args []string) (command, bool) {
 		c.protect = f
 		return c, ok
 	case "rules":
-		c.format = "text"
-		if len(args) == 1 {
-			return c, true
-		}
-		if len(args) == 3 && args[1] == "--format" && slices.Contains([]string{"text", "json"}, args[2]) {
-			c.format = args[2]
-			return c, true
-		}
+		return c, parseRules(&c, args[1:])
 	case "report":
 		in, fmtName, ok := parseReportFlags(args[1:])
 		c.input, c.format = in, fmtName
@@ -291,7 +286,7 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		}
 		return runProtect(c.protect, diag)
 	case "rules":
-		return runRules(c.format, output.Document(stdout), diag)
+		return runRules(c, output.Document(stdout), diag)
 	case "version":
 		version(out)
 	case "discover-script":

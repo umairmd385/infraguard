@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/umairmd385/infraguard/internal/protection"
 	"io"
 	"math"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,7 +69,8 @@ type Run struct {
 	hasInput           bool // the one input is kept
 	announced          bool // a digest is on record: no second publication
 	published, closed  bool
-	reserved           bool // the .reserve file still holds its allocation
+	reserved           bool   // the .reserve file still holds its allocation
+	key                []byte // encrypts the input and evidence; nil keeps them as they are
 }
 
 // diskUsed is everything the run has durably committed to its directory so
@@ -377,8 +381,45 @@ func (r *Run) persist(name string, body []byte) error {
 	return nil
 }
 
+// Seal makes the run encrypt its input and evidence with key. It must be asked
+// before either is stored.
+func (r *Run) Seal(key []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.accepting(); err != nil {
+		return err
+	}
+	if len(key) != 32 || r.key != nil || r.hasInput || r.count != 0 {
+		return ErrSeal
+	}
+	r.key = slices.Clone(key)
+	return nil
+}
+
+// keep persists one raw file, sealed when the run has a key, and returns what
+// the ledger records about it. The digest is of the bytes on disk, so that a run
+// verifies without the key.
+func (r *Run) keep(name string, body []byte) (map[string]string, error) {
+	data := map[string]string{}
+	if r.key != nil {
+		sealed, err := protection.SealStored(r.key, r.id, name, body)
+		if err != nil {
+			return nil, r.fail(ErrWrite)
+		}
+		name, body = name+sealedSuffix, sealed
+		data["key_id"] = protection.KeyID(r.key)
+	}
+	if err := r.persist(name, body); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(body)
+	data["file"], data["sha256"] = name, hex.EncodeToString(sum[:])
+	return data, nil
+}
+
 // AddInput keeps the exact bytes of the snapshot the run evaluates and records
-// their digest. A run has at most one. They are not redacted.
+// their digest. A run has at most one. They are not redacted, and are encrypted
+// only if the run was given a key.
 func (r *Run) AddInput(raw []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -388,12 +429,17 @@ func (r *Run) AddInput(raw []byte) error {
 	if len(raw) == 0 || len(raw) > maxInput || r.hasInput {
 		return ErrInput
 	}
-	if err := r.persist(inputName, raw); err != nil {
+	data, err := r.keep(inputName, raw)
+	if err != nil {
 		return err
 	}
 	r.hasInput = true
-	sum := sha256.Sum256(raw)
-	return r.append("input", map[string]string{"file": inputName, "sha256": hex.EncodeToString(sum[:])})
+	if r.key != nil {
+		// What the report names; checked against the content on decryption.
+		sum := sha256.Sum256(raw)
+		data["plain_sha256"] = hex.EncodeToString(sum[:])
+	}
+	return r.append("input", data)
 }
 
 // AddEvidence persists one observation and records its digest.
@@ -423,13 +469,13 @@ func (r *Run) AddEvidence(e findings.Evidence) error {
 		return ErrEvidenceLimit
 	}
 	name := fmt.Sprintf("evidence-%06d.json", r.count+1)
-	if err := r.persist(name, body); err != nil {
+	data, err := r.keep(name, body)
+	if err != nil {
 		return err
 	}
 	r.count++
 	r.evidenced += size
-	sum := sha256.Sum256(body)
-	return r.append("evidence", map[string]string{"file": name, "sha256": hex.EncodeToString(sum[:])})
+	return r.append("evidence", data)
 }
 
 // scrub redacts the report's free text. Findings and evidence were redacted
@@ -730,17 +776,22 @@ func filesIntact(dirfd int, ledger []byte, snapshot string) bool {
 			return false
 		}
 		name, max := r.Data["file"], int64(2*findings.MaxEvidence)
+		plain, sealed := strings.CutSuffix(name, sealedSuffix)
+		digest := r.Data["sha256"] // of the content, as the report names it
+		if sealed {
+			digest, max = r.Data["plain_sha256"], max+protection.StoredOverhead
+		}
 		switch r.Type {
 		case "evidence":
 			var n int
-			if _, err := fmt.Sscanf(name, "evidence-%06d.json", &n); err != nil || name != fmt.Sprintf("evidence-%06d.json", n) {
+			if _, err := fmt.Sscanf(plain, "evidence-%06d.json", &n); err != nil || plain != fmt.Sprintf("evidence-%06d.json", n) {
 				return false
 			}
 		case "input":
-			if hasInput || name != inputName || snapshot != "" && snapshot != r.Data["sha256"] {
+			if hasInput || plain != inputName || snapshot != "" && snapshot != digest {
 				return false
 			}
-			hasInput, max = true, maxInput
+			hasInput, max = true, maxInput+protection.StoredOverhead
 		default:
 			continue
 		}

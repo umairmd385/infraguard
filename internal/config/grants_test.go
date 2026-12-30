@@ -237,6 +237,12 @@ grants:
     document: approval.txt
     document_sha256: ` + digest + "\n"
 	pinned := k8s + "    connection_sha256: " + digest + "\n"
+	// The isolated worker mode is gone (ADR-0020): refused with what to do, never
+	// run as something weaker.
+	_, err := ParseGrants([]byte(pinned + "    connection_isolation: isolated_worker\n"))
+	if err == nil || !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), "application_only") {
+		t.Errorf("isolated_worker: %v", err)
+	}
 	if _, err := ParseGrants([]byte(pinned + "    connection_isolation: application_only\n")); err != nil {
 		t.Fatal(err)
 	}

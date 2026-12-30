@@ -56,6 +56,18 @@ grants:
 	if !ok || b.Token != token || r.Digests()["connection"] != sum(string(doc)) {
 		t.Fatal("binding not pinned")
 	}
+	if got := r.ConnectionIsolation(); got != "application_only" {
+		t.Fatalf("isolation=%q", got)
+	}
+	enforced := f.grantsBody
+	f.grantsBody = strings.Replace(enforced, "connection_isolation: application_only", "connection_isolation: isolated_worker", 1)
+	f.flush()
+	if _, err := f.open(newClock()); err == nil {
+		t.Fatal("accepted the removed isolated_worker mode")
+	}
+	f.grantsBody = enforced
+	f.flush()
+	r = f.mustOpen(newClock())
 	f.write(filepath.Join(f.dir, "token"), "changed")
 	if !errors.Is(r.Check(), ErrChanged) {
 		t.Fatal("token replacement did not revoke run")

@@ -4,25 +4,66 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/umairmd385/infraguard/internal/infra"
 	"github.com/umairmd385/infraguard/internal/output"
 )
 
-func runRules(format string, out io.Writer, diag *output.Sink) int {
-	rules := infra.WorkloadRules()
+// parseRules reads: rules [explain ID | --provider P] [--format text|json].
+func parseRules(c *command, args []string) bool {
+	c.format = "text"
+	if len(args) >= 2 && args[0] == "explain" {
+		c.ruleID, args = args[1], args[2:]
+	}
+	seen := map[string]bool{}
+	for ; len(args) >= 2; args = args[2:] {
+		name, value := args[0], args[1]
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		switch {
+		case name == "--format" && slices.Contains([]string{"text", "json"}, value):
+			c.format = value
+		case name == "--provider" && c.ruleID == "" && slices.Contains([]string{"aws", "kubernetes", "host"}, value):
+			c.ruleProvider = value
+		default:
+			return false
+		}
+	}
+	return len(args) == 0
+}
+
+func runRules(c command, out io.Writer, diag *output.Sink) int {
+	rules := slices.DeleteFunc(infra.Rules(), func(r infra.Rule) bool {
+		return c.ruleProvider != "" && r.Provider != c.ruleProvider || c.ruleID != "" && r.ID != c.ruleID
+	})
+	if len(rules) == 0 {
+		diag.Line("rules: no such rule; infraguard rules lists them")
+		return ExitInvalid
+	}
 	var err error
-	if format == "json" {
+	switch {
+	case c.format == "json":
 		err = json.NewEncoder(out).Encode(struct {
-			Version int                  `json:"version"`
-			Rules   []infra.WorkloadRule `json:"rules"`
+			Version int          `json:"version"`
+			Rules   []infra.Rule `json:"rules"`
 		}{1, rules})
-	} else {
-		for _, rule := range rules {
-			if _, err = fmt.Fprintf(out, "%s v%s [%s] %s\n  Evidence: %s\n  Remediation: %s\n  Limitations: %s\n",
-				rule.ID, rule.Version, rule.Severity, rule.Title, rule.RequiredEvidence, rule.Remediation, rule.Limitations); err != nil {
+	case c.ruleID != "":
+		r := rules[0]
+		_, err = fmt.Fprintf(out, "%s v%s: %s\n%s\n\nCheck: %s (%s %s)\nSeverity: %s\nEvidence: %s\nApplies to: %s\nRemediation: %s\nLimitations: %s\nReferences: %s\n",
+			r.ID, r.Version, r.Title, r.Description, r.CheckID, r.Provider, r.ResourceType, strings.Join(r.Severities, ", "),
+			r.RequiredEvidence, r.Applicability, r.Remediation, r.Limitations, strings.Join(r.References, " "))
+	default:
+		for _, r := range rules {
+			if _, err = fmt.Fprintf(out, "%-34s %-9s %-10s %s\n", r.ID, r.Severity, r.Provider, r.Title); err != nil {
 				break
 			}
+		}
+		if err == nil {
+			_, err = fmt.Fprintf(out, "%d rules. Details: infraguard rules explain ID\n", len(rules))
 		}
 	}
 	if err != nil {

@@ -6,7 +6,9 @@ Status BLOCKED pending an independent reviewer and qualified Linux hosts.
 
 Review the [threat model](../design/THREAT-MODEL.md), [architecture](../design/ARCHITECTURE.md),
 [safety contract](../design/SAFETY-CONTRACT.md), [traceability matrix](../design/SECURITY-TRACEABILITY.md)
-and [pinned collection decision](../design/ADR/0017-pinned-kubernetes-collection.md).
+[pinned collection decision](../design/ADR/0017-pinned-kubernetes-collection.md)
+[isolated worker and broker](../design/ADR/0018-isolated-collector-and-broker.md)
+and [transport and result check](../design/ADR/0019-guard-owned-cluster-transport.md).
 Review the authorization, network guard, native Kubernetes transport, scanner
 sandbox, safe file handling, storage, cryptography and release workflows.
 
@@ -27,6 +29,10 @@ Review the embedded scanner manifest and its licenses separately.
 - Independently enroll the release public key and verify artifact signatures,
   checksums and provenance for the same commit.
 - Check signed anchors against a separately retained copy and a trusted key.
+- Try to make the guard send anything but its four cluster reads, and to leave
+  the unused sandbox worker. Run `scripts/qualification/pinned-collector.sh`.
+- Try to make the AWS connection reach another host, action or account, and to
+  make an unread service appear secure (ADR-0021).
 - Record findings, reproduction steps, owners and remediation evidence.
 - Sign the review record independently. This checklist does not substitute for review.
 

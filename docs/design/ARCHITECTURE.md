@@ -32,7 +32,7 @@ Status: Accepted at M0 (2026-12-04). Implemented as described, except where mark
 | `internal/config`, `internal/safefile` | Safe read, strict parse, validate | No |
 | `internal/authz` | Canonicalise, authorize, build Snapshot, watch it | No |
 | `internal/netguard` | Handles, DNS, destination policy, dial, rate and operation budgets | Guarded domain and scanner traffic |
-| `internal/kubecollect`, `internal/clusterbind` | Grant-pinned native Kubernetes collection | Fixed HTTPS operations to a pinned IP |
+| `internal/kubecollect`, `internal/clusterbind` | Grant-pinned Kubernetes inventory and binding; connection made by `netguard` | No |
 | `internal/planner` | Check catalogue, offline plan | No |
 | `internal/engine` | Schedule, cancel, check states, coverage policy | No |
 | `internal/checks/*` | Native checks | Through a Handle |
@@ -85,8 +85,14 @@ See [ADR-0016](ADR/0016-explicit-live-scan-targets.md) for the boundary and rema
 Native Kubernetes audit collection pins a connection file in the grant.
 The authorization watcher rechecks the binding and token. A restricted HTTPS
 client checks identity and cluster UID before reading inventory. See
-[ADR-0017](ADR/0017-pinned-kubernetes-collection.md). This application-level
-boundary does not provide an OS network sandbox.
+[ADR-0017](ADR/0017-pinned-kubernetes-collection.md). `netguard` makes the connection
+([ADR-0019](ADR/0019-guard-owned-cluster-transport.md)) and the same process parses the
+responses ([ADR-0020](ADR/0020-remove-collector-worker.md)). These application-level
+boundaries do not provide an OS network sandbox.
+
+Native AWS audit collection follows the same shape
+([ADR-0021](ADR/0021-pinned-aws-collection.md)): `netguard` signs and sends nine
+fixed reads, and `internal/awscollect` parses the responses.
 
 ## Release trust
 
