@@ -8,6 +8,7 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 
 | Command | What it does | Group |
 |---|---|---|
+| [`assess`](#assess) | Assess local manifests, Dockerfiles and credential indicators. | Start here |
 | [`rules`](#rules) | List and explain the versioned infrastructure rules. | Read the results |
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
 | [`scan`](#scan) | Check a cluster, AWS account or host, with no configuration. | Start here |
@@ -28,19 +29,40 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | [`version`](#version) | Show the version. | Maintain |
 | [`help`](#help) | Show this overview, or help for one command. | Maintain |
 
+## `assess`
+
+**Assess local manifests, Dockerfiles and credential indicators.**
+
+Reads selected local files without executing them. Reports locations and remediation without printing matched secrets. Coverage is bounded and skipped unsafe inputs can make the result incomplete. Exit 4 means incomplete and exit 5 means findings were detected.
+
+- **Usage:** `infraguard assess --path FILE_OR_DIR [--format json|sarif] [--advisories FILE --advisories-sha256 HEX]`
+- **Network:** None
+- **Platforms:** Linux and macOS
+
+| Flag | Required | Description |
+|---|---|---|
+| `--path FILE_OR_DIR` | Yes | Local file or directory to assess. |
+| `--format json|sarif` | No | Output format. Defaults to json. |
+| `--advisories FILE` | No | Offline Go advisory database. Requires its independently verified SHA-256. |
+| `--advisories-sha256 HEX` | No | Expected SHA-256 of the advisory database. |
+
+```sh
+infraguard assess --path ./manifests --format sarif
+```
+
 ## `rules`
 
 **List and explain the versioned infrastructure rules.**
 
-Lists the rules that judge AWS, Kubernetes and host snapshots. explain shows one rule's evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not in this catalogue, and no compliance mapping is claimed.
+Lists infrastructure and offline assessment rules. Explain shows evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not yet in this catalogue.
 
-- **Usage:** `infraguard rules [explain ID | --provider aws|kubernetes|host] [--format text|json]`
+- **Usage:** `infraguard rules [explain ID | --provider NAME] [--format text|json]`
 - **Network:** None
 - **Platforms:** All
 
 | Flag | Required | Description |
 |---|---|---|
-| `--provider NAME` | No | List the rules of aws, kubernetes or host. |
+| `--provider NAME` | No | List rules of aws, kubernetes, host, dockerfile, secrets or dependencies. |
 | `--format text|json` | No | Output format. Defaults to text. |
 
 ```sh
@@ -211,13 +233,13 @@ infraguard audit --config baseline.yaml --no-exceptions
 
 Seal and open require a private hex key file in a separate directory. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
 
-- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence|stored --in FILE --out FILE [--key FILE] [--field POINTER]`
+- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence|stored|ledger --in FILE --out FILE [--key FILE] [--field POINTER]`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
 | Flag | Required | Description |
 |---|---|---|
-| `--kind KIND` | Yes | snapshot or evidence, authenticated with the export; stored, for open only, is a *.enc file of a run. |
+| `--kind KIND` | Yes | snapshot or evidence, authenticated with the export. For open only, stored decrypts a run file and ledger exports confidential audit events. |
 | `--in FILE` | Yes | Input file, up to 64 MiB. |
 | `--out FILE` | Yes | New output file in an existing private directory. |
 | `--key FILE` | No | Required for seal and open. Private file containing a 64-character hex key. |
@@ -241,6 +263,7 @@ Prints to standard output, so redirect it to a file. HTML adds related findings 
 
 | Flag | Required | Description |
 |---|---|---|
+| `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
 | `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9). |
 | `--format FORMAT` | Yes | Output format. html or sarif. |
 
@@ -261,6 +284,7 @@ Use it after fixing something. A finding is called fixed only when the newer run
 
 | Flag | Required | Description |
 |---|---|---|
+| `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
 | `--previous FILE` | Yes | Path to baseline/previous report.json file. |
 | `--current FILE` | Yes | Path to current report.json file (must not downgrade schema version). |
 | `--format FORMAT` | No | Output format: text (default), json, or html. |
@@ -282,6 +306,7 @@ Verifies each run's audit log and lists the runs oldest first. Exit status 4 mea
 
 | Flag | Required | Description |
 |---|---|---|
+| `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
 | `--dir DIR` | Yes | Path to the reports output directory holding run subdirectories. |
 | `--format FORMAT` | No | Output format: text (default) or json. |
 
@@ -302,6 +327,7 @@ Give it the reports of different layers (cloud, cluster, host). It lists chains 
 
 | Flag | Required | Description |
 |---|---|---|
+| `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
 | `--reports LIST` | Yes | Comma-separated paths to report.json files. One in its run folder must match the audit log; any other is labelled as unverified input. |
 | `--format FORMAT` | No | Output format: text (default) or json. |
 
@@ -322,6 +348,7 @@ Prints a receipt of a run's audit log. Keep it somewhere else. Sign it with a pr
 
 | Flag | Required | Description |
 |---|---|---|
+| `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
 | `--dir DIR` | Yes | Path to the reports output directory containing the run subdirectory. |
 | `--run ID` | Yes | 32-character hexadecimal run identifier. |
 | `--verify FILE` | No | Verify the run directory against an externally stored ig-anchor-1 JSON receipt. |

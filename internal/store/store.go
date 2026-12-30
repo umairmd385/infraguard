@@ -20,12 +20,13 @@ const (
 	maxEvidence = 8192 // evidence files per run
 	maxInput    = 16 << 20
 
-	auditName   = "audit.jsonl"
-	reportName  = "report.json"
-	partialName = "report.json.partial"
-	reserveName = ".reserve"
-	inputName   = "input-snapshot.json"
-	dirName     = "run-directory"
+	auditName        = "audit.jsonl"
+	reportName       = "report.json"
+	sealedReportName = reportName + ".enc"
+	partialName      = "report.json.partial"
+	reserveName      = ".reserve"
+	inputName        = "input-snapshot.json"
+	dirName          = "run-directory"
 	// sealedSuffix marks a file encrypted with the run's key.
 	sealedSuffix = ".enc"
 )

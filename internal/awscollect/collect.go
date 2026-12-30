@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/infra"
@@ -41,13 +42,13 @@ type Guard interface {
 
 // Collect reads the supported services of one granted account: IAM account
 // summary, VPC security groups, EC2 instances and CloudTrail.
-func Collect(ctx context.Context, g Guard, id string) ([]byte, error) {
+func Collect(ctx context.Context, g Guard, id string, modules ...[]string) ([]byte, error) {
 	a, err := g.OpenAWS(id)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errCollection, err)
 	}
 	defer a.Close()
-	return collect(ctx, a)
+	return collect(ctx, a, modules...)
 }
 
 type collection struct {
@@ -109,7 +110,7 @@ func (c *collection) pages(what netguard.AWSRead, region string, add func([]byte
 	return false
 }
 
-func collect(ctx context.Context, a account) ([]byte, error) {
+func collect(ctx context.Context, a account, modules ...[]string) ([]byte, error) {
 	id, arn := a.Identity()
 	regions := a.Regions()
 	if len(regions) == 0 {
@@ -117,7 +118,7 @@ func collect(ctx context.Context, a account) ([]byte, error) {
 	}
 	c := &collection{ctx: ctx, a: a, incomplete: map[string]bool{
 		// Not collected by this build.
-		"iam_users": true, "iam_escalation_paths": true, "s3_buckets": true}}
+		"iam_users": true, "iam_escalation_paths": true}}
 
 	// Before anything else: these keys are the account and caller bound.
 	raw, ok := c.read(netguard.AWSCallerIdentity, regions[0], "")
@@ -135,6 +136,11 @@ func collect(ctx context.Context, a account) ([]byte, error) {
 
 	snapshot := map[string]any{}
 	c.summary(regions[0], snapshot)
+	var buckets []infra.S3Bucket
+	if len(modules) == 0 || slices.Contains(modules[0], "aws-s3") {
+		c.accountBlock(regions[0], snapshot)
+		buckets = c.buckets(regions)
+	}
 	excluded := c.excluded(regions)
 
 	groups, instances, trails := []*group{}, []instance{}, map[string]*trail{}
@@ -166,11 +172,254 @@ func collect(ctx context.Context, a account) ([]byte, error) {
 		meta["trail_list_read"] = true
 	}
 	snapshot["metadata"], snapshot["security_groups"], snapshot["ec2_instances"], snapshot["cloud_trails"] = meta, groups, instances, list
+	if buckets != nil {
+		snapshot["s3_buckets"] = buckets
+	}
 	out, err := json.Marshal(snapshot)
 	if err != nil || len(out) > infra.MaxSnapshot {
 		return nil, errCollection
 	}
 	return out, nil
+}
+
+// accountBlock reads the account setting once through the pinned S3 Control endpoint.
+func (c *collection) accountBlock(region string, snapshot map[string]any) {
+	raw, err := c.a.Read(c.ctx, netguard.AWSS3AccountBlock, region, "")
+	if errors.Is(err, netguard.ErrAWSNotConfigured) {
+		snapshot["s3_account_public_access_block"] = false
+		return
+	}
+	if err != nil {
+		c.incomplete["s3_account_public_access_block"] = true
+		c.stopped = !errors.Is(err, netguard.ErrAWSDenied) && !errors.Is(err, netguard.ErrAWSUnavailable)
+		return
+	}
+	var doc struct {
+		Block    *bool `xml:"BlockPublicAcls"`
+		Ignore   *bool `xml:"IgnorePublicAcls"`
+		Policy   *bool `xml:"BlockPublicPolicy"`
+		Restrict *bool `xml:"RestrictPublicBuckets"`
+	}
+	if !decodeXML(raw, "PublicAccessBlockConfiguration", &doc) || doc.Block == nil || doc.Ignore == nil || doc.Policy == nil || doc.Restrict == nil {
+		_ = c.a.Reject(netguard.AWSS3AccountBlock)
+		c.incomplete["s3_account_public_access_block"] = true
+		return
+	}
+	snapshot["s3_account_public_access_block"] = *doc.Block && *doc.Ignore && *doc.Policy && *doc.Restrict
+}
+
+// buckets lists only approved regions. A missing response or setting leaves
+// coverage incomplete while retaining independently observed findings.
+func (c *collection) buckets(regions []string) []infra.S3Bucket {
+	out := []infra.S3Bucket{}
+	locations := map[string]string{}
+	for _, region := range regions {
+		ok := c.pages(netguard.AWSS3Buckets, region, func(raw []byte) (string, bool) {
+			var doc struct {
+				Buckets *struct {
+					Items []struct {
+						Name   string `xml:"Name"`
+						Region string `xml:"BucketRegion"`
+					} `xml:"Bucket"`
+				} `xml:"Buckets"`
+				Next string `xml:"ContinuationToken"`
+			}
+			if !decodeXML(raw, "ListAllMyBucketsResult", &doc) || doc.Buckets == nil {
+				return "", false
+			}
+			for _, b := range doc.Buckets.Items {
+				if !netguard.ValidAWSBucket(b.Name) || b.Region != region || locations[b.Name] != "" || len(out) >= maxItems {
+					return "", false
+				}
+				locations[b.Name] = region
+				out = append(out, infra.S3Bucket{Name: b.Name, Region: region})
+			}
+			return doc.Next, true
+		})
+		if !ok {
+			c.incomplete["s3_buckets"] = true
+		}
+		if c.stopped {
+			break
+		}
+	}
+	// Each request is bound to the listed region and expected account owner.
+	for i := range out {
+		b := &out[i]
+		region := locations[b.Name]
+		for _, read := range []netguard.AWSRead{netguard.AWSS3PublicAccessBlock, netguard.AWSS3PolicyStatus} {
+			if c.stopped {
+				c.incomplete["s3_buckets"] = true
+				break
+			}
+			raw, err := c.a.Read(c.ctx, read, region, b.Name)
+			if errors.Is(err, netguard.ErrAWSNotConfigured) {
+				v := false
+				if read == netguard.AWSS3PublicAccessBlock {
+					b.PublicAccessBlock = &v
+				} else {
+					b.PublicPolicy = &v
+				}
+				continue
+			}
+			if err != nil {
+				c.incomplete["s3_buckets"] = true
+				c.stopped = !errors.Is(err, netguard.ErrAWSDenied) && !errors.Is(err, netguard.ErrAWSUnavailable)
+				continue
+			}
+			if read == netguard.AWSS3PublicAccessBlock {
+				var config struct {
+					Block       *bool `xml:"BlockPublicAcls"`
+					Ignore      *bool `xml:"IgnorePublicAcls"`
+					Restrict    *bool `xml:"RestrictPublicBuckets"`
+					BlockPolicy *bool `xml:"BlockPublicPolicy"`
+				}
+				if decodeXML(raw, "PublicAccessBlockConfiguration", &config) &&
+					config.Block != nil && config.Ignore != nil && config.Restrict != nil && config.BlockPolicy != nil {
+					v := *config.Block && *config.Ignore && *config.Restrict && *config.BlockPolicy
+					b.PublicAccessBlock = &v
+				}
+			} else {
+				var doc struct {
+					Public *bool `xml:"IsPublic"`
+				}
+				if decodeXML(raw, "PolicyStatus", &doc) {
+					b.PublicPolicy = doc.Public
+				}
+			}
+			if read == netguard.AWSS3PublicAccessBlock && b.PublicAccessBlock == nil || read == netguard.AWSS3PolicyStatus && b.PublicPolicy == nil {
+				_ = c.a.Reject(read)
+				c.incomplete["s3_buckets"] = true
+			}
+		}
+		c.bucketSettings(b, region)
+	}
+	slices.SortFunc(out, func(a, b infra.S3Bucket) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// bucketSettings retains only posture booleans, never ACL identities or
+// destination names. A failed or malformed response leaves the field nil.
+func (c *collection) bucketSettings(b *infra.S3Bucket, region string) {
+	for _, read := range []netguard.AWSRead{netguard.AWSS3Encryption, netguard.AWSS3Versioning, netguard.AWSS3Logging, netguard.AWSS3Ownership, netguard.AWSS3ACL, netguard.AWSS3Policy} {
+		if c.stopped {
+			c.incomplete["s3_buckets"] = true
+			return
+		}
+		raw, err := c.a.Read(c.ctx, read, region, b.Name)
+		if errors.Is(err, netguard.ErrAWSNotConfigured) && read == netguard.AWSS3Policy {
+			v := false
+			b.PolicyPresent = &v
+			continue
+		}
+		if errors.Is(err, netguard.ErrAWSNotConfigured) && (read == netguard.AWSS3Encryption || read == netguard.AWSS3Ownership) {
+			v := false
+			if read == netguard.AWSS3Encryption {
+				b.EncryptionConfigured = &v
+			} else {
+				b.BucketOwnerEnforced = &v
+			}
+			continue
+		}
+		if err != nil {
+			c.incomplete["s3_buckets"] = true
+			c.stopped = !errors.Is(err, netguard.ErrAWSDenied) && !errors.Is(err, netguard.ErrAWSUnavailable)
+			continue
+		}
+		valid := false
+		switch read {
+		case netguard.AWSS3Encryption:
+			var doc struct {
+				Rules []struct {
+					Algorithm string `xml:"ApplyServerSideEncryptionByDefault>SSEAlgorithm"`
+				} `xml:"Rule"`
+			}
+			if decodeXML(raw, "ServerSideEncryptionConfiguration", &doc) && len(doc.Rules) > 0 {
+				valid = true
+				for _, r := range doc.Rules {
+					if r.Algorithm != "AES256" && r.Algorithm != "aws:kms" && r.Algorithm != "aws:kms:dsse" {
+						valid = false
+					}
+				}
+				if valid {
+					v := true
+					b.EncryptionConfigured = &v
+				}
+			}
+		case netguard.AWSS3Versioning:
+			var doc struct {
+				Status string `xml:"Status"`
+			}
+			if decodeXML(raw, "VersioningConfiguration", &doc) && (doc.Status == "" || doc.Status == "Enabled" || doc.Status == "Suspended") {
+				valid = true
+				v := doc.Status == "Enabled"
+				b.VersioningEnabled = &v
+			}
+		case netguard.AWSS3Logging:
+			var doc struct {
+				Enabled *struct {
+					Bucket string `xml:"TargetBucket"`
+				} `xml:"LoggingEnabled"`
+			}
+			if decodeXML(raw, "BucketLoggingStatus", &doc) && (doc.Enabled == nil || doc.Enabled.Bucket != "") {
+				valid = true
+				v := doc.Enabled != nil
+				b.LoggingEnabled = &v
+			}
+		case netguard.AWSS3Ownership:
+			var doc struct {
+				Rules []struct {
+					Owner string `xml:"ObjectOwnership"`
+				} `xml:"Rule"`
+			}
+			if decodeXML(raw, "OwnershipControls", &doc) && len(doc.Rules) == 1 {
+				switch doc.Rules[0].Owner {
+				case "BucketOwnerEnforced", "BucketOwnerPreferred", "ObjectWriter":
+					valid = true
+					v := doc.Rules[0].Owner == "BucketOwnerEnforced"
+					b.BucketOwnerEnforced = &v
+				}
+			}
+		case netguard.AWSS3Policy:
+			// Policy documents may contain sensitive values. Retain presence only.
+			var doc struct {
+				Statement json.RawMessage `json:"Statement"`
+			}
+			if json.Unmarshal(raw, &doc) == nil && len(doc.Statement) > 0 && (doc.Statement[0] == '[' || doc.Statement[0] == '{') {
+				valid = true
+				v := true
+				b.PolicyPresent = &v
+			}
+		case netguard.AWSS3ACL:
+			var doc struct {
+				List *struct {
+					Grants []struct {
+						URI        string `xml:"Grantee>URI"`
+						Permission string `xml:"Permission"`
+					} `xml:"Grant"`
+				} `xml:"AccessControlList"`
+			}
+			if decodeXML(raw, "AccessControlPolicy", &doc) && doc.List != nil && len(doc.List.Grants) > 0 {
+				valid = true
+				public := false
+				for _, g := range doc.List.Grants {
+					if g.Permission == "" {
+						valid = false
+					}
+					if g.URI == "http://acs.amazonaws.com/groups/global/AllUsers" || g.URI == "http://acs.amazonaws.com/groups/global/AuthenticatedUsers" {
+						public = true
+					}
+				}
+				if valid {
+					b.ACLPublicGrants = &public
+				}
+			}
+		}
+		if !valid {
+			_ = c.a.Reject(read)
+			c.incomplete["s3_buckets"] = true
+		}
+	}
 }
 
 // summary records the root user's settings it was told, and no others.

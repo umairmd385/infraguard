@@ -94,6 +94,30 @@ func TestNativeCollectionIdentityAndScope(t *testing.T) {
 	}
 }
 
+func TestControllerTemplatesAndUnavailableReads(t *testing.T) {
+	f := &fakeCluster{body: map[netguard.ClusterRead]string{
+		netguard.ClusterDeployments:  `{"items":[{"metadata":{"namespace":"prod","name":"web"},"spec":{"template":{"spec":{"containers":[{"securityContext":{"privileged":true}}]}}}}]}`,
+		netguard.ClusterStatefulSets: `{"items":[]}`,
+		netguard.ClusterDaemonSets:   `{"items":[]}`,
+		netguard.ClusterJobs:         `{"items":[]}`,
+		netguard.ClusterCronJobs:     `{"items":[{"metadata":{"namespace":"prod","name":"nightly"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"securityContext":{"privileged":true}}]}}}}}}]}`,
+	}, onRead: func(r netguard.ClusterRead) error {
+		if r == netguard.ClusterStatefulSets {
+			return netguard.ErrCluster
+		}
+		return nil
+	}}
+	raw, err := collect(context.Background(), f, []string{"k8s-workloads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]byte{[]byte("deployment/web"), []byte("cronjob/nightly"), []byte("workloads.statefulset")} {
+		if !bytes.Contains(raw, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+}
+
 // The API server's answers are parsed by the process that holds the
 // credential, so no answer may crash it or yield a snapshot that does not parse.
 func FuzzCollect(f *testing.F) {

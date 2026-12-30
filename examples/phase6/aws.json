@@ -1,0 +1,1 @@
+{"root_mfa_enabled":false,"root_access_keys_active":true,"iam_users":[],"iam_escalation_paths":[],"s3_buckets":[{"name":"demo-bucket","public_access_block":false,"public_policy":true}],"security_groups":[],"ec2_instances":[],"cloud_trails":[]}

@@ -1,0 +1,18 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/umairmd385/infraguard/internal/offline
+cpu: Apple M5
+BenchmarkTerraformAssessment/100-10         	       1	    591875 ns/op	  11.13 MB/s	  860816 B/op	    5246 allocs/op
+BenchmarkTerraformAssessment/100-10         	       1	    343791 ns/op	  19.17 MB/s	  860816 B/op	    5246 allocs/op
+BenchmarkTerraformAssessment/100-10         	       1	    333958 ns/op	  19.73 MB/s	  860832 B/op	    5247 allocs/op
+BenchmarkTerraformAssessment/1000-10        	       1	   3511167 ns/op	  18.77 MB/s	 8607792 B/op	   52452 allocs/op
+BenchmarkTerraformAssessment/1000-10        	       1	   3315750 ns/op	  19.87 MB/s	 8607760 B/op	   52451 allocs/op
+BenchmarkTerraformAssessment/1000-10        	       1	   3267792 ns/op	  20.17 MB/s	 8613080 B/op	   52458 allocs/op
+BenchmarkTerraformAssessment/10000-10       	       1	  41556375 ns/op	  15.86 MB/s	86078000 B/op	  524511 allocs/op
+BenchmarkTerraformAssessment/10000-10       	       1	  33678583 ns/op	  19.57 MB/s	86077200 B/op	  524503 allocs/op
+BenchmarkTerraformAssessment/10000-10       	       1	  38231375 ns/op	  17.24 MB/s	86083096 B/op	  524514 allocs/op
+BenchmarkTerraformAssessment/100000-10      	       1	 379885750 ns/op	  17.35 MB/s	860774768 B/op	 5245041 allocs/op
+BenchmarkTerraformAssessment/100000-10      	       1	 741062125 ns/op	   8.89 MB/s	860794256 B/op	 5245216 allocs/op
+BenchmarkTerraformAssessment/100000-10      	       1	1021479541 ns/op	   6.45 MB/s	860808352 B/op	 5245340 allocs/op
+PASS
+ok  	github.com/umairmd385/infraguard/internal/offline	2.592s

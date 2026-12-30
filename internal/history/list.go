@@ -37,7 +37,11 @@ type RunRecord struct {
 
 // List inspects every run directory inside root via store.Inspect using a safely
 // held directory descriptor and returns records sorted chronologically.
-func List(root string) ([]RunRecord, error) {
+func List(root string, keys ...[]byte) ([]RunRecord, error) {
+	var key []byte
+	if len(keys) > 0 {
+		key = keys[0]
+	}
 	names, err := safefile.ListSubdirs(root)
 	if err != nil {
 		return nil, err
@@ -48,7 +52,7 @@ func List(root string) ([]RunRecord, error) {
 		if !runDirRe.MatchString(name) {
 			continue
 		}
-		res, ierr := store.Inspect(root, name)
+		res, ierr := store.InspectWithKey(root, name, key)
 		rec := RunRecord{RunID: name, Published: res.Published, Reason: res.Reason, Digest: res.Digest}
 		if ierr != nil {
 			rec.Published = false

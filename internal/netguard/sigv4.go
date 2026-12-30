@@ -1,55 +1,51 @@
 package netguard
 
-// AWS Signature Version 4, for the fixed requests of aws.go only.
-
+// Signing is deliberately limited to the AWS SDK's signing package. No SDK
+// configuration, credential provider, endpoint resolver or HTTP client is used.
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
-	"slices"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"golang.org/x/net/http/httpguts"
 )
 
-// signAWS signs req, whose body is body. Every header already set is signed.
-func signAWS(req *http.Request, body []byte, keyID, secret, session, region, service string, now time.Time) {
-	stamp := now.UTC().Format("20060102T150405Z")
-	day := stamp[:8]
-	req.Header.Set("X-Amz-Date", stamp)
-	if session != "" {
-		req.Header.Set("X-Amz-Security-Token", session)
+var errSigning = errors.New("aws signing refused")
+
+func signAWS(req *http.Request, body []byte, keyID, secret, session, region, service string, now time.Time) error {
+	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host == "" ||
+		req.URL.User != nil || req.URL.Fragment != "" || req.Host != "" && req.Host != req.URL.Host ||
+		keyID == "" || secret == "" || region == "" || service == "" || now.IsZero() ||
+		strings.ContainsAny(keyID+secret+session+region+service, "\r\n\x00") ||
+		!httpguts.ValidHeaderFieldValue(session) || strings.ContainsAny(session, " \t") ||
+		req.Header.Get("Authorization") != "" || req.Header.Get("X-Amz-Security-Token") != "" {
+		return errSigning
 	}
-	values := map[string]string{"host": req.URL.Host}
-	for name, v := range req.Header {
-		values[strings.ToLower(name)] = strings.TrimSpace(strings.Join(v, ","))
+	if _, err := url.ParseQuery(req.URL.RawQuery); err != nil {
+		return errSigning
 	}
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
+	seen := map[string]bool{}
+	for name, values := range req.Header {
+		lower := strings.ToLower(name)
+		if !httpguts.ValidHeaderFieldName(name) || seen[lower] || lower == "host" ||
+			lower == "authorization" || lower == "x-amz-security-token" || len(values) != 1 ||
+			!httpguts.ValidHeaderFieldValue(values[0]) {
+			return errSigning
+		}
+		seen[lower] = true
 	}
-	slices.Sort(names)
-	headers := ""
-	for _, name := range names {
-		headers += name + ":" + values[name] + "\n"
+	creds := aws.Credentials{AccessKeyID: keyID, SecretAccessKey: secret, SessionToken: session}
+	if err := v4.NewSigner().SignHTTP(req.Context(), creds, req, hashHex(body), service, region, now); err != nil {
+		// Never propagate signing errors, which may contain request material.
+		return errSigning
 	}
-	signed := strings.Join(names, ";")
-	path := req.URL.EscapedPath()
-	if path == "" {
-		path = "/"
-	}
-	query := strings.ReplaceAll(req.URL.Query().Encode(), "+", "%20")
-	canonical := strings.Join([]string{req.Method, path, query, headers, signed, hashHex(body)}, "\n")
-	scope := strings.Join([]string{day, region, service, "aws4_request"}, "/")
-	toSign := strings.Join([]string{"AWS4-HMAC-SHA256", stamp, scope, hashHex([]byte(canonical))}, "\n")
-	key := []byte("AWS4" + secret)
-	for _, part := range []string{day, region, service, "aws4_request", toSign} {
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(part))
-		key = mac.Sum(nil)
-	}
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+keyID+"/"+scope+
-		", SignedHeaders="+signed+", Signature="+hex.EncodeToString(key))
+	return nil
 }
 
 func hashHex(p []byte) string {

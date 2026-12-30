@@ -20,6 +20,8 @@ import (
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/planner"
 	"github.com/umairmd385/infraguard/internal/platform"
+	"github.com/umairmd385/infraguard/internal/protection"
+	"github.com/umairmd385/infraguard/internal/safefile"
 	"github.com/umairmd385/infraguard/internal/sandbox"
 	"github.com/umairmd385/infraguard/internal/scan"
 	infrascripts "github.com/umairmd385/infraguard/scripts/infra"
@@ -76,6 +78,7 @@ type command struct {
 	signKey, trustedKey  string
 	reports              []string
 	shell                string
+	offline              offlineFlags
 	noExceptions         bool // audit only
 	init                 initFlags
 	scan                 scanFlags
@@ -89,7 +92,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan", "protect", "rules":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan", "protect", "rules", "assess":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -112,6 +115,10 @@ func parse(args []string) (command, bool) {
 	case "scan":
 		f, ok := parseScanFlags(args[1:])
 		c.scan = f
+		return c, ok
+	case "assess":
+		f, ok := parseOffline(args[1:])
+		c.offline = f
 		return c, ok
 	case "protect":
 		f, ok := parseProtect(args[1:])
@@ -190,6 +197,30 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			code = ExitInternal
 		}
 	}()
+	var keyPath string
+	if len(args) > 0 && slices.Contains([]string{"report", "diff", "history", "correlate", "anchor"}, args[0]) {
+		var valid bool
+		args, keyPath, valid = extractDecryptKey(args)
+		if !valid {
+			diag.Line("invalid --decrypt-key argument")
+			return ExitInvalid
+		}
+	}
+	var decryptKey []byte
+	if keyPath != "" {
+		raw, err := safefile.ReadSecret(keyPath, 256)
+		if err != nil {
+			diag.Line("cannot read private decryption key")
+			return ExitInvalid
+		}
+		decryptKey, err = protection.ParseKey(raw)
+		clear(raw)
+		if err != nil {
+			diag.Line("invalid decryption key")
+			return ExitInvalid
+		}
+		defer clear(decryptKey)
+	}
 	c, ok := parse(args)
 	if !ok {
 		diag.Line("invalid command or arguments")
@@ -247,30 +278,32 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		return runInit(c.init, env, out, diag)
 	case "scan":
 		return runScan(c.scan, env, output.Document(stdout), out, diag)
+	case "assess":
+		return runOffline(c.offline, output.Document(stdout), diag)
 	case "report":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to report: %s", err)
 			return ExitUnmet
 		}
-		return runReport(c.input, c.format, output.Document(stdout), diag)
+		return runReport(c.input, c.format, output.Document(stdout), diag, decryptKey)
 	case "correlate":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to correlate: %s", err)
 			return ExitUnmet
 		}
-		return runCorrelate(c.reports, c.format, output.Document(stdout), diag)
+		return runCorrelate(c.reports, c.format, output.Document(stdout), diag, decryptKey)
 	case "diff":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to diff: %s", err)
 			return ExitUnmet
 		}
-		return runDiff(c.prev, c.curr, c.format, output.Document(stdout), diag)
+		return runDiff(c.prev, c.curr, c.format, output.Document(stdout), diag, decryptKey)
 	case "history":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to read history: %s", err)
 			return ExitUnmet
 		}
-		return runHistory(c.dir, c.format, output.Document(stdout), diag)
+		return runHistory(c.dir, c.format, output.Document(stdout), diag, decryptKey)
 	case "sbom":
 		return runSBOM(output.Document(stdout), diag)
 	case "anchor":
@@ -278,7 +311,7 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("refusing to anchor: %s", err)
 			return ExitUnmet
 		}
-		return runAnchor(anchorFlags{c.dir, c.runID, c.verify, c.signKey, c.trustedKey}, output.Document(stdout), diag)
+		return runAnchor(anchorFlags{c.dir, c.runID, c.verify, c.signKey, c.trustedKey}, output.Document(stdout), diag, decryptKey)
 	case "protect":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to protect: %s", err)

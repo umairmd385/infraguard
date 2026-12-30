@@ -58,3 +58,16 @@ func TestRedactRejectsAmbiguousOrInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactClassifiesNestedFieldsAndFreeText(t *testing.T) {
+	raw := []byte(`{"SecretAccessKey":"synthetic-one","metadata":{"annotations":{"a":"synthetic-two"}},"env":[{"name":"X","value":"synthetic-three"}],"message":"github_pat_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"}`)
+	out, err := Redact("snapshot", raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"synthetic-one", "synthetic-two", "synthetic-three", "github_pat_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"} {
+		if bytes.Contains(out, []byte(value)) {
+			t.Fatalf("presentation leaked %q", value)
+		}
+	}
+}

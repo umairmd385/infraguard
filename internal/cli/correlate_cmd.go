@@ -45,11 +45,11 @@ func parseCorrelateFlags(args []string) (paths []string, format string, ok bool)
 	return paths, format, len(paths) > 0
 }
 
-func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.Sink) int {
+func runCorrelate(paths []string, format string, stdout io.Writer, diag *output.Sink, keys ...[]byte) int {
 	reps := make([]findings.Report, 0, len(paths))
 	var unverified, incomplete []string
 	for i, p := range paths {
-		rep, verified, code := readReportFile("correlate", p, diag)
+		rep, verified, code := readReportFile("correlate", p, diag, keys...)
 		if code != ExitOK {
 			return code
 		}

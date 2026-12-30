@@ -115,6 +115,7 @@ type Reporting struct {
 	// EncryptionKeyFile holds the key a run encrypts its input and evidence
 	// with; empty keeps them in plaintext.
 	EncryptionKeyFile string
+	Confidential      bool
 	Formats           []string
 }
 
@@ -619,7 +620,8 @@ func (c *Config) settings(d *decoder, root object) {
 		d.fail("policy.additional_mandatory_checks", policy.m["additional_mandatory_checks"], "names no check known to this build")
 	}
 
-	reporting := root.child("reporting", "output_directory", "formats", "encryption_key_file")
+	reporting := root.child("reporting", "output_directory", "formats", "encryption_key_file", "confidential")
+	c.Reporting.Confidential = reporting.boolean("confidential", false)
 	c.Reporting.OutputDirectory = reporting.str("output_directory", "./reports")
 	if c.Reporting.OutputDirectory == "" {
 		d.fail("reporting.output_directory", reporting.m["output_directory"], "must not be empty")
@@ -629,6 +631,12 @@ func (c *Config) settings(d *decoder, root object) {
 			d.fail("reporting.encryption_key_file", reporting.m["encryption_key_file"], "encryption key must be a relative path inside the configuration directory")
 		}
 		c.Reporting.EncryptionKeyFile = key
+	}
+	if c.Reporting.Confidential && c.Reporting.EncryptionKeyFile == "" {
+		d.fail("reporting.confidential", reporting.m["confidential"], "confidential reporting requires an encryption key")
+	}
+	if c.Reporting.Confidential && c.Assessment.Activity == "passive" {
+		d.fail("reporting.confidential", reporting.m["confidential"], "confidential reporting does not support the plaintext discovery inventory")
 	}
 	c.Reporting.Formats = []string{"json"}
 	if reporting.m["formats"] != nil {
@@ -649,6 +657,9 @@ func (c *Config) settings(d *decoder, root object) {
 			d.fail("reporting.formats", reporting.m["formats"], "must include json (and optionally html)")
 		}
 		c.Reporting.Formats = formats
+	}
+	if c.Reporting.Confidential && slices.Contains(c.Reporting.Formats, "html") {
+		d.fail("reporting.formats", reporting.m["formats"], "confidential reporting cannot write plaintext HTML")
 	}
 
 	secrets := root.child("secrets", "shodan_api_key_env")

@@ -18,6 +18,42 @@ import (
 // recorded, TLS verified. One service denies.
 func TestAWSCollectionThroughTheGuard(t *testing.T) {
 	g := netguard.AWSTestGuard(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if r.URL.Path == "/v20180820/configuration/publicAccessBlock" {
+				if r.Host == "" || !strings.HasPrefix(r.Host, "123456789012.s3-control.") ||
+					r.Header.Get("X-Amz-Account-Id") != "123456789012" || !strings.Contains(r.Header.Get("Authorization"), "/s3/aws4_request") {
+					t.Error("unbound account public access block")
+				}
+				fmt.Fprint(w, `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`)
+				return
+			}
+			if r.Header.Get("X-Amz-Content-Sha256") == "" || !strings.Contains(r.Header.Get("Authorization"), "/s3/aws4_request") {
+				t.Error("S3 request was not signed")
+			}
+			switch {
+			case r.URL.Query().Has("bucket-region"):
+				if r.URL.Query().Get("bucket-region") != "ap-south-1" {
+					t.Error("unbound region")
+				}
+				fmt.Fprint(w, `<ListAllMyBucketsResult><Buckets><Bucket><Name>test-bucket</Name><BucketRegion>ap-south-1</BucketRegion></Bucket></Buckets></ListAllMyBucketsResult>`)
+			case r.URL.Query().Has("publicAccessBlock"):
+				if r.URL.Path != "/test-bucket" || r.Header.Get("X-Amz-Expected-Bucket-Owner") != "123456789012" {
+					t.Error("unbound bucket")
+				}
+				fmt.Fprint(w, `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>false</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`)
+			case r.URL.Query().Has("policyStatus"):
+				fmt.Fprint(w, `<PolicyStatus><IsPublic>true</IsPublic></PolicyStatus>`)
+			case r.URL.Query().Has("encryption"), r.URL.Query().Has("versioning"), r.URL.Query().Has("logging"), r.URL.Query().Has("ownershipControls"), r.URL.Query().Has("acl"), r.URL.Query().Has("policy"):
+				if r.URL.Path != "/test-bucket" || r.Header.Get("X-Amz-Expected-Bucket-Owner") != "123456789012" {
+					t.Error("unbound bucket setting")
+				}
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				t.Error("unexpected S3 request")
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		action := r.Header.Get("X-Amz-Target")
 		if action == "" {
@@ -51,5 +87,8 @@ func TestAWSCollectionThroughTheGuard(t *testing.T) {
 	if err != nil || s.RootMFAEnabled == nil || !*s.RootMFAEnabled || s.RootAccessKeysActive != nil ||
 		!strings.Contains(strings.Join(s.Metadata.Incomplete, ","), "ec2_instances") || len(s.Metadata.RegionsExcluded) != 0 {
 		t.Fatalf("%s %v", raw, err)
+	}
+	if len(s.S3Buckets) != 1 || s.S3Buckets[0].PublicPolicy == nil || !*s.S3Buckets[0].PublicPolicy {
+		t.Fatalf("missing S3 policy finding: %s", raw)
 	}
 }

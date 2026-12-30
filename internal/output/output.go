@@ -36,6 +36,8 @@ var patterns = []struct {
 	{regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}\b`), mask},
 }
 
+var additionalSecrets = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b`)
+
 // Redact masks recognisable secret shapes in exact pattern order.
 func Redact(s string) string {
 	hasColon := strings.IndexByte(s, ':') >= 0
@@ -66,6 +68,9 @@ func Redact(s string) string {
 	}
 	if strings.Contains(s, "hf_") {
 		s = patterns[8].re.ReplaceAllString(s, patterns[8].with)
+	}
+	if strings.Contains(s, "gh") || strings.Contains(s, "github_") || strings.Contains(s, "xox") || strings.Contains(s, "eyJ") {
+		s = additionalSecrets.ReplaceAllString(s, mask)
 	}
 	return s
 }

@@ -8,7 +8,7 @@ and may still contain plaintext. A decrypted export is plaintext too.
 ## Encrypted run files
 
 Set `reporting.encryption_key_file` to make `audit` encrypt the input snapshot
-and evidence files of each run. `report.json` and the ledger stay plaintext;
+and evidence files of each run. By default `report.json` and the ledger stay plaintext;
 [ADR-0022](../design/ADR/0022-encrypted-run-files.md) lists what is not covered.
 Keep the key file private and outside the report directory, and back it up: a
 lost key loses those files.
@@ -63,3 +63,5 @@ keys or unrecognized fields can remain. Review the entire output before sharing
 it. Redaction can change value types in the copy and does not guarantee that
 all sensitive information has been removed. The copy is unencrypted unless
 you separately seal it. Retention and deletion remain storage policies.
+
+For encrypted reports and audit event data, use [confidential reporting](confidential-reporting.md).

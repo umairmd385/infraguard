@@ -32,7 +32,7 @@ def main():
     Draft4Validator.check_schema(schema)
     validator = Draft4Validator(schema, format_checker=FormatChecker(), registry=Registry())
     files = sorted(pathlib.Path(sys.argv[1]).glob("*.sarif"))
-    if {p.stem for p in files} != {"empty", "results", "incomplete", "large"}:
+    if {p.stem for p in files} != {"empty", "results", "incomplete", "large", "offline"}:
         raise ValueError("missing or unexpected SARIF fixtures")
     for path in files:
         errors = sorted(validator.iter_errors(json.loads(path.read_bytes())), key=lambda e: str(e.absolute_path))

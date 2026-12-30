@@ -73,7 +73,7 @@ func newAWSFixture(t *testing.T, handler http.HandlerFunc) *awsFixture {
 		f.mu.Lock()
 		f.got = append(f.got, host+" "+r.Header.Get("X-Amz-Target")+" "+string(body))
 		f.mu.Unlock()
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE00/") {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLEEXAMPLE00/") {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -101,7 +101,7 @@ func newAWSFixture(t *testing.T, handler http.HandlerFunc) *awsFixture {
 	}
 	binding, err := json.Marshal(map[string]any{"version": 1, "account": "123456789012",
 		"caller_arn": "arn:aws:sts::123456789012:assumed-role/audit/me", "regions": []string{"ap-south-1"},
-		"access_key_id": "ASIAEXAMPLEEXAMPLE00", "secret_file": "secret", "secret_sha256": write("secret", "very-secret-key")})
+		"access_key_id": "AKIAEXAMPLEEXAMPLE00", "secret_file": "secret", "secret_sha256": write("secret", "very-secret-key")})
 	check(err)
 	stamp := "2006-01-02T15:04:05Z"
 	write("grants.yaml", fmt.Sprintf(`version: 1

@@ -132,7 +132,7 @@ func everyRuleFindings(t *testing.T) []findings.Finding {
 		"iam_users": [{"name": "u", "wildcard_admin": true}],
 		"iam_escalation_paths": [{"principal": "p", "action": "iam:PassRole"}],
 		"iam_admin_roles": ["r"],
-		"s3_buckets": [{"name": "b", "public_access_block": false, "public_policy": true}],
+		"s3_account_public_access_block": false, "s3_buckets": [{"name": "b", "public_access_block": false, "public_policy": true, "encryption_configured": false, "versioning_enabled": false, "logging_enabled": false, "bucket_owner_enforced": false, "acl_public_grants": true}],
 		"security_groups": [{"id": "sg-all", "ingress_world": true, "all_ports": true},
 			{"id": "sg-1", "default_vpc": true, "ingress_world": true, "ports": [22, 6333, 6379, 1234]}],
 		"ec2_instances": [{"id": "i-1", "imdsv1_enabled": true}],

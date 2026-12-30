@@ -12,6 +12,7 @@ import (
 
 	"github.com/umairmd385/infraguard/internal/audit"
 	"github.com/umairmd385/infraguard/internal/findings"
+	"github.com/umairmd385/infraguard/internal/protection"
 	"github.com/umairmd385/infraguard/internal/store"
 )
 
@@ -52,7 +53,7 @@ func sha256Hex(b []byte) string {
 }
 
 // ComputeAuditAnchor verifies audit.jsonl and report.json bytes and constructs an AnchorReceipt.
-func ComputeAuditAnchor(runID string, auditRaw, reportRaw []byte, now time.Time) (AnchorReceipt, error) {
+func ComputeAuditAnchor(runID string, auditRaw, reportRaw []byte, now time.Time, keys ...[]byte) (AnchorReceipt, error) {
 	summary, err := audit.Verify(bytes.NewReader(auditRaw))
 	if err != nil {
 		return AnchorReceipt{}, fmt.Errorf("%w: audit ledger invalid: %v", ErrAnchor, err)
@@ -63,7 +64,19 @@ func ComputeAuditAnchor(runID string, auditRaw, reportRaw []byte, now time.Time)
 	if !summary.Ended || summary.Published == "" {
 		return AnchorReceipt{}, fmt.Errorf("%w: audit ledger is not durably finalized", ErrAnchor)
 	}
-	rep, err := findings.Decode(reportRaw)
+	plain := reportRaw
+	if bytes.HasPrefix(reportRaw, []byte("IGPROT")) {
+		var key []byte
+		if len(keys) > 0 {
+			key = keys[0]
+		}
+		plain, err = protection.OpenStored(key, runID, "report.json", reportRaw)
+		if err != nil {
+			return AnchorReceipt{}, fmt.Errorf("%w: confidential report requires the correct key", ErrAnchor)
+		}
+		defer clear(plain)
+	}
+	rep, err := findings.Decode(plain)
 	if err != nil {
 		return AnchorReceipt{}, fmt.Errorf("%w: report invalid: %v", ErrAnchor, err)
 	}
@@ -119,7 +132,7 @@ func CheckAnchorSigner(r AnchorReceipt, trustedKeyHex string) error {
 
 // VerifyAnchorBytes checks that auditRaw and reportRaw produce the exact
 // cryptographic state pinned in receipt (and verifies the Ed25519 signature if present).
-func VerifyAnchorBytes(runID string, auditRaw, reportRaw []byte, receipt AnchorReceipt) error {
+func VerifyAnchorBytes(runID string, auditRaw, reportRaw []byte, receipt AnchorReceipt, keys ...[]byte) error {
 	if receipt.Version != AnchorVersion {
 		return fmt.Errorf("%w: unsupported anchor version %q", ErrAnchor, receipt.Version)
 	}
@@ -140,7 +153,7 @@ func VerifyAnchorBytes(runID string, auditRaw, reportRaw []byte, receipt AnchorR
 	if subtle.ConstantTimeCompare([]byte(expectedRoot), []byte(receipt.RootDigest)) != 1 {
 		return fmt.Errorf("%w: anchor root digest internally inconsistent", ErrAnchor)
 	}
-	cur, err := ComputeAuditAnchor(runID, auditRaw, reportRaw, time.Time{})
+	cur, err := ComputeAuditAnchor(runID, auditRaw, reportRaw, time.Time{}, keys...)
 	if err != nil {
 		return err
 	}
@@ -155,8 +168,12 @@ func VerifyAnchorBytes(runID string, auditRaw, reportRaw []byte, receipt AnchorR
 	return nil
 }
 
-func inspectAndReadRun(root, runID string) (auditRaw, reportRaw []byte, err error) {
-	res, err := store.Inspect(root, runID)
+func inspectAndReadRun(root, runID string, keys ...[]byte) (auditRaw, reportRaw []byte, err error) {
+	var key []byte
+	if len(keys) > 0 {
+		key = keys[0]
+	}
+	res, err := store.InspectWithKey(root, runID, key)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrAnchor, err)
 	}
@@ -168,22 +185,22 @@ func inspectAndReadRun(root, runID string) (auditRaw, reportRaw []byte, err erro
 
 // CreateAnchor inspects an immutable run directory via store.Inspect and
 // returns its AnchorReceipt.
-func CreateAnchor(root, runID string, now time.Time) (AnchorReceipt, error) {
-	auditRaw, reportRaw, err := inspectAndReadRun(root, runID)
+func CreateAnchor(root, runID string, now time.Time, keys ...[]byte) (AnchorReceipt, error) {
+	auditRaw, reportRaw, err := inspectAndReadRun(root, runID, keys...)
 	if err != nil {
 		return AnchorReceipt{}, err
 	}
-	return ComputeAuditAnchor(runID, auditRaw, reportRaw, now)
+	return ComputeAuditAnchor(runID, auditRaw, reportRaw, now, keys...)
 }
 
 // VerifyAnchorAgainstRun verifies a run directory via store.Inspect and matches
 // it against an externally held AnchorReceipt.
-func VerifyAnchorAgainstRun(root, runID string, receipt AnchorReceipt) error {
-	auditRaw, reportRaw, err := inspectAndReadRun(root, runID)
+func VerifyAnchorAgainstRun(root, runID string, receipt AnchorReceipt, keys ...[]byte) error {
+	auditRaw, reportRaw, err := inspectAndReadRun(root, runID, keys...)
 	if err != nil {
 		return err
 	}
-	return VerifyAnchorBytes(runID, auditRaw, reportRaw, receipt)
+	return VerifyAnchorBytes(runID, auditRaw, reportRaw, receipt, keys...)
 }
 
 // ParseAnchor strictly decodes an ig-anchor-1 JSON receipt.

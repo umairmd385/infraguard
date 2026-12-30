@@ -70,9 +70,9 @@ func runSBOM(stdout io.Writer, diag *output.Sink) int {
 	return ExitOK
 }
 
-func runAnchor(f anchorFlags, stdout io.Writer, diag *output.Sink) int {
+func runAnchor(f anchorFlags, stdout io.Writer, diag *output.Sink, keys ...[]byte) int {
 	if f.verify == "" {
-		receipt, err := supplychain.CreateAnchor(f.dir, f.runID, time.Now().UTC())
+		receipt, err := supplychain.CreateAnchor(f.dir, f.runID, time.Now().UTC(), keys...)
 		if err != nil {
 			diag.Line("anchor: %s", err)
 			return ExitInternal
@@ -125,7 +125,7 @@ func runAnchor(f anchorFlags, stdout io.Writer, diag *output.Sink) int {
 	} else {
 		diag.Line("anchor verify: warning: signer identity is not pinned; use a signed receipt and --trusted-key")
 	}
-	if err := supplychain.VerifyAnchorAgainstRun(f.dir, f.runID, receipt); err != nil {
+	if err := supplychain.VerifyAnchorAgainstRun(f.dir, f.runID, receipt, keys...); err != nil {
 		diag.Line("anchor verify: %s", err)
 		return ExitInternal
 	}

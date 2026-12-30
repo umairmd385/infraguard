@@ -76,6 +76,14 @@ Review and pin the installer itself before executing it in production.
 
 ## Quick start
 
+For a local assessment without credentials or network access, use the
+[offline assessment guide](docs/guide/offline-assessment.md) and [Terraform example](examples/phase7/README.md) and
+[synthetic before-and-after demonstration](examples/phase6/README.md).
+
+```bash
+infraguard assess --path ./manifests --format sarif
+```
+
 Check an explicitly authorized cluster, with no configuration (needs `bash`, `python3` and `kubectl`):
 
 ```bash

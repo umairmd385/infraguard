@@ -57,3 +57,8 @@ compromised InfraGuard process.
 For independent enforcement of the endpoint, run the audit under the system unit
 shown in [ADR-0019](../design/ADR/0019-guard-owned-cluster-transport.md). A
 `systemd --user` unit does not enforce address rules.
+
+When `k8s-workloads` is selected, native collection also lists Deployments,
+StatefulSets, DaemonSets, Jobs and CronJobs. The read-only role includes these
+list permissions. Unavailable controller reads leave workload coverage partial.
+No Secret values are requested.

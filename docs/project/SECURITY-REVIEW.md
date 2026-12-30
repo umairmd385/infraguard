@@ -29,7 +29,7 @@ Review the embedded scanner manifest and its licenses separately.
 - Independently enroll the release public key and verify artifact signatures,
   checksums and provenance for the same commit.
 - Check signed anchors against a separately retained copy and a trusted key.
-- Try to make the guard send anything but its four cluster reads, and to leave
+- Try to make the guard send anything outside its typed cluster reads, and to leave
   the unused sandbox worker. Run `scripts/qualification/pinned-collector.sh`.
 - Try to make the AWS connection reach another host, action or account, and to
   make an unread service appear secure (ADR-0021).
@@ -42,3 +42,37 @@ See [results](../guide/results.md#show-a-run-was-not-altered) for anchor verific
 Keep signed anchors and trusted public keys outside the report directory. A
 local hash chain alone cannot detect a complete rewrite. Protected exports
 authenticate their bytes with a separately managed key and do not replace anchors.
+
+
+## Phase 6 review scope
+
+Review [AWS signing and binding](../design/ADR/0021-pinned-aws-collection.md),
+including session expiry, S3 expected owner, region filtering, error handling
+and partial results. Review controller collection and the effective permissions
+of the enrolled Kubernetes identity.
+
+Review [confidential reporting](../design/ADR/0023-confidential-reporting.md),
+key separation, nonce generation, metadata exposure, interrupted publication,
+recovery and external anchors. Test the [offline parser and advisory workflow](../guide/offline-assessment.md)
+with hostile YAML, JSON, paths, secrets and stale or incomplete feeds. Inspect
+the distinction between observed settings and effective access.
+
+The [network review](PHASE-6-NETWORK-REVIEW.md) records the independent
+confinement blocker. Review dependency licenses, the release SBOM, signing
+keys and release workflows on the exact candidate. Local review and automated
+tests do not constitute independent acceptance.
+
+## Phase 7 review scope
+
+Review the S3 Control account endpoint and signed account header, expected
+bucket owner enforcement, policy minimization, partial responses and session
+expiry during a request. Check the independent fixture generator and published
+signing vectors in `internal/netguard/testdata`. The Python reference covers
+only the fixed fixture shapes.
+
+Review the HCL parser dependency and MPL-2.0 obligations, input budgets,
+unknown-expression handling and no-provider execution in
+`internal/offline/terraform.go`. Review Kubernetes List traversal and
+inherited security contexts. Verify native Linux storage and network behavior,
+all output channels, and release gates independently. Local tests do not
+constitute independent acceptance.

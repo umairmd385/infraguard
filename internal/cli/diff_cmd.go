@@ -65,12 +65,12 @@ func parseHistoryFlags(args []string) (dir, format string, ok bool) {
 	return dir, format, dir != "" && validFmt
 }
 
-func runDiff(prevPath, currPath, format string, stdout io.Writer, diag *output.Sink) int {
-	prev, prevVerified, code := readReportFile("diff (previous)", prevPath, diag)
+func runDiff(prevPath, currPath, format string, stdout io.Writer, diag *output.Sink, keys ...[]byte) int {
+	prev, prevVerified, code := readReportFile("diff (previous)", prevPath, diag, keys...)
 	if code != ExitOK {
 		return code
 	}
-	curr, currVerified, code := readReportFile("diff (current)", currPath, diag)
+	curr, currVerified, code := readReportFile("diff (current)", currPath, diag, keys...)
 	if code != ExitOK {
 		return code
 	}
@@ -115,8 +115,8 @@ func runDiff(prevPath, currPath, format string, stdout io.Writer, diag *output.S
 	return ExitOK
 }
 
-func runHistory(dir, format string, stdout io.Writer, diag *output.Sink) int {
-	records, err := history.List(dir)
+func runHistory(dir, format string, stdout io.Writer, diag *output.Sink, keys ...[]byte) int {
+	records, err := history.List(dir, keys...)
 	if err != nil {
 		diag.Line("history: %s", err)
 		if errors.Is(err, safefile.ErrUnsupported) {

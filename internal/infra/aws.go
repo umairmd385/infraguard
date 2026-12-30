@@ -15,10 +15,11 @@ import (
 
 // AWSSnapshot holds read-only posture metadata exported for one AWS account (M7).
 type AWSSnapshot struct {
-	Metadata             *SnapshotMetadata `json:"metadata,omitempty"`
-	RootMFAEnabled       *bool             `json:"root_mfa_enabled"`
-	RootAccessKeysActive *bool             `json:"root_access_keys_active"`
-	IAMUsers             []struct {
+	Metadata                   *SnapshotMetadata `json:"metadata,omitempty"`
+	S3AccountPublicAccessBlock *bool             `json:"s3_account_public_access_block,omitempty"`
+	RootMFAEnabled             *bool             `json:"root_mfa_enabled"`
+	RootAccessKeysActive       *bool             `json:"root_access_keys_active"`
+	IAMUsers                   []struct {
 		Name          string `json:"name"`
 		WildcardAdmin bool   `json:"wildcard_admin"`
 	} `json:"iam_users"`
@@ -43,11 +44,7 @@ type AWSSnapshot struct {
 		IMDSv1Enabled bool   `json:"imdsv1_enabled"`
 		PublicIP      bool   `json:"public_ip,omitempty"`
 	} `json:"ec2_instances,omitempty"`
-	S3Buckets []struct {
-		Name              string `json:"name"`
-		PublicAccessBlock *bool  `json:"public_access_block"`
-		PublicPolicy      bool   `json:"public_policy"`
-	} `json:"s3_buckets"`
+	S3Buckets      []S3Bucket `json:"s3_buckets"`
 	SecurityGroups []struct {
 		ID           string `json:"id"`
 		DefaultVPC   bool   `json:"default_vpc"`
@@ -70,6 +67,20 @@ type AWSSnapshot struct {
 
 	unproven map[string]bool
 	src      source
+}
+
+// S3Bucket records directly observed bucket settings. Nil means unread.
+type S3Bucket struct {
+	Name                 string `json:"name"`
+	PublicAccessBlock    *bool  `json:"public_access_block"`
+	PublicPolicy         *bool  `json:"public_policy"`
+	Region               string `json:"region,omitempty"`
+	EncryptionConfigured *bool  `json:"encryption_configured,omitempty"`
+	VersioningEnabled    *bool  `json:"versioning_enabled,omitempty"`
+	LoggingEnabled       *bool  `json:"logging_enabled,omitempty"`
+	BucketOwnerEnforced  *bool  `json:"bucket_owner_enforced,omitempty"`
+	ACLPublicGrants      *bool  `json:"acl_public_grants,omitempty"`
+	PolicyPresent        *bool  `json:"policy_present,omitempty"`
 }
 
 // ParseAWSSnapshot strictly decodes an offline AWS snapshot JSON blob.
@@ -229,6 +240,19 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 
 	if slices.Contains(modules, "aws-s3") {
 		var mf []findings.Finding
+		if snap.S3AccountPublicAccessBlock != nil && !*snap.S3AccountPublicAccessBlock {
+			if f, err := findings.New(findings.Input{
+				CheckID: "aws.s3", CheckVersion: "1", Key: "s3-account-public-block-incomplete", Asset: asset,
+				State: findings.Warning, Severity: "high", Confidence: "high",
+				Title:        "Account S3 public access block is incomplete",
+				Impact:       "Account settings do not enable all four public access blocks.",
+				Verification: "Review the account public access block settings.",
+				Evidence:     snap.src.item("/s3_account_public_access_block", map[string]string{"all_enabled": "false"}),
+				Remediation:  findings.Remediation{General: "Enable all four account public access block settings after reviewing dependencies."},
+			}); err == nil {
+				mf = append(mf, f)
+			}
+		}
 		for i, b := range snap.S3Buckets {
 			if b.PublicAccessBlock != nil && !*b.PublicAccessBlock {
 				if f, err := findings.New(findings.Input{
@@ -243,7 +267,7 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					mf = append(mf, f)
 				}
 			}
-			if b.PublicPolicy {
+			if b.PublicPolicy != nil && *b.PublicPolicy {
 				if f, err := findings.New(findings.Input{
 					CheckID: "aws.s3", CheckVersion: "1", Key: "s3-public-policy:" + b.Name, Asset: asset,
 					State: findings.Fail, Severity: "critical", Confidence: "high",
@@ -256,8 +280,38 @@ func EvaluateAWS(accountID string, modules []string, snap AWSSnapshot) ([]findin
 					mf = append(mf, f)
 				}
 			}
+			for _, rule := range []struct {
+				id, field, title, impact, remedy string
+				value                            *bool
+				bad                              bool
+				severity                         string
+			}{
+				{"s3-encryption-config-missing", "encryption_configured", "has no explicit default encryption configuration", "The bucket has no explicit encryption configuration. S3 may still apply its default encryption.", "Configure the required default encryption algorithm and key policy.", b.EncryptionConfigured, false, "medium"},
+				{"s3-versioning-disabled", "versioning_enabled", "has versioning disabled", "Overwrites or deletions may be difficult to recover.", "Enable versioning where recovery requirements warrant it.", b.VersioningEnabled, false, "medium"},
+				{"s3-logging-disabled", "logging_enabled", "has server access logging disabled", "Bucket access investigation may lack server access logs.", "Configure access logging or verify equivalent approved monitoring.", b.LoggingEnabled, false, "medium"},
+				{"s3-owner-enforcement-disabled", "bucket_owner_enforced", "has ACLs enabled", "Object ownership can depend on ACL configuration.", "Review compatibility and enable Bucket owner enforced ownership where appropriate.", b.BucketOwnerEnforced, false, "medium"},
+				{"s3-public-acl-grant", "acl_public_grants", "has a public ACL grant", "The ACL grants a global group access. Public access blocks may prevent its use.", "Remove public ACL grants and review account and bucket public access settings.", b.ACLPublicGrants, true, "high"},
+			} {
+				if rule.value == nil || *rule.value != rule.bad {
+					continue
+				}
+				if f, err := findings.New(findings.Input{
+					CheckID: "aws.s3", CheckVersion: "1", Key: rule.id + ":" + b.Name, Asset: asset,
+					State: findings.Warning, Severity: rule.severity, Confidence: "high",
+					Title: "S3 bucket " + b.Name + " " + rule.title, Impact: rule.impact,
+					Verification: "Review the corresponding bucket setting for " + b.Name + ".",
+					Evidence:     snap.src.item(at("/s3_buckets", i), map[string]string{"name": b.Name, rule.field: strconv.FormatBool(rule.bad)}),
+					Remediation:  findings.Remediation{General: rule.remedy},
+				}); err == nil {
+					mf = append(mf, f)
+				}
+			}
 		}
-		addCheck("aws.s3", map[string]bool{"s3_buckets": snap.S3Buckets != nil}, mf)
+		present := map[string]bool{"s3_buckets": snap.S3Buckets != nil}
+		if snap.S3AccountPublicAccessBlock != nil || snap.Metadata != nil && slices.Contains(snap.Metadata.Incomplete, "s3_account_public_access_block") {
+			present["s3_account_public_access_block"] = snap.S3AccountPublicAccessBlock != nil
+		}
+		addCheck("aws.s3", present, mf)
 	}
 
 	if slices.Contains(modules, "aws-vpc") {

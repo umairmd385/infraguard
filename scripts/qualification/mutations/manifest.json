@@ -3972,6 +3972,83 @@
       "detecting_test": "TestRegisterChecksCoversCatalogue",
       "detecting_package": "./internal/cli/...",
       "expected_failure_mode": "dns.resolution is omitted from wired check registry"
+    },
+    {
+      "id": "P6-AUDIT-ENCRYPT",
+      "milestone": "P6",
+      "invariant": "Confidential event data must never be written in plaintext",
+      "file": "internal/audit/audit.go",
+      "original": "if l.key != nil {",
+      "mutated": "if false && l.key != nil {",
+      "detecting_test": "TestConfidentialLedger",
+      "detecting_package": "./internal/audit/...",
+      "expected_failure_mode": "Confidential event data must never be written in plaintext is violated"
+    },
+    {
+      "id": "P6-STORED-NAME",
+      "milestone": "P6",
+      "invariant": "Encrypted files must be bound to their file name",
+      "file": "internal/protection/stored.go",
+      "original": "runID+\"\\x00\"+name...",
+      "mutated": "runID+\"\\x00\"...",
+      "detecting_test": "TestStoredFilesAreBoundToTheirRunAndName",
+      "detecting_package": "./internal/protection/...",
+      "expected_failure_mode": "Encrypted files must be bound to their file name is violated"
+    },
+    {
+      "id": "P6-ADVISORY-DIGEST",
+      "milestone": "P6",
+      "invariant": "The advisory file must match the independently supplied digest",
+      "file": "internal/offline/sbom.go",
+      "original": "!bytes.Equal(sum[:], expected) || !uniqueJSON(raw)",
+      "mutated": "false && !bytes.Equal(sum[:], expected) || !uniqueJSON(raw)",
+      "detecting_test": "TestPinnedAdvisoriesAndSBOM",
+      "detecting_package": "./internal/offline/...",
+      "expected_failure_mode": "The advisory file must match the independently supplied digest is violated"
+    },
+    {
+      "id": "P6-S3-BLOCK",
+      "milestone": "P6",
+      "invariant": "All four bucket public access block settings must be enabled",
+      "file": "internal/awscollect/collect.go",
+      "original": "v := *config.Block && *config.Ignore && *config.Restrict && *config.BlockPolicy",
+      "mutated": "v := *config.Block || *config.Ignore || *config.Restrict || *config.BlockPolicy",
+      "detecting_test": "TestS3PreservesObservedFindingsWhenAnotherReadIsDenied",
+      "detecting_package": "./internal/awscollect/...",
+      "expected_failure_mode": "All four bucket public access block settings must be enabled is violated"
+    },
+    {
+      "id": "P6-SIGN-AUTH",
+      "milestone": "P6",
+      "invariant": "Existing authorization headers must be rejected regardless of case",
+      "file": "internal/netguard/sigv4.go",
+      "original": "lower == \"authorization\" || lower == \"x-amz-security-token\"",
+      "mutated": "false && lower == \"authorization\" || lower == \"x-amz-security-token\"",
+      "detecting_test": "TestSignRefusesUnexpectedRequestState",
+      "detecting_package": "./internal/netguard/...",
+      "expected_failure_mode": "Existing authorization headers must be rejected regardless of case is violated"
+    },
+    {
+      "id": "P7-S3-ACCOUNT-BLOCK",
+      "milestone": "P7",
+      "invariant": "A disabled account public access setting must be reported",
+      "file": "internal/awscollect/collect.go",
+      "original": "*doc.Block && *doc.Ignore && *doc.Policy && *doc.Restrict",
+      "mutated": "true",
+      "detecting_test": "TestS3AccountBlockRequiresCompleteResponse",
+      "detecting_package": "./internal/awscollect",
+      "expected_failure_mode": "A disabled account public access setting must be reported"
+    },
+    {
+      "id": "P7-TF-DEPTH",
+      "milestone": "P7",
+      "invariant": "Nested Terraform input must obey the pre-parse budget",
+      "file": "internal/offline/terraform.go",
+      "original": "depth > 48 || openings > 4096",
+      "mutated": "false",
+      "detecting_test": "TestTerraformDepthBudget",
+      "detecting_package": "./internal/offline",
+      "expected_failure_mode": "Nested Terraform input must obey the pre-parse budget"
     }
   ]
 }

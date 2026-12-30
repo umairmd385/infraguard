@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/infra"
+	"github.com/umairmd385/infraguard/internal/offline"
 	"github.com/umairmd385/infraguard/internal/output"
 )
 
@@ -27,7 +29,7 @@ func parseRules(c *command, args []string) bool {
 		switch {
 		case name == "--format" && slices.Contains([]string{"text", "json"}, value):
 			c.format = value
-		case name == "--provider" && c.ruleID == "" && slices.Contains([]string{"aws", "kubernetes", "host"}, value):
+		case name == "--provider" && c.ruleID == "" && slices.Contains([]string{"aws", "kubernetes", "host", "dockerfile", "secrets", "dependencies"}, value):
 			c.ruleProvider = value
 		default:
 			return false
@@ -37,7 +39,16 @@ func parseRules(c *command, args []string) bool {
 }
 
 func runRules(c command, out io.Writer, diag *output.Sink) int {
-	rules := slices.DeleteFunc(infra.Rules(), func(r infra.Rule) bool {
+	catalogue := infra.Rules()
+	for _, r := range offline.Rules() {
+		w := infra.WorkloadRule{ID: r.ID, Version: r.Version, Title: r.Title, Description: r.Title + ".",
+			Provider: r.Provider, ResourceType: "source", Severity: r.Severity, RequiredEvidence: r.Evidence,
+			Applicability: "Selected local files", Remediation: r.Remediation, References: []string{r.Reference},
+			Limitations: r.Limitations, FindingState: findings.Fail}
+		catalogue = append(catalogue, infra.Rule{WorkloadRule: w, CheckID: "offline." + r.Provider,
+			Severities: []string{r.Severity}, States: []findings.State{findings.Fail}})
+	}
+	rules := slices.DeleteFunc(catalogue, func(r infra.Rule) bool {
 		return c.ruleProvider != "" && r.Provider != c.ruleProvider || c.ruleID != "" && r.ID != c.ruleID
 	})
 	if len(rules) == 0 {

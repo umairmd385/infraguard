@@ -174,7 +174,7 @@ func TestRejectUnapprovedOperations(t *testing.T) {
 	for _, x := range []struct {
 		what ClusterRead
 		next string
-	}{{0, ""}, {5, ""}, {ClusterWhoAmI, "x"}, {ClusterSystemNamespace, "x"}, {ClusterPods, strings.Repeat("x", maxContinue+1)}} {
+	}{{0, ""}, {999, ""}, {ClusterWhoAmI, "x"}, {ClusterSystemNamespace, "x"}, {ClusterPods, strings.Repeat("x", maxContinue+1)}} {
 		if _, err := c.Read(context.Background(), x.what, x.next); !errors.Is(err, ErrCluster) {
 			t.Errorf("read %d %.8q: %v", x.what, x.next, err)
 		}

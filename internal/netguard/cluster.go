@@ -33,13 +33,18 @@ const (
 	ClusterSystemNamespace
 	ClusterNamespaces
 	ClusterPods
+	ClusterDeployments
+	ClusterStatefulSets
+	ClusterDaemonSets
+	ClusterJobs
+	ClusterCronJobs
 )
 
 // Limits of one cluster connection.
 const (
 	MaxClusterResponse = 8 << 20
 	maxClusterBytes    = 64 << 20
-	maxClusterRequests = 2 + 2*100 // the identity reads and 100 pages of each list
+	maxClusterRequests = 2 + 7*100 // the identity reads and 100 pages of each list
 	maxContinue        = 4096
 	clusterInterval    = 100 * time.Millisecond
 )
@@ -54,6 +59,11 @@ var clusterReads = map[ClusterRead]struct{ operation, method, path, body string 
 	ClusterSystemNamespace: {"cluster_identity", http.MethodGet, "/api/v1/namespaces/kube-system", ""},
 	ClusterNamespaces:      {"namespaces", http.MethodGet, "/api/v1/namespaces", ""},
 	ClusterPods:            {"pods", http.MethodGet, "/api/v1/pods", ""},
+	ClusterDeployments:     {"deployments", http.MethodGet, "/apis/apps/v1/deployments", ""},
+	ClusterStatefulSets:    {"statefulsets", http.MethodGet, "/apis/apps/v1/statefulsets", ""},
+	ClusterDaemonSets:      {"daemonsets", http.MethodGet, "/apis/apps/v1/daemonsets", ""},
+	ClusterJobs:            {"jobs", http.MethodGet, "/apis/batch/v1/jobs", ""},
+	ClusterCronJobs:        {"cronjobs", http.MethodGet, "/apis/batch/v1/cronjobs", ""},
 }
 
 // Cluster is the pinned connection of one run's one cluster.
@@ -134,7 +144,8 @@ func (c *Cluster) Reject(read ClusterRead) error {
 // ends with ctx, the run, the storage or the guard.
 func (c *Cluster) Read(ctx context.Context, read ClusterRead, next string) ([]byte, error) {
 	r, ok := clusterReads[read]
-	list := read == ClusterNamespaces || read == ClusterPods
+	list := read == ClusterNamespaces || read == ClusterPods || read == ClusterDeployments ||
+		read == ClusterStatefulSets || read == ClusterDaemonSets || read == ClusterJobs || read == ClusterCronJobs
 	if !ok || next != "" && (!list || len(next) > maxContinue) {
 		return nil, ErrCluster
 	}

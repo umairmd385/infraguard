@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/infra"
@@ -35,7 +36,7 @@ type Guard interface {
 // Any identity, authorization, transport or size failure aborts the collection.
 // mode is the grant's connection_isolation: its acknowledgement that the
 // collector is restricted by application code only (ADR-0020).
-func Collect(ctx context.Context, g Guard, target, mode string) ([]byte, error) {
+func Collect(ctx context.Context, g Guard, target, mode string, modules ...[]string) ([]byte, error) {
 	if mode != "application_only" {
 		return nil, errCollection
 	}
@@ -44,7 +45,7 @@ func Collect(ctx context.Context, g Guard, target, mode string) ([]byte, error) 
 		return nil, fmt.Errorf("%w: %w", errCollection, err)
 	}
 	defer c.Close()
-	return collect(ctx, c)
+	return collect(ctx, c, modules...)
 }
 
 // read fetches and decodes one response.
@@ -76,17 +77,34 @@ type list[T any] struct {
 
 type pod struct {
 	Metadata metadata `json:"metadata"`
+	Spec     podSpec  `json:"spec"`
+	kind     string
+}
+type podSpec struct {
+	HostNetwork, HostPID, HostIPC bool
+	ServiceAccountName            string
+	AutomountServiceAccountToken  *bool
+	SecurityContext               struct {
+		RunAsNonRoot *bool
+		RunAsUser    *int64
+	}
+	Containers     []container
+	InitContainers []container
+	Volumes        []struct{ HostPath json.RawMessage }
+}
+type controller struct {
+	Metadata metadata `json:"metadata"`
 	Spec     struct {
-		HostNetwork, HostPID, HostIPC bool
-		ServiceAccountName            string
-		AutomountServiceAccountToken  *bool
-		SecurityContext               struct {
-			RunAsNonRoot *bool
-			RunAsUser    *int64
-		}
-		Containers     []container
-		InitContainers []container
-		Volumes        []struct{ HostPath json.RawMessage }
+		Template struct {
+			Spec *podSpec `json:"spec"`
+		} `json:"template"`
+		JobTemplate struct {
+			Spec struct {
+				Template struct {
+					Spec *podSpec `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		} `json:"jobTemplate"`
 	} `json:"spec"`
 }
 type container struct {
@@ -167,7 +185,7 @@ func verifyIdentity(ctx context.Context, c cluster) error {
 	return nil
 }
 
-func collect(ctx context.Context, c cluster) ([]byte, error) {
+func collect(ctx context.Context, c cluster, modules ...[]string) ([]byte, error) {
 	if err := verifyIdentity(ctx, c); err != nil {
 		return nil, err
 	}
@@ -182,12 +200,46 @@ func collect(ctx context.Context, c cluster) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildSnapshot(c.Target(), now(), namespaces, pods)
+	var missing []string
+	if len(modules) > 0 && slices.Contains(modules[0], "k8s-workloads") {
+		for _, r := range []struct {
+			read netguard.ClusterRead
+			kind string
+		}{{netguard.ClusterDeployments, "deployment"}, {netguard.ClusterStatefulSets, "statefulset"},
+			{netguard.ClusterDaemonSets, "daemonset"}, {netguard.ClusterJobs, "job"}, {netguard.ClusterCronJobs, "cronjob"}} {
+			items, err := pages(get(r.read), list[controller]{})
+			if err != nil {
+				// Preserve observed pods and controllers. Workload coverage is
+				// already marked incomplete in the snapshot.
+				if ctx.Err() != nil {
+					return nil, errCollection
+				}
+				missing = append(missing, "workloads."+r.kind)
+				continue
+			}
+			for _, item := range items {
+				spec := item.Spec.Template.Spec
+				if r.read == netguard.ClusterCronJobs {
+					spec = item.Spec.JobTemplate.Spec.Template.Spec
+				}
+				if spec == nil {
+					_ = c.Reject(r.read)
+					missing = append(missing, "workloads."+r.kind)
+					continue
+				}
+				if len(pods) >= 20000 {
+					return nil, errCollection
+				}
+				pods = append(pods, pod{Metadata: item.Metadata, Spec: *spec, kind: r.kind})
+			}
+		}
+	}
+	return buildSnapshot(c.Target(), now(), namespaces, pods, missing)
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
-func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod) ([]byte, error) {
+func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod, missing ...[]string) ([]byte, error) {
 	ns := make([]map[string]any, 0, len(namespaces))
 	for _, n := range namespaces {
 		if n.Metadata.Name == "" {
@@ -235,7 +287,11 @@ func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod
 		if sa == "" {
 			sa = "default"
 		}
-		workload := map[string]any{"namespace": p.Metadata.Namespace, "name": "pod/" + p.Metadata.Name,
+		kind := p.kind
+		if kind == "" {
+			kind = "pod"
+		}
+		workload := map[string]any{"namespace": p.Metadata.Namespace, "name": kind + "/" + p.Metadata.Name,
 			"privileged": privileged, "host_namespace": p.Spec.HostNetwork || p.Spec.HostPID || p.Spec.HostIPC,
 			"run_as_non_root": nonroot, "host_path_mounts": hostPath,
 			"writable_rootfs": writable, "exposed_ai_port": ai, "service_account_names": []string{sa}}
@@ -248,8 +304,14 @@ func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod
 	}
 	// Only the two observed sections are supplied. Pod-only inventory cannot
 	// establish controller, RBAC, network policy or service-account completeness.
+	incomplete := []string{"workloads"}
+	if len(missing) > 0 {
+		incomplete = append(incomplete, missing[0]...)
+	}
+	slices.Sort(incomplete)
+	incomplete = slices.Compact(incomplete)
 	snapshot := map[string]any{"metadata": map[string]any{"target": target, "exported_at": exportedAt,
-		"incomplete": []string{"workloads"}}, "namespaces": ns, "workloads": workloads}
+		"incomplete": incomplete}, "namespaces": ns, "workloads": workloads}
 	raw, err := json.Marshal(snapshot)
 	if err != nil || len(raw) > infra.MaxSnapshot {
 		return nil, errCollection

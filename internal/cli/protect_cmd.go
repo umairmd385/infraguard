@@ -4,6 +4,7 @@ import (
 	"path"
 	"strings"
 
+	auditledger "github.com/umairmd385/infraguard/internal/audit"
 	"github.com/umairmd385/infraguard/internal/output"
 	"github.com/umairmd385/infraguard/internal/protection"
 	"github.com/umairmd385/infraguard/internal/safefile"
@@ -56,7 +57,7 @@ func parseProtect(args []string) (protectFlags, bool) {
 		*field = v
 	}
 	keyOK := f.key != "" && f.mode != "redact" || f.key == "" && f.mode == "redact"
-	return f, (f.kind == "snapshot" || f.kind == "evidence" || f.kind == "stored" && f.mode == "open") && f.in != "" && f.out != "" && keyOK
+	return f, (f.kind == "snapshot" || f.kind == "evidence" || (f.kind == "stored" || f.kind == "ledger") && f.mode == "open") && f.in != "" && f.out != "" && keyOK
 }
 
 func runProtect(f protectFlags, diag *output.Sink) int {
@@ -105,6 +106,8 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 	limit := int64(protection.MaxPlaintext)
 	if f.kind == "stored" {
 		limit += protection.StoredOverhead
+	} else if f.kind == "ledger" {
+		limit = auditledger.MaxSize
 	} else if f.mode == "open" {
 		limit = protection.MaxEnvelope
 	}
@@ -116,6 +119,13 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 	defer clear(raw)
 	var result []byte
 	switch {
+	case f.kind == "ledger":
+		in, aerr := safefile.Absolute(f.in)
+		if aerr != nil || path.Base(in) != "audit.jsonl" || !runFolder.MatchString(path.Base(path.Dir(in))) || path.Dir(in) == path.Dir(outPath) {
+			err = protection.ErrProtected
+			break
+		}
+		result, err = auditledger.ExportConfidential(raw, key, path.Base(path.Dir(in)))
 	case f.kind == "stored":
 		// A file a run encrypted is bound to the run and its name: both are
 		// taken from where it lies.

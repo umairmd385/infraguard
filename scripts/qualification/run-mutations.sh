@@ -48,6 +48,12 @@ done
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 classify="$repo_root/scripts/qualification/classify_gotest.py"
 manifest="$repo_root/scripts/qualification/mutations/manifest.json"
+# The disposable worktree below is built from HEAD. Refuse a dirty source tree
+# so qualification cannot silently test an older committed candidate.
+if [ -n "$(git -C "$repo_root" status --porcelain --untracked-files=all -- . ':(exclude)evidence/qualification/mutations')" ]; then
+  echo "mutation qualification requires a clean, committed candidate" >&2
+  exit 2
+fi
 candidate="$(git -C "$repo_root" rev-parse HEAD)"
 
 # Selected indices, in manifest order. No selector selects everything.
@@ -148,10 +154,8 @@ classify() {
     detail="classifier failed (exit $rc)${msg:+: $msg}"
     return 0
   fi
-  local lines=()
-  mapfile -t lines <<<"$out"
-  verdict="${lines[0]-}"
-  detail="${lines[1]-}"
+  IFS= read -r verdict <<<"$out"
+  detail="${out#*$'\n'}"
   if [ -z "$verdict" ]; then
     verdict="INFRA"
     detail="classifier produced empty output"

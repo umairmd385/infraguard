@@ -8,7 +8,7 @@ import (
 
 const awsDoc = `{"version":1,"account":"123456789012","caller_arn":"arn:aws:sts::123456789012:assumed-role/audit/me",` +
 	`"regions":["ap-south-1","us-east-1"],"access_key_id":"ASIAEXAMPLEEXAMPLE00","secret_file":"secret","secret_sha256":"SECRET",` +
-	`"session_token_file":"session","session_token_sha256":"SESSION"}`
+	`"session_token_file":"session","session_token_sha256":"SESSION","session_expires_at":"2030-01-01T00:00:00Z"}`
 
 func TestAWSBindingIsStrict(t *testing.T) {
 	files := map[string]string{"/b/secret": "s3cr3t\n", "/b/session": "t0ken\n"}
@@ -44,8 +44,11 @@ func TestAWSBindingIsStrict(t *testing.T) {
 		"key id":            {`ASIAEXAMPLEEXAMPLE00`, `short`},
 		"path in secret":    {`"secret_file":"secret"`, `"secret_file":"../secret"`},
 		"changed secret":    {`SECRET`, strings.Repeat("0", 64)},
+		"missing expiry":    {`,"session_expires_at":"2030-01-01T00:00:00Z"`, ``},
+		"expired session":   {`2030-01-01T00:00:00Z`, `2000-01-01T00:00:00Z`},
+		"non-UTC expiry":    {`2030-01-01T00:00:00Z`, `2030-01-01T01:00:00+01:00`},
 		"token without sum": {`,"session_token_sha256":"SESSION"`, ``},
-		"trailing":          {`SESSION"}`, `SESSION"}{}`},
+		"trailing":          {`Z"}`, `Z"}{}`},
 	} {
 		if !strings.Contains(awsDoc, change[0]) {
 			t.Fatalf("%s: setup", name)

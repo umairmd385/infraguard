@@ -1,5 +1,130 @@
 # Production transformation tracker
 
+## Phase 7 status
+
+InfraGuard remains **pre-release**. The starting commit was
+`a201fdb8000ecc558108a9001578039fdef814a4` and the starting working-tree
+fingerprint matched the supplied Phase 6 value
+`e6432928ccdc3a1364b04ffc238569bff5c6b798774eac219d9002b21f889e5a`.
+All Phase 6 changes and historical evidence were retained. No commit, push,
+release or real infrastructure access was performed.
+
+Current working-tree identity `a5d0a3b23c64a6fbbd698675c9349e338a3cfef27a09b2fb3defac384f26080d` is computed with
+`python3 scripts/qualification/source-identity.py`. The tracker and ignored
+files are excluded. This is a working-tree fingerprint, not a release commit.
+See the [qualification record](PHASE-7-QUALIFICATION.md) for commands, failures,
+measurements and environmental limits.
+
+### Phase 6 baseline assessment
+
+The existing Phase 6 table below is historical. The source review and current
+local tests support these dispositions.
+
+| Phase 6 task | Current assessment |
+|---|---|
+| P6-01 | Signing wrapper and expiry present. Independent fixed-shape Python fixtures added in P7-05 |
+| P6-02 | Partial field and pattern redaction. Exhaustive channel coverage remains open |
+| P6-03 | Confidential encryption and keyed reads present. Portable crypto tests pass, Linux recovery unqualified |
+| P6-04 | Independent confinement remains blocked, application-only guard |
+| P6-05 | S3 settings expanded in P7-07. Native AWS execution remains unqualified |
+| P6-06 | IAM account summary only in native collection. Policy and identity coverage open |
+| P6-07 | Controller collection and partial workload checks present. Native RBAC and networking open |
+| P6-08 | Infrastructure and offline rules present. Domain and protocol catalogue unification open |
+| P6-09 | Kubernetes and Dockerfile checks present. List handling added, Docker syntax still partial |
+| P6-10 | CycloneDX and SPDX parsing and stable Go matching present. Broader ecosystem and schema coverage open |
+| P6-11 | Local parsing benchmarks present. No end-to-end Linux budget |
+| P6-12 | Synthetic demo and separate AWS snapshot workflow present |
+| P6-13 | Graph and compliance mappings remain open |
+| P6-14 | Qualification scripts present. 368 mutation snippets match, two new mutants caught locally. Full candidate gate remains open |
+
+### Phase 7 execution
+
+| ID | Priority | Status | Acceptance, files and security impact | Verification, limitation and next action |
+|---|---|---|---|---|
+| P7-01 | P0 | LOCALLY_VERIFIED | Baseline identity and source review recorded here | Fingerprint matched. Preserve working tree and prior evidence |
+| P7-02 | P0 | IN_PROGRESS | Review authorization, output, storage, collectors, parsers and release workflows. Corrections in AWS and offline packages | Local tests and vet passed. Complete independent review and channel tests |
+| P7-03 | P0 | BLOCKED | Native Linux amd64 and arm64 functional, race, packet and storage gates | Cross-builds passed only. Run on approved native Linux hosts |
+| P7-04 | P0 | BLOCKED | Independent network confinement must cover DNS, IPv4, IPv6 and child processes | Application-only remains. [Deployment design](PHASE-7-CONFINEMENT-DESIGN.md) requires administrator-owned policy and packet tests |
+| P7-05 | P0 | LOCALLY_VERIFIED | `internal/netguard` independent SigV4 fixtures and request deadline bound to session expiry | Published and Python reference tests passed. Native transport and clock-change review remain |
+| P7-06 | P0 | IN_PROGRESS | Confidential report and ledger paths, schema-aware redaction and output inventory | Portable crypto tests passed. Verify Linux publication, key rotation, concurrency and all channels |
+| P7-07 | P1 | IN_PROGRESS | `internal/netguard`, `awscollect`, `infra` add S3 Control account block and bucket policy, encryption, versioning, logging, ownership and ACL posture | Synthetic positive, denied, malformed and absence tests pass. Policy body discarded; no effective access proof. Linux transport qualification open |
+| P7-08 | P1 | IN_PROGRESS | Native IAM summary remains available | Implement bounded users, groups, roles and policy reads with explicit inference limits |
+| P7-09 | P1 | IN_PROGRESS | Native controller reads and offline Lists supported | Implement typed RBAC, network and admission reads, verify missing evidence and minimal permissions |
+| P7-10 | P1 | IN_PROGRESS | `internal/offline/terraform.go` parses HCL and JSON for explicit AWS literals, with budgets and no provider execution | Literal, malformed, depth and unknown tests pass. Modules, defaults and dynamic values remain incomplete |
+| P7-11 | P1 | IN_PROGRESS | Kubernetes List and inherited user tests in `internal/offline` | Portable tests pass. Dockerfile stages, variables and heredocs remain incomplete |
+| P7-12 | P1 | IN_PROGRESS | Local secret indicators mask values and exclude binary data | Existing tests pass. Versioned confidence, entropy and measured precision remain open |
+| P7-13 | P1 | IN_PROGRESS | CycloneDX/SPDX and pinned offline Go advisory matching | Existing tests pass. Full schema, prerelease and additional ecosystem support remain open |
+| P7-14 | P1 | IN_PROGRESS | Terraform and S3 rules registered in catalogue | Catalogue drift tests pass. Domain and protocol integration remains open |
+| P7-15 | P1 | NOT_STARTED | Unified assessment profiles with per-module coverage | Design and implement after collector stabilization |
+| P7-16 | P1 | IN_PROGRESS | `internal/offline/bench_test.go` adds bounded Terraform scale benchmarks | Three local runs at four sizes recorded. Measure full pipeline, RSS, GC and Linux budgets |
+| P7-17 | P2 | NOT_STARTED | Evidence-backed relationship graph | Define bounded observed and inferred edges |
+| P7-18 | P2 | NOT_STARTED | Versioned technical compliance mappings | Review licensing and evidence requirements before implementation |
+| P7-19 | P2 | IN_PROGRESS | Existing HTML, JSON and SARIF reporting | Pinned SARIF validation passed. Remediation verification and richer reporting remain open |
+| P7-20 | P2 | IN_PROGRESS | Offline guide updated for Terraform and Lists | Test onboarding and CI examples end to end |
+| P7-21 | P2 | NOT_STARTED | Reproducible competitor correctness harness | Pin tools and synthetic fixtures before measuring |
+| P7-22 | P0 | IN_PROGRESS | HCL dependency and license policy reviewed, release workflow inspected | Module verification and SBOM policy test pass. govulncheck, hosted signing and enrolled key verification open |
+| P7-23 | P0 | BLOCKED | Independent review and durability | Review package updated. Native crash recovery and hardware power-loss acceptance require authorized hosts |
+| P7-24 | P0 | IN_PROGRESS | `scripts/qualification` adds Terraform fuzz and two targeted mutations | Gate regressions pass, both overlay mutants caught. Full 368-target execution and scheduled fuzz require a frozen candidate |
+
+### Phase 7 next actionable task
+
+Arrange native Linux amd64 and arm64 qualification with ext4, network
+namespaces and packet capture. Obtain owner approval for a committed candidate
+before freezing it. Meanwhile, continue P7-08 with bounded typed IAM reads
+and P7-09 with Kubernetes RBAC collection. Keep production acceptance blocked
+until independent evidence closes every mandatory gate.
+
+
+## Phase 6 status
+
+InfraGuard remains **pre-release**. This is a partially implemented working tree,
+based on Phase 5 commit `a201fdb8000ecc558108a9001578039fdef814a4`. No real
+infrastructure, hosted workflows, pushes or releases were used. No independent
+acceptance or native Linux qualification has occurred.
+
+Working-tree identity `e6432928ccdc3a1364b04ffc238569bff5c6b798774eac219d9002b21f889e5a` is produced by
+`python3 scripts/qualification/source-identity.py`. It covers tracked and
+unignored untracked files, including file names and symlink targets, and excludes
+this tracker and ignored evidence. It is a working-tree fingerprint and does not
+identify a committed release candidate.
+
+| ID | Priority | Status | Acceptance, changed files and security impact | Verification, limitations and next action |
+|---|---|---|---|---|
+| P6-01 | P0 | LOCALLY_VERIFIED | Signing-only AWS SDK in `internal/netguard/sigv4.go`; pinned session expiry in `internal/clusterbind/aws.go`. No ambient SDK credentials or transport. | Published IAM/S3 vectors and five-second wrapper fuzz passed. The differential oracle shares the production signer. Review against independent implementations and qualify on Linux. |
+| P6-02 | P0 | IN_PROGRESS | Versioned presentation field classification and redaction in `internal/output` and `internal/protection`. Expanded token patterns and nested field handling. | Portable redaction and output tests passed. Unknown free text and keys can still contain secrets. Extend source-specific minimization and channel fixtures. |
+| P6-03 | P0 | IMPLEMENTED | Opt-in confidential reports and audit event encryption in `internal/store`, `internal/audit`, `internal/cli`. Keyed reads, export and anchors supported. Public structural metadata remains visible. | Portable encryption, ledger and key tests passed. Linux publication, crash and recovery tests were cross-built only. Run them on qualified ext4. |
+| P6-04 | P0 | BLOCKED | Independent network enforcement evaluated in [network review](PHASE-6-NETWORK-REVIEW.md). No privileged helper or enforced mode added. | No Linux namespace, cgroup or packet runtime. Establish administrator-owned policy and prove denied traffic independently. |
+| P6-05 | P1 | IN_PROGRESS | Scoped S3 list, bucket public block and policy status in `internal/netguard`, `internal/awscollect`, `internal/infra`. Expected owner and approved region enforced. | Synthetic collector tests passed. Guard integration fixture compiled for Linux only. Account block, encryption, versioning, logging and ownership remain open. |
+| P6-06 | P1 | IN_PROGRESS | Native IAM still covers account summary. | User, role, group and policy collection and effective-permission analysis remain open. Add bounded reads and explicit coverage. |
+| P6-07 | P1 | IN_PROGRESS | Typed controller lists and read-only role in `internal/kubecollect`, `internal/netguard/cluster.go`, `internal/infra/k8s_native_readonly_clusterrole.yaml`. | Synthetic controller and unavailable-read tests passed. Workload coverage remains partial. Native RBAC, services, network policies and admission collection remain open. |
+| P6-08 | P1 | IN_PROGRESS | Offline rules appear in `rules` via `internal/cli/rules_cmd.go` and `internal/offline`. | Rule discovery tests passed. Domain, email, TLS and HTTP rules remain outside the catalogue. |
+| P6-09 | P1 | LOCALLY_VERIFIED | Bounded Kubernetes and Dockerfile assessment and local secret indicators in `internal/offline`. No execution or network. | Portable and race tests plus five-second manifest fuzz passed. Terraform, Docker heredocs and variable resolution remain unsupported. |
+| P6-10 | P1 | IN_PROGRESS | CycloneDX 1.5 and SPDX 2.3 ingestion, dependency edges and pinned offline Go advisory matching in `internal/offline/sbom.go`. | Wrong digest, stale feed, version and parser tests passed. Five-second SBOM fuzz passed. Prereleases and other ecosystems remain incomplete. No maintained feed is bundled. |
+| P6-11 | P1 | IN_PROGRESS | Scale benchmarks in `internal/offline/bench_test.go`, bounded batches and allocation profiles. | Three Darwin arm64 iterations at 100 to 100,000 workloads passed. Linux performance budgets and independent phase measurements remain open. |
+| P6-12 | P2 | IN_PROGRESS | Synthetic before/after demo in `examples/phase6`, JSON/SARIF output and CLI guides. | Demo returned 9 findings before and 0 after. Pinned SARIF schema validation passed. The AWS snapshot uses the separate existing scan command. |
+| P6-13 | P2 | NOT_STARTED | Container metadata, evidence-backed graph, compliance mappings and competitive evaluation. | No qualification. Implement after core collection and offline coverage. |
+| P6-14 | P0 | BLOCKED | Qualification and mutation safety in `scripts/qualification`. Mutation runner refuses dirty source; five new targeted mutants added. | Five overlay mutants caught locally. Full mutation suite, Linux runtime, packet, namespace, storage, govulncheck and hosted gates remain open. |
+
+### Phase 6 verification
+
+- `go test -race ./internal/offline ./internal/audit ./internal/protection ./internal/awscollect ./internal/kubecollect -count=1` passed on Darwin arm64.
+- Targeted infrastructure, signing, binding, catalogue, configuration and supply-chain tests passed. `go vet ./...`, `go mod verify`, boundary checks and `git diff --check` passed.
+- Linux amd64 and arm64 test packages cross-compiled using `go test -exec /usr/bin/true ./...`. This did not execute Linux tests. A Windows amd64 binary also cross-built.
+- `bash scripts/qualification/sarif.sh` passed with locally cached Python schema dependencies. `test-gating.sh` and `test-run-mutations.sh` passed. The latter initially failed on macOS Bash 3 because of `mapfile`; the runner was corrected and the regression test rerun.
+- Three five-second fuzz runs passed for `FuzzSignAWS`, `FuzzManifest` and `FuzzSBOM`. The signing fuzz seed initially conflicted with the new duplicate-header rejection and was corrected. The full scheduled fuzz duration remains unrun.
+- Five targeted P6 mutations were caught using Go source overlays. The first attempt had a noncompiling advisory mutant and a nondetecting S3 mutant. Both were corrected and rerun. All 366 manifest snippets match once. Full committed-candidate mutation execution remains unrun.
+- `go test ./... -count=1` on macOS failed. Linux-only secure storage, platform and no-egress fixtures are unavailable. These failures are preserved in `evidence/phase6-local/infraguard-macos-tests.log` from an intermediate working tree.
+- Logs, profiles and checksums are in the ignored local `evidence/phase6-local/` directory. Preserve them separately for review. The benchmark measured combined YAML parsing and evaluation on Apple M5. At 100,000 workloads the three runs took 0.586 to 0.609 seconds and allocated about 585.7 MB per operation. The resource probe reported 16,105,472 peak resident bytes and 0.704 user seconds. Allocation profiling attributed about 66% of allocated space to YAML parser nodes. These measurements do not establish Linux budgets.
+
+### Phase 6 next action
+
+Run the full mandatory gate on a clean, committed candidate in approved native
+Linux amd64 and arm64 environments. Retain all failed and skipped evidence.
+Complete independent confinement and review, then continue S3, IAM and
+Kubernetes coverage and the remaining offline modules. Hardware durability,
+publisher enrollment, hosted gates and independent acceptance remain open.
+
+
 ## Phase 5 status
 
 InfraGuard remains **pre-release**. Recorded on native Linux amd64 (Go 1.27.5,

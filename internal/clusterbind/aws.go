@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
@@ -15,6 +16,7 @@ type AWSBinding struct {
 	Account, CallerARN                         string
 	Regions                                    []string
 	AccessKeyID, SecretAccessKey, SessionToken string
+	ExpiresAt                                  time.Time
 }
 
 // Secret names a secret file and its digest, for the authorization watcher.
@@ -30,6 +32,7 @@ type awsDocument struct {
 	SecretSHA256       string   `json:"secret_sha256"`
 	SessionTokenFile   string   `json:"session_token_file"`
 	SessionTokenSHA256 string   `json:"session_token_sha256"`
+	SessionExpiresAt   string   `json:"session_expires_at"`
 }
 
 var (
@@ -56,7 +59,7 @@ func loadAWS(path, expected string, read, readSecret func(string, int64) ([]byte
 	}
 	var doc awsDocument
 	if err := strict(raw, &doc, "version", "account", "caller_arn", "regions", "access_key_id",
-		"secret_file", "secret_sha256", "session_token_file", "session_token_sha256"); err != nil {
+		"secret_file", "secret_sha256", "session_token_file", "session_token_sha256", "session_expires_at"); err != nil {
 		return zero, nil, err
 	}
 	arn := strings.SplitN(doc.CallerARN, ":", 6)
@@ -95,7 +98,15 @@ func loadAWS(path, expected string, read, readSecret func(string, int64) ([]byte
 	if b.SecretAccessKey, ok = secret(doc.SecretFile, doc.SecretSHA256); !ok {
 		return refuse("secret key file is unreadable or does not match binding")
 	}
-	if doc.SessionTokenFile != "" || doc.SessionTokenSHA256 != "" {
+	if strings.HasPrefix(doc.AccessKeyID, "ASIA") && doc.SessionTokenFile == "" {
+		return refuse("temporary credentials require a session token and expiry")
+	}
+	if doc.SessionTokenFile != "" || doc.SessionTokenSHA256 != "" || doc.SessionExpiresAt != "" {
+		expiry, err := time.Parse(time.RFC3339, doc.SessionExpiresAt)
+		if err != nil || expiry.UTC().Format(time.RFC3339) != doc.SessionExpiresAt || !time.Now().Before(expiry) {
+			return refuse("session expiry must be a UTC RFC3339 timestamp")
+		}
+		b.ExpiresAt = expiry
 		if b.SessionToken, ok = secret(doc.SessionTokenFile, doc.SessionTokenSHA256); !ok {
 			return refuse("session token file is unreadable or does not match binding")
 		}

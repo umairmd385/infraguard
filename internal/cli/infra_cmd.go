@@ -47,12 +47,12 @@ func runInfraChecks(ctx context.Context, run *authz.Run, guard *netguard.Guard, 
 			return markAllInfra(plan, findings.Error, "collection_scope_invalid", false)
 		}
 		target := run.Clusters()[0]
-		raw, err = kubecollect.Collect(ctx, guard, target, run.ConnectionIsolation())
+		raw, err = kubecollect.Collect(ctx, guard, target, run.ConnectionIsolation(), run.Modules())
 	} else if settings.Infra.AWSConnectionFile != "" {
 		if len(run.Accounts()) != 1 {
 			return markAllInfra(plan, findings.Error, "collection_scope_invalid", false)
 		}
-		raw, err = awscollect.Collect(ctx, guard, run.Accounts()[0])
+		raw, err = awscollect.Collect(ctx, guard, run.Accounts()[0], run.Modules())
 	} else {
 		raw, err = safefile.Read(settings.Infra.SnapshotFile, infra.MaxSnapshot)
 	}

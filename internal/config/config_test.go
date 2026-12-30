@@ -22,6 +22,21 @@ assessment:
   modules: [dns, email, tls, http]
 `
 
+func TestConfidentialReportingRequiresKeyAndNoHTML(t *testing.T) {
+	for _, reporting := range []string{
+		"reporting: {confidential: true}",
+		"reporting: {confidential: true, encryption_key_file: keys/key, formats: [json, html]}",
+	} {
+		if _, err := Parse([]byte(minimal + reporting + "\n")); err == nil {
+			t.Fatalf("accepted %s", reporting)
+		}
+	}
+	c, err := Parse([]byte(minimal + "reporting: {confidential: true, encryption_key_file: keys/key, formats: [json]}\n"))
+	if err != nil || !c.Reporting.Confidential {
+		t.Fatalf("%v %v", c, err)
+	}
+}
+
 // with replaces old in the minimal config, or appends when old is empty.
 func with(old, new string) string {
 	if old == "" {

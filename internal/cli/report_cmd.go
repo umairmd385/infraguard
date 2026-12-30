@@ -14,6 +14,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/engine"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/protection"
 	htmlreport "github.com/umairmd385/infraguard/internal/report"
 	"github.com/umairmd385/infraguard/internal/safefile"
 	"github.com/umairmd385/infraguard/internal/store"
@@ -48,12 +49,12 @@ const unverifiedInput = "UNVERIFIED INPUT: not in a run folder, so it was not ch
 // readReportFile decodes a report. One that sits in a run folder, a directory
 // named by a run ID, must be the publication its ledger records, or it is
 // refused. Any other is read and reported as unverified.
-func readReportFile(label, path string, diag *output.Sink) (_ findings.Report, verified bool, code int) {
+func readReportFile(label, path string, diag *output.Sink, keys ...[]byte) (_ findings.Report, verified bool, code int) {
 	refuse := func(format string, args ...any) (findings.Report, bool, int) {
 		diag.Line(label+": "+format, args...)
 		return findings.Report{}, false, ExitInvalid
 	}
-	raw, err := safefile.Read(path, findings.MaxReport)
+	raw, err := safefile.Read(path, findings.MaxReport+protection.StoredOverhead)
 	if err != nil {
 		diag.Line("%s: %s", label, err)
 		if errors.Is(err, safefile.ErrUnsupported) {
@@ -66,7 +67,11 @@ func readReportFile(label, path string, diag *output.Sink) (_ findings.Report, v
 		return refuse("%s", err)
 	}
 	if dir := filepath.Dir(abs); runFolder.MatchString(filepath.Base(dir)) {
-		res, err := store.Inspect(filepath.Dir(dir), filepath.Base(dir))
+		var key []byte
+		if len(keys) > 0 {
+			key = keys[0]
+		}
+		res, err := store.InspectWithKey(filepath.Dir(dir), filepath.Base(dir), key)
 		if err != nil {
 			return refuse("report does not verify against its run folder: %s", err)
 		}
@@ -76,6 +81,9 @@ func readReportFile(label, path string, diag *output.Sink) (_ findings.Report, v
 		sum := sha256.Sum256(raw)
 		if hex.EncodeToString(sum[:]) != res.Digest {
 			return refuse("report does not verify against its run folder: this file is not the published report")
+		}
+		if filepath.Base(abs) == "report.json.enc" && res.Report != nil {
+			return *res.Report, true, ExitOK
 		}
 		verified = true
 	}
@@ -89,8 +97,8 @@ func readReportFile(label, path string, diag *output.Sink) (_ findings.Report, v
 	return rep, verified, ExitOK
 }
 
-func runReport(inputPath, format string, stdout io.Writer, diag *output.Sink) int {
-	rep, verified, code := readReportFile("report", inputPath, diag)
+func runReport(inputPath, format string, stdout io.Writer, diag *output.Sink, keys ...[]byte) int {
+	rep, verified, code := readReportFile("report", inputPath, diag, keys...)
 	if code != ExitOK {
 		return code
 	}

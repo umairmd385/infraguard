@@ -202,7 +202,18 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	// does not start.
 	key, sealed := run.EncryptionKey()
 	if configured := run.Settings().Reporting.EncryptionKeyFile != ""; configured {
-		if !sealed || s.Seal(key) != nil {
+		var sealErr error
+		if run.Settings().Reporting.Confidential {
+			if confidential, ok := s.(interface{ SealConfidential([]byte) error }); ok {
+				sealErr = confidential.SealConfidential(key)
+			} else {
+				sealErr = store.ErrSeal
+			}
+		} else {
+			sealErr = s.Seal(key)
+		}
+		clear(key)
+		if !sealed || sealErr != nil {
 			_ = s.Close()
 			return nil, errors.Join(run.Check(), store.ErrSeal)
 		}

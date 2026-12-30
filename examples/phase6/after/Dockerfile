@@ -1,0 +1,2 @@
+FROM example.invalid/base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+USER 1000

@@ -92,3 +92,48 @@ reporting: {output_directory: reports, encryption_key_file: `+tc.path+`}
 		}
 	}
 }
+
+func TestConfidentialAuditRequiresKeyForVerifiedReads(t *testing.T) {
+	config := file(t, `version: 1
+project: {name: p, environment: production}
+scope: {hosts: [web01]}
+assessment: {activity: host, network: local, modules: [docker-daemon]}
+infra: {snapshot_file: host.json}
+reporting: {output_directory: reports, encryption_key_file: keys/reports.hex, confidential: true}
+`)
+	dir := filepath.Dir(config)
+	if err := os.MkdirAll(filepath.Join(dir, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "keys", "reports.hex")
+	input := []byte(`{"metadata":{"target":"web01","exported_at":"` + time.Now().UTC().Format(time.RFC3339) + `"},"containers":[{"name":"private-container","privileged":true,"docker_socket_mounted":false}]}`)
+	for path, body := range map[string][]byte{keyPath: []byte(strings.Repeat("ab", 32)), filepath.Join(dir, "host.json"): input} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, errs := run(env(nil), "audit", "--config", config)
+	runs, err := os.ReadDir(filepath.Join(dir, "reports"))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs: %v %s", err, errs)
+	}
+	runDir := filepath.Join(dir, "reports", runs[0].Name())
+	if _, err := os.Stat(filepath.Join(runDir, "report.json")); !os.IsNotExist(err) {
+		t.Fatal("plaintext report exists")
+	}
+	for _, name := range []string{"report.json.enc", "audit.jsonl"} {
+		raw, err := os.ReadFile(filepath.Join(runDir, name))
+		if err != nil || bytes.Contains(raw, []byte("private-container")) {
+			t.Fatalf("%s leaked or unreadable", name)
+		}
+	}
+	reportPath := filepath.Join(runDir, "report.json.enc")
+	code, _, _ := run(env(nil), "report", "--input", reportPath, "--format", "sarif")
+	if code == ExitOK {
+		t.Fatal("read confidential report without key")
+	}
+	code, out, errs := run(env(nil), "report", "--input", reportPath, "--format", "sarif", "--decrypt-key", keyPath)
+	if code != ExitOK || !strings.Contains(out, `"2.1.0"`) {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+}

@@ -36,3 +36,6 @@ it by an identifier derived from it. To rotate, configure a new key: new runs
 use it, and old keys must be kept for old runs, which are never rewritten.
 Runs written without a key are unchanged and verify as before. A plaintext run
 is migrated only by exporting it with `protect seal`.
+
+[ADR-0023](0023-confidential-reporting.md) adds an opt-in confidential profile
+for reports and audit event data. The default behavior above remains unchanged.

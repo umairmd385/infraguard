@@ -71,6 +71,7 @@ type Run struct {
 	published, closed  bool
 	reserved           bool   // the .reserve file still holds its allocation
 	key                []byte // encrypts the input and evidence; nil keeps them as they are
+	confidential       bool
 }
 
 // diskUsed is everything the run has durably committed to its directory so
@@ -239,6 +240,10 @@ func Create(parent context.Context, root, runID string, now func() time.Time) (_
 }
 
 func (r *Run) release() {
+	clear(r.key)
+	if r.ledger != nil {
+		r.ledger.Close()
+	}
 	for _, f := range []*os.File{r.audit, r.dir, r.root} {
 		if f != nil {
 			_ = f.Close()
@@ -393,6 +398,20 @@ func (r *Run) Seal(key []byte) error {
 		return ErrSeal
 	}
 	r.key = slices.Clone(key)
+	return nil
+}
+
+// SealConfidential also protects the report and the contents of audit events.
+func (r *Run) SealConfidential(key []byte) error {
+	if err := r.Seal(key); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ledger.Confidential(key); err != nil {
+		return ErrSeal
+	}
+	r.confidential = true
 	return nil
 }
 
@@ -573,6 +592,15 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	if _, err := findings.Decode(body); err != nil {
 		return "", findings.ErrReport
 	}
+	reportFile := reportName
+	if r.confidential {
+		sealed, err := protection.SealStored(r.key, r.id, reportName, body)
+		clear(body)
+		if err != nil {
+			return "", r.fail(ErrSeal)
+		}
+		body, reportFile = sealed, sealedReportName
+	}
 	// Reserve budget for the report body and the two trailing audit appends
 	// ("report-publishing" and "run-end"). Only release .reserve when the
 	// budget can be met after reclaiming it; if releasing .reserve fails, it
@@ -660,7 +688,7 @@ func (r *Run) Publish(rep findings.Report) (string, error) {
 	}
 	r.announced = true
 	crash("announced")
-	if renameNoReplace(int(r.dir.Fd()), partialName, reportName) != nil {
+	if renameNoReplace(int(r.dir.Fd()), partialName, reportFile) != nil {
 		return abandon(ErrWrite)
 	}
 	crash("renamed")
@@ -695,6 +723,11 @@ func (r *Run) Close() error {
 // Inspect says what a run directory can be shown to contain. Anything short of
 // a fully verified publication is incomplete.
 func Inspect(root, runID string) (Result, error) {
+	return InspectWithKey(root, runID, nil)
+}
+
+// InspectWithKey verifies a run, decrypting a confidential report in memory.
+func InspectWithKey(root, runID string, key []byte) (Result, error) {
 	if !runIDs.MatchString(runID) {
 		return Result{}, ErrRunID
 	}
@@ -715,8 +748,13 @@ func Inspect(root, runID string) (Result, error) {
 	defer func() { _ = unix.Close(dirfd) }()
 	no := func(reason string) (Result, error) { return Result{Reason: reason}, nil }
 	body, err := safefile.ReadAt(dirfd, reportName, findings.MaxReport)
+	sealed := false
 	if err != nil {
-		return no("no readable report")
+		body, err = safefile.ReadAt(dirfd, sealedReportName, findings.MaxReport+protection.StoredOverhead)
+		if err != nil {
+			return no("no readable report")
+		}
+		sealed = true
 	}
 	ledger, err := safefile.ReadAt(dirfd, auditName, audit.MaxSize)
 	if err != nil {
@@ -731,7 +769,15 @@ func Inspect(root, runID string) (Result, error) {
 	if !log.Ended || log.Published != digest || log.RunID != runID {
 		return no("audit ledger does not record the end of this publication")
 	}
-	rep, err := findings.Decode(body)
+	plain := body
+	if sealed {
+		plain, err = protection.OpenStored(key, runID, reportName, body)
+		if err != nil {
+			return no("confidential report requires the correct key")
+		}
+		defer clear(plain)
+	}
+	rep, err := findings.Decode(plain)
 	if err != nil {
 		return no("report is invalid or of an unsupported version")
 	}

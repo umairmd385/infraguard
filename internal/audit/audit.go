@@ -6,7 +6,9 @@ package audit
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/protection"
 )
 
 // Limits. MaxSize is from RESOURCE-LIMITS.
@@ -89,6 +92,8 @@ type Ledger struct {
 	limit, reserve int
 	ended          bool
 	err            error
+	key            []byte
+	runID          string
 }
 
 // New starts a ledger with its run-start record, written durably.
@@ -96,11 +101,33 @@ func New(f File, runID string, uid int, now func() time.Time) (*Ledger, error) {
 	if !runIDs.MatchString(runID) {
 		return nil, ErrRecord
 	}
-	l := &Ledger{f: f, now: now, head: genesis, limit: MaxSize, reserve: reserved}
+	l := &Ledger{f: f, now: now, head: genesis, limit: MaxSize, reserve: reserved, runID: runID}
 	if err := l.write("run-start", map[string]string{"run_id": runID, "uid": itoa(uid)}); err != nil {
 		return nil, err
 	}
 	return l, nil
+}
+
+// Confidential seals subsequent event data. Only publication and file integrity
+// fields remain visible. It must be enabled before the first event.
+func (l *Ledger) Confidential(key []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(key) != 32 || l.seq != 1 || l.key != nil || l.ended {
+		return ErrRecord
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("infraguard confidential audit v1"))
+	l.key = mac.Sum(nil)
+	return nil
+}
+
+// Close erases the derived key when the run ends.
+func (l *Ledger) Close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clear(l.key)
+	l.key = nil
 }
 
 func itoa(n int) string {
@@ -144,6 +171,33 @@ func (l *Ledger) write(typ string, data map[string]string) error {
 			return ErrRecord
 		}
 		clean[k] = bounded(v)
+	}
+	if l.key != nil {
+		raw, err := json.Marshal(clean)
+		if err != nil {
+			return ErrRecord
+		}
+		sealed, err := protection.SealStored(l.key, l.runID, "audit-event-"+itoa(l.seq+1), raw)
+		clear(raw)
+		if err != nil {
+			return ErrRecord
+		}
+		public := map[string]string{"sealed": base64.StdEncoding.EncodeToString(sealed)}
+		var visible []string
+		switch typ {
+		case "input", "evidence":
+			visible = []string{"file", "sha256", "plain_sha256", "key_id"}
+		case "report-publishing":
+			visible = []string{"sha256"}
+		case "run-end":
+			visible = []string{"sha256", "execution"}
+		}
+		for _, k := range visible {
+			if v, ok := clean[k]; ok {
+				public[k] = v
+			}
+		}
+		clean = public
 	}
 	r := record{Seq: l.seq + 1, Time: l.now().UTC().Format(time.RFC3339Nano), Type: typ, Data: clean, Prev: l.head}
 	r.Hash = hashOf(r)

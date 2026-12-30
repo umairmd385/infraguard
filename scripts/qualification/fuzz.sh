@@ -24,6 +24,10 @@ authz FuzzAllowsName
 findings FuzzNewEvidenceVerifies
 netguard FuzzJudge
 netguard FuzzReadHead
+netguard FuzzSignAWS
+offline FuzzManifest
+offline FuzzSBOM
+offline FuzzTerraform
 netaddr FuzzSpecialUseAgreesWithTheAddressPolicy
 netaddr FuzzSpecialUseISATAPIdentifier
 checks/dns FuzzParseCAA

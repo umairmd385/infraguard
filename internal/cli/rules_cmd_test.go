@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/umairmd385/infraguard/internal/infra"
+	"github.com/umairmd385/infraguard/internal/offline"
 	"github.com/umairmd385/infraguard/internal/output"
 )
 
@@ -23,7 +24,7 @@ func TestRulesDiscovery(t *testing.T) {
 		Version int                            `json:"version"`
 		Rules   []struct{ ID, Version string } `json:"rules"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.Version != 1 || len(doc.Rules) != len(infra.Rules()) {
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.Version != 1 || len(doc.Rules) != len(infra.Rules())+len(offline.Rules()) {
 		t.Fatalf("catalogue: %s %v", out.String(), err)
 	}
 	if _, ok := parse([]string{"rules", "--format", "yaml"}); ok {

@@ -1,0 +1,1 @@
+{"version":"1","generated_at":"2026-12-01T00:00:00Z","source":"synthetic-demo","advisories":[{"id":"DEMO-123","package":"example.org/demo","severity":"high","introduced":"v1.0.0","fixed":"v1.2.0"}]}

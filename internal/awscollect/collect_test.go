@@ -52,6 +52,7 @@ func smallAccount() *fake {
 	r := "ap-south-1"
 	return &fake{regions: []string{r}, fail: map[netguard.AWSRead]error{}, body: map[key]string{
 		{netguard.AWSCallerIdentity, r, ""}: `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:sts::123456789012:assumed-role/audit/me</Arn><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+		{netguard.AWSS3AccountBlock, r, ""}: `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`,
 		{netguard.AWSAccountSummary, r, ""}: `<GetAccountSummaryResponse><GetAccountSummaryResult><SummaryMap><entry><key>AccountMFAEnabled</key><value>0</value></entry><entry><key>AccountAccessKeysPresent</key><value>1</value></entry></SummaryMap></GetAccountSummaryResult></GetAccountSummaryResponse>`,
 		{netguard.AWSRegions, r, ""}:        `<DescribeRegionsResponse><regionInfo><item><regionName>ap-south-1</regionName></item><item><regionName>us-east-1</regionName></item></regionInfo></DescribeRegionsResponse>`,
 		{netguard.AWSVpcs, r, ""}:           `<DescribeVpcsResponse><vpcSet><item><vpcId>vpc-1</vpcId><isDefault>true</isDefault></item></vpcSet></DescribeVpcsResponse>`,
@@ -116,6 +117,43 @@ func TestCollectionCoversItsServicesAndSaysWhatItDoesNot(t *testing.T) {
 	}
 	if got["aws.s3"] == findings.Pass {
 		t.Error("S3 passed without being read")
+	}
+}
+
+func TestS3PreservesObservedFindingsWhenAnotherReadIsDenied(t *testing.T) {
+	f := smallAccount()
+	r := f.regions[0]
+	f.body[key{netguard.AWSS3Buckets, r, ""}] = `<ListAllMyBucketsResult><Buckets><Bucket><Name>test-bucket</Name><BucketRegion>ap-south-1</BucketRegion></Bucket></Buckets></ListAllMyBucketsResult>`
+	f.body[key{netguard.AWSS3PublicAccessBlock, r, "test-bucket"}] = `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>false</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`
+	f.fail[netguard.AWSS3PolicyStatus] = netguard.ErrAWSDenied
+	s := snapshotOf(t, f)
+	if len(s.S3Buckets) != 1 || s.S3Buckets[0].PublicAccessBlock == nil ||
+		*s.S3Buckets[0].PublicAccessBlock || s.S3Buckets[0].PublicPolicy != nil ||
+		!slices.Contains(s.Metadata.Incomplete, "s3_buckets") {
+		t.Fatalf("unexpected S3 coverage: %+v %+v", s.S3Buckets, s.Metadata)
+	}
+	checks, fs := infra.EvaluateAWS("123456789012", []string{"aws-s3"}, s)
+	if len(fs) != 1 || len(checks) != 1 || checks[0].State == findings.Pass {
+		t.Fatalf("checks=%+v findings=%+v", checks, fs)
+	}
+}
+
+func TestS3RejectsOutOfRegionAndRecognizesAbsentConfiguration(t *testing.T) {
+	f := smallAccount()
+	r := f.regions[0]
+	f.body[key{netguard.AWSS3Buckets, r, ""}] = `<ListAllMyBucketsResult><Buckets><Bucket><Name>test-bucket</Name><BucketRegion>us-east-1</BucketRegion></Bucket></Buckets></ListAllMyBucketsResult>`
+	s := snapshotOf(t, f)
+	if len(s.S3Buckets) != 0 || !slices.Contains(s.Metadata.Incomplete, "s3_buckets") {
+		t.Fatal("accepted out-of-region bucket")
+	}
+	f.body[key{netguard.AWSS3Buckets, r, ""}] = strings.ReplaceAll(f.body[key{netguard.AWSS3Buckets, r, ""}], "us-east-1", r)
+	f.fail[netguard.AWSS3PublicAccessBlock] = netguard.ErrAWSNotConfigured
+	f.fail[netguard.AWSS3PolicyStatus] = netguard.ErrAWSNotConfigured
+	addBucketSettings(f, r, "test-bucket")
+	s = snapshotOf(t, f)
+	if len(s.S3Buckets) != 1 || s.S3Buckets[0].PublicAccessBlock == nil || *s.S3Buckets[0].PublicAccessBlock ||
+		s.S3Buckets[0].PublicPolicy == nil || *s.S3Buckets[0].PublicPolicy || slices.Contains(s.Metadata.Incomplete, "s3_buckets") {
+		t.Fatalf("unexpected absence: %+v %+v", s.S3Buckets, s.Metadata)
 	}
 }
 
@@ -249,5 +287,90 @@ func TestACleanAccountPassesWhatWasRead(t *testing.T) {
 	}
 	if got["aws.iam"] == findings.Pass || got["aws.s3"] == findings.Pass {
 		t.Errorf("passed what was not read: %v", got)
+	}
+}
+
+func addBucketSettings(f *fake, region, bucket string) {
+	for read, body := range map[netguard.AWSRead]string{
+		netguard.AWSS3Policy:     `{"Version":"2012-10-17","Statement":[]}`,
+		netguard.AWSS3Encryption: `<ServerSideEncryptionConfiguration><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>`,
+		netguard.AWSS3Versioning: `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`,
+		netguard.AWSS3Logging:    `<BucketLoggingStatus><LoggingEnabled><TargetBucket>logs</TargetBucket></LoggingEnabled></BucketLoggingStatus>`,
+		netguard.AWSS3Ownership:  `<OwnershipControls><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>`,
+		netguard.AWSS3ACL:        `<AccessControlPolicy><AccessControlList><Grant><Grantee><ID>owner</ID></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>`,
+	} {
+		f.body[key{read, region, bucket}] = body
+	}
+}
+
+func TestS3SettingsObservedAndIncomplete(t *testing.T) {
+	f := smallAccount()
+	r := f.regions[0]
+	f.body[key{netguard.AWSS3Buckets, r, ""}] = `<ListAllMyBucketsResult><Buckets><Bucket><Name>test-bucket</Name><BucketRegion>ap-south-1</BucketRegion></Bucket></Buckets></ListAllMyBucketsResult>`
+	f.fail[netguard.AWSS3PublicAccessBlock] = netguard.ErrAWSNotConfigured
+	f.fail[netguard.AWSS3PolicyStatus] = netguard.ErrAWSNotConfigured
+	addBucketSettings(f, r, "test-bucket")
+	s := snapshotOf(t, f)
+	b := s.S3Buckets[0]
+	if b.EncryptionConfigured == nil || !*b.EncryptionConfigured || b.VersioningEnabled == nil || !*b.VersioningEnabled ||
+		b.LoggingEnabled == nil || !*b.LoggingEnabled || b.BucketOwnerEnforced == nil || !*b.BucketOwnerEnforced ||
+		b.ACLPublicGrants == nil || *b.ACLPublicGrants || slices.Contains(s.Metadata.Incomplete, "s3_buckets") {
+		t.Fatalf("unexpected settings: %+v %+v", b, s.Metadata)
+	}
+	f.fail[netguard.AWSS3Encryption] = netguard.ErrAWSNotConfigured
+	f.fail[netguard.AWSS3Versioning] = netguard.ErrAWSDenied
+	f.body[key{netguard.AWSS3Logging, r, "test-bucket"}] = `<BucketLoggingStatus><LoggingEnabled/></BucketLoggingStatus>`
+	f.body[key{netguard.AWSS3ACL, r, "test-bucket"}] = `<AccessControlPolicy><AccessControlList><Grant><Grantee><URI>http://acs.amazonaws.com/groups/global/AllUsers</URI></Grantee><Permission>READ</Permission></Grant></AccessControlList></AccessControlPolicy>`
+	s = snapshotOf(t, f)
+	b = s.S3Buckets[0]
+	if b.EncryptionConfigured == nil || *b.EncryptionConfigured || b.VersioningEnabled != nil || b.LoggingEnabled != nil ||
+		b.ACLPublicGrants == nil || !*b.ACLPublicGrants || !slices.Contains(s.Metadata.Incomplete, "s3_buckets") {
+		t.Fatalf("unexpected partial settings: %+v %+v", b, s.Metadata)
+	}
+	_, fs := infra.EvaluateAWS("123456789012", []string{"aws-s3"}, s)
+	if len(fs) < 3 {
+		t.Fatalf("observed findings lost: %d", len(fs))
+	}
+}
+
+func TestS3AccountBlockRequiresCompleteResponse(t *testing.T) {
+	f := smallAccount()
+	r := f.regions[0]
+	f.body[key{netguard.AWSS3AccountBlock, r, ""}] = `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls></PublicAccessBlockConfiguration>`
+	s := snapshotOf(t, f)
+	if s.S3AccountPublicAccessBlock != nil || !slices.Contains(s.Metadata.Incomplete, "s3_account_public_access_block") {
+		t.Fatal("partial account configuration accepted")
+	}
+	checks, _ := infra.EvaluateAWS("123456789012", []string{"aws-s3"}, s)
+	for _, c := range checks {
+		if c.ID == "aws.s3" && c.State == findings.Pass {
+			t.Fatal("missing account evidence passed")
+		}
+	}
+	f.body[key{netguard.AWSS3AccountBlock, r, ""}] = `<PublicAccessBlockConfiguration><BlockPublicAcls>false</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`
+	s = snapshotOf(t, f)
+	if s.S3AccountPublicAccessBlock == nil || *s.S3AccountPublicAccessBlock {
+		t.Fatal("disabled setting ignored")
+	}
+	f.fail[netguard.AWSS3AccountBlock] = netguard.ErrAWSNotConfigured
+	s = snapshotOf(t, f)
+	if s.S3AccountPublicAccessBlock == nil || *s.S3AccountPublicAccessBlock {
+		t.Fatal("absent account configuration not recorded")
+	}
+}
+
+func TestS3PolicyBodyIsNotPublished(t *testing.T) {
+	f := smallAccount()
+	r := f.regions[0]
+	f.body[key{netguard.AWSS3Buckets, r, ""}] = `<ListAllMyBucketsResult><Buckets><Bucket><Name>test-bucket</Name><BucketRegion>ap-south-1</BucketRegion></Bucket></Buckets></ListAllMyBucketsResult>`
+	addBucketSettings(f, r, "test-bucket")
+	f.body[key{netguard.AWSS3Policy, r, "test-bucket"}] = `{"Statement":[{"Sid":"synthetic-sensitive-policy-value"}]}`
+	s := snapshotOf(t, f)
+	if s.S3Buckets[0].PolicyPresent == nil || !*s.S3Buckets[0].PolicyPresent {
+		t.Fatal("policy presence missing")
+	}
+	raw, err := json.Marshal(s)
+	if err != nil || strings.Contains(string(raw), "synthetic-sensitive-policy-value") {
+		t.Fatal("policy content published")
 	}
 }

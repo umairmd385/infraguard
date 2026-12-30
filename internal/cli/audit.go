@@ -38,6 +38,8 @@ var expectFor = func(planner.Check) *engine.Scope { return nil }
 func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag *output.Sink) int {
 	start := time.Now()
 	settings := run.Settings()
+	reportKey, _ := run.EncryptionKey()
+	defer clear(reportKey)
 	plan := planner.Build(run).Checks
 	if len(plan) > engine.MaxChecks {
 		diag.Line("refusing to audit: the plan exceeds %d checks", engine.MaxChecks)
@@ -159,7 +161,7 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 	// storage may cut an oversized report down.
 	var published store.Result
 	if err == nil {
-		published, err = store.Inspect(root, run.RunID())
+		published, err = store.InspectWithKey(root, run.RunID(), reportKey)
 		if err == nil && !published.Published {
 			err = fmt.Errorf("published report does not verify: %s", published.Reason)
 		}
@@ -175,13 +177,25 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 		say("no verified report was written: %s", err)
 		return ExitInternal
 	}
-	printSummary(out, run, summary, summaryResults(got, err, published))
-	exceptionWarnings(out, exceptions)
-	// Of what was found, not of what an oversized report had room for.
-	for _, id := range exceptions.Unused(got.Findings) {
-		out.Line("exception %s was not applied to any finding", id)
+	if settings.Reporting.Confidential {
+		out.Line("execution: %s", summary.Execution)
+		out.Line("outcome: %s", summary.Outcome)
+		out.Line("coverage: %s, %d of %d applicable checks conclusive", summary.Coverage.Status, summary.Coverage.Conclusive, summary.Coverage.Applicable)
+	} else {
+		printSummary(out, run, summary, summaryResults(got, err, published))
+		exceptionWarnings(out, exceptions)
 	}
-	out.Line("report %s", filepath.Join(root, run.RunID(), "report.json"))
+	// Of what was found, not of what an oversized report had room for.
+	if !settings.Reporting.Confidential {
+		for _, id := range exceptions.Unused(got.Findings) {
+			out.Line("exception %s was not applied to any finding", id)
+		}
+	}
+	reportName := "report.json"
+	if settings.Reporting.Confidential {
+		reportName += ".enc"
+	}
+	out.Line("report %s", filepath.Join(root, run.RunID(), reportName))
 	out.Line("report digest sha256 %s", published.Digest)
 	code = maybeWriteAuditHTML(settings.Reporting.Formats, root, run.RunID(), published.Report, out, say, code)
 	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")

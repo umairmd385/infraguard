@@ -20,6 +20,9 @@ func Create(context.Context, string, string, func() time.Time) (*Run, error) {
 // Seal refuses.
 func (*Run) Seal([]byte) error { return ErrUnsupported }
 
+// SealConfidential refuses.
+func (*Run) SealConfidential([]byte) error { return ErrUnsupported }
+
 // Publish refuses.
 func (*Run) Publish(findings.Report) (string, error) { return "", ErrUnsupported }
 
@@ -49,6 +52,9 @@ func (*Run) Close() error { return nil }
 
 // Inspect refuses.
 func Inspect(string, string) (Result, error) { return Result{}, ErrUnsupported }
+
+// InspectWithKey refuses.
+func InspectWithKey(string, string, []byte) (Result, error) { return Result{}, ErrUnsupported }
 
 // QualifyDir refuses: there is no weaker fallback.
 func QualifyDir(string) error { return ErrUnsupported }

@@ -30,13 +30,27 @@ type CommandDoc struct {
 
 var commandDocs = []CommandDoc{
 	{
+		Name: "assess", Group: "Start here",
+		Short:    "Assess local manifests, Dockerfiles and credential indicators.",
+		Synopsis: "infraguard assess --path FILE_OR_DIR [--format json|sarif] [--advisories FILE --advisories-sha256 HEX]",
+		Summary:  "Reads selected local files without executing them. Reports locations and remediation without printing matched secrets. Coverage is bounded and skipped unsafe inputs can make the result incomplete. Exit 4 means incomplete and exit 5 means findings were detected.",
+		Network:  "None", Platforms: "Linux and macOS",
+		Flags: []FlagDoc{
+			{Name: "--path FILE_OR_DIR", Required: true, Description: "Local file or directory to assess."},
+			{Name: "--format json|sarif", Description: "Output format. Defaults to json."},
+			{Name: "--advisories FILE", Description: "Offline Go advisory database. Requires its independently verified SHA-256."},
+			{Name: "--advisories-sha256 HEX", Description: "Expected SHA-256 of the advisory database."},
+		},
+		Examples: []string{"infraguard assess --path ./manifests --format sarif"},
+	},
+	{
 		Name: "rules", Group: "Read the results",
 		Short:    "List and explain the versioned infrastructure rules.",
-		Synopsis: "infraguard rules [explain ID | --provider aws|kubernetes|host] [--format text|json]",
-		Summary:  "Lists the rules that judge AWS, Kubernetes and host snapshots. explain shows one rule's evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not in this catalogue, and no compliance mapping is claimed.",
+		Synopsis: "infraguard rules [explain ID | --provider NAME] [--format text|json]",
+		Summary:  "Lists infrastructure and offline assessment rules. Explain shows evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not yet in this catalogue.",
 		Network:  "None", Platforms: "All",
 		Flags: []FlagDoc{
-			{Name: "--provider NAME", Description: "List the rules of aws, kubernetes or host."},
+			{Name: "--provider NAME", Description: "List rules of aws, kubernetes, host, dockerfile, secrets or dependencies."},
 			{Name: "--format text|json", Description: "Output format. Defaults to text."},
 		},
 		Examples: []string{"infraguard rules --provider aws", "infraguard rules explain vpc-open-admin-port"},
@@ -182,11 +196,11 @@ var commandDocs = []CommandDoc{
 	{
 		Name: "protect", Group: "Read the results",
 		Short:    "Encrypt, decrypt or redact a bounded export.",
-		Synopsis: "infraguard protect seal|open|redact --kind snapshot|evidence|stored --in FILE --out FILE [--key FILE] [--field POINTER]",
+		Synopsis: "infraguard protect seal|open|redact --kind snapshot|evidence|stored|ledger --in FILE --out FILE [--key FILE] [--field POINTER]",
 		Summary:  "Seal and open require a private hex key file in a separate directory. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.",
 		Network:  "None", Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
-			{Name: "--kind KIND", Required: true, Description: "snapshot or evidence, authenticated with the export; stored, for open only, is a *.enc file of a run."},
+			{Name: "--kind KIND", Required: true, Description: "snapshot or evidence, authenticated with the export. For open only, stored decrypts a run file and ledger exports confidential audit events."},
 			{Name: "--in FILE", Required: true, Description: "Input file, up to 64 MiB."},
 			{Name: "--out FILE", Required: true, Description: "New output file in an existing private directory."},
 			{Name: "--key FILE", Description: "Required for seal and open. Private file containing a 64-character hex key."},
@@ -207,6 +221,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
+			{Name: "--decrypt-key FILE", Description: "Private key file for confidential runs. One key is used for all inputs."},
 			{Name: "--input FILE", Required: true, Description: "Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9)."},
 			{Name: "--format FORMAT", Required: true, Description: "Output format. html or sarif."},
 		},
@@ -224,6 +239,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
+			{Name: "--decrypt-key FILE", Description: "Private key file for confidential runs. One key is used for all inputs."},
 			{Name: "--previous FILE", Required: true, Description: "Path to baseline/previous report.json file."},
 			{Name: "--current FILE", Required: true, Description: "Path to current report.json file (must not downgrade schema version)."},
 			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default), json, or html."},
@@ -242,6 +258,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
+			{Name: "--decrypt-key FILE", Description: "Private key file for confidential runs. One key is used for all inputs."},
 			{Name: "--dir DIR", Required: true, Description: "Path to the reports output directory holding run subdirectories."},
 			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
 		},
@@ -259,6 +276,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
+			{Name: "--decrypt-key FILE", Description: "Private key file for confidential runs. One key is used for all inputs."},
 			{Name: "--reports LIST", Required: true, Description: "Comma-separated paths to report.json files. One in its run folder must match the audit log; any other is labelled as unverified input."},
 			{Name: "--format FORMAT", Required: false, Description: "Output format: text (default) or json."},
 		},
@@ -276,6 +294,7 @@ var commandDocs = []CommandDoc{
 		Network:   "None",
 		Platforms: "linux/amd64, linux/arm64",
 		Flags: []FlagDoc{
+			{Name: "--decrypt-key FILE", Description: "Private key file for confidential runs. One key is used for all inputs."},
 			{Name: "--dir DIR", Required: true, Description: "Path to the reports output directory containing the run subdirectory."},
 			{Name: "--run ID", Required: true, Description: "32-character hexadecimal run identifier."},
 			{Name: "--verify FILE", Required: false, Description: "Verify the run directory against an externally stored ig-anchor-1 JSON receipt."},

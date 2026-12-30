@@ -1,6 +1,6 @@
 # Production readiness
 
-InfraGuard remains a pre-release. A passing test or a clean assessment alone
+InfraGuard remains a pre-release. Phase 7 expands scoped S3 collection and bounded offline assessment. The current working tree has no native Linux release qualification.  A passing test or a clean assessment alone
 does not establish production readiness. Use the gates below before promoting a
 release for shared or production environments.
 
@@ -8,7 +8,7 @@ release for shared or production environments.
 
 | Gate | Evidence required | Status |
 |---|---|---|
-| Live collection isolation | Independently enforced network boundary and credential binding | BLOCKED. The native Kubernetes collector is one process, restricted by application code ([ADR-0020](../design/ADR/0020-remove-collector-worker.md)). Independent endpoint enforcement needs the system unit in [ADR-0019](../design/ADR/0019-guard-owned-cluster-transport.md), which has not been run. |
+| Live collection isolation | Independently enforced network boundary and credential binding | BLOCKED. The native cloud and Kubernetes collectors run in one process, restricted by application code ([ADR-0020](../design/ADR/0020-remove-collector-worker.md)). Independent endpoint enforcement needs the system unit in [ADR-0019](../design/ADR/0019-guard-owned-cluster-transport.md), which has not been run. |
 | Functional and race tests | Successful CI on Linux amd64 and arm64 | Required per release |
 | Isolation and storage | Successful qualification on ext4 with namespace and packet tests enabled | Required per release |
 | Dependency review | Passing vulnerability scan and reviewed SBOM | Required per release |
@@ -52,15 +52,15 @@ build-platform attestation. The installer supports independently pinned checksum
 
 | Capability | State |
 |---|---|
-| Kubernetes assessment | Offline snapshots: workloads, RBAC and escalation, network policy, exposure. Native collection: pods and namespaces only. |
-| AWS assessment | Offline snapshots: IAM, S3, VPC, EC2, CloudTrail. Native collection: part of IAM, VPC, EC2, CloudTrail; never run against AWS. |
+| Kubernetes assessment | Offline snapshots: workloads, RBAC and escalation, network policy, exposure. Native collection: pods, namespaces and supported workload controllers. RBAC and network collection remain partial. |
+| AWS assessment | Offline snapshots: IAM, S3, VPC, EC2, CloudTrail. Native collection: IAM summary, VPC, EC2, CloudTrail and S3 settings. IAM policy coverage remains partial. No real AWS run. |
 | Host, domain, email, TLS, HTTP | Implemented |
 | Azure, Google Cloud | Not implemented |
-| IaC, SBOM assessment, secret detection | Not implemented (`sbom` describes InfraGuard itself) |
-| Encryption at rest | Optional, raw run files only |
-| Redaction | Known field names in exports; findings and evidence redaction unchanged |
-| Rule catalogue | AWS, Kubernetes and host rules; no compliance mappings |
-| Scale | Not measured on the current source |
+| IaC, SBOM assessment, secret detection | Partial offline Kubernetes, Dockerfile, Terraform, secret indicators and CycloneDX/SPDX ingestion. Go stable-version advisory matching only. |
+| Encryption at rest | Optional confidential report and audit encryption. Linux recovery qualification remains open. |
+| Redaction | Schema-aware fields and pattern matching. Unknown free text can still contain secrets. |
+| Rule catalogue | Infrastructure and offline rules. Domain and protocol catalogue integration remains open. |
+| Scale | Local Darwin parsing benchmarks only. Linux and end-to-end budgets remain open. |
 
 ## Deployment controls
 
@@ -90,3 +90,14 @@ Retain the approved binary, its independently verified digest and qualification
 evidence. If a release fails acceptance, reinstall the previous approved binary
 using its pinned digest. Check report schema compatibility before reusing older
 versions with existing run folders.
+
+## Phase 6 acceptance
+
+All nine release gates remain open for the current source. The [Phase 6 tracker](TRANSFORMATION-TRACKER.md) records local checks and limitations. The [network review](PHASE-6-NETWORK-REVIEW.md) describes the unresolved independent boundary. Confidential mode requires key management and has only portable cryptographic tests and Linux cross-builds so far. No hosted workflow, release, real infrastructure assessment or hardware power-loss exercise was performed.
+
+## Phase 7 acceptance
+
+All mandatory production gates remain open. See the
+[Phase 7 tracker](TRANSFORMATION-TRACKER.md#phase-7-status) and
+[qualification record](PHASE-7-QUALIFICATION.md) for the current working-tree
+scope, local results and required native Linux and independent review work.
