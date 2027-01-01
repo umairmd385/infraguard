@@ -4071,6 +4071,116 @@
       "detecting_test": "TestConfidentialReportCannotFallBackToPlaintext",
       "detecting_package": "./internal/store",
       "expected_failure_mode": "An internally consistent plaintext report with an encrypted ledger is accepted"
+    },
+    {
+      "id": "P10-CLOUD-FRESHNESS",
+      "milestone": "P10",
+      "invariant": "Stale cloud snapshots must be rejected",
+      "file": "internal/cloudposture/posture.go",
+      "original": "now.Sub(s.ExportedAt) > 24*time.Hour",
+      "mutated": "false",
+      "detecting_test": "TestDeclaredFactsAndBinding",
+      "detecting_package": "./internal/cloudposture",
+      "expected_failure_mode": "Stale cloud snapshots must be rejected"
+    },
+    {
+      "id": "P10-STRICT-KEYS",
+      "milestone": "P10",
+      "invariant": "Ambiguous JSON keys must be refused",
+      "file": "internal/strictjson/strictjson.go",
+      "original": "!ok || keys[name]",
+      "mutated": "!ok",
+      "detecting_test": "TestPolicyInheritanceAndCycles",
+      "detecting_package": "./internal/assessment",
+      "expected_failure_mode": "Ambiguous JSON keys must be refused"
+    },
+    {
+      "id": "P14-EXCEPTION-EXPIRY",
+      "milestone": "P14",
+      "invariant": "Expired exceptions cannot suppress findings",
+      "file": "internal/assessment/policy.go",
+      "original": "now.Before(x.ExpiresAt)",
+      "mutated": "true",
+      "detecting_test": "TestPolicyExceptionsAndCoverage",
+      "detecting_package": "./internal/assessment",
+      "expected_failure_mode": "Expired exceptions cannot suppress findings"
+    },
+    {
+      "id": "P14-BASELINE-COVERAGE",
+      "milestone": "P14",
+      "invariant": "Incomplete current assessments cannot resolve findings",
+      "file": "internal/assessment/compare.go",
+      "original": "current.Status == \"complete\" && !previous.Intelligence.Truncated",
+      "mutated": "!previous.Intelligence.Truncated",
+      "detecting_test": "TestManifestAndBaseline",
+      "detecting_package": "./internal/assessment",
+      "expected_failure_mode": "Incomplete current assessments cannot resolve findings"
+    },
+    {
+      "id": "P17-KEY-RETIRE",
+      "milestone": "P17",
+      "invariant": "Active encryption keys cannot be retired",
+      "file": "internal/protection/keyring.go",
+      "original": "if r.closed || id == r.current {",
+      "mutated": "if r.closed {",
+      "detecting_test": "TestKeyringRotationAndRetirement",
+      "detecting_package": "./internal/protection",
+      "expected_failure_mode": "Active encryption keys cannot be retired"
+    },
+    {
+      "id": "P12-TF-UNKNOWN-EXPRESSION",
+      "milestone": "P12",
+      "invariant": "Unsupported Terraform expressions must remain unknown",
+      "file": "internal/offline/terraform_static.go",
+      "original": "\tdefault:\n\t\treturn cty.NilVal, false\n\t}",
+      "mutated": "\tdefault:\n\t\treturn cty.True, true\n\t}",
+      "detecting_test": "TestTerraformStaticLocalsAndDefaults",
+      "detecting_package": "./internal/offline",
+      "expected_failure_mode": "An unsupported function is treated as a known value"
+    },
+    {
+      "id": "P10-LIVE-PUBLICATION",
+      "milestone": "P10",
+      "invariant": "Unpublished evidence cannot complete an assessment",
+      "file": "internal/assessment/live.go",
+      "original": "if !pub.Published || pub.Report == nil || !findingID.MatchString(pub.Digest) {",
+      "mutated": "if false && !pub.Published || pub.Report == nil || !findingID.MatchString(pub.Digest) {",
+      "detecting_test": "TestMergePublishedRequiresVerifiedScope",
+      "detecting_package": "./internal/assessment",
+      "expected_failure_mode": "Unpublished report is accepted"
+    },
+    {
+      "id": "P14-LIFECYCLE-CONCLUSIVE",
+      "milestone": "P14",
+      "invariant": "Only conclusive reassessment resolves a finding",
+      "file": "internal/assessment/lifecycle.go",
+      "original": "if completeRules[risk.Source][risk.Rule] {",
+      "mutated": "if true {",
+      "detecting_test": "TestLifecycleRequiresConclusiveReassessment",
+      "detecting_package": "./internal/assessment",
+      "expected_failure_mode": "Partial reassessment resolves historical finding"
+    },
+    {
+      "id": "P17-VAULT-RETIRE",
+      "milestone": "P17",
+      "invariant": "Only historical keys may be retired",
+      "file": "internal/protection/vault_linux.go",
+      "original": "if !vaultID.MatchString(id) || !slices.Contains(state.History, id) {",
+      "mutated": "if !vaultID.MatchString(id) {",
+      "detecting_test": "TestVaultRotationRecoveryAndBinding",
+      "detecting_package": "./internal/protection",
+      "expected_failure_mode": "Active key retirement is accepted"
+    },
+    {
+      "id": "P11-K8S-UID",
+      "milestone": "P11",
+      "invariant": "Effective UID overrides the non-root declaration",
+      "file": "internal/kubecollect/collect.go",
+      "original": "if uid != nil {\n\t\t\t\tnr = *uid > 0",
+      "mutated": "if false && uid != nil {\n\t\t\t\tnr = *uid > 0",
+      "detecting_test": "TestEphemeralContainersAndEffectiveUser",
+      "detecting_package": "./internal/kubecollect",
+      "expected_failure_mode": "Inherited root UID is treated as non-root"
     }
   ]
 }

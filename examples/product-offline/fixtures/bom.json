@@ -1,0 +1,14 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "components": [
+    {
+      "name": "example.org/demo",
+      "version": "1.0.0",
+      "purl": "pkg:golang/example.org/demo@1.0.0",
+      "bom-ref": "demo",
+      "licenses": [{"license": {"id": "MIT"}}]
+    }
+  ],
+  "dependencies": []
+}

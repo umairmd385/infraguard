@@ -67,6 +67,13 @@ func TestConfidentialLedger(t *testing.T) {
 	if err != nil || !bytes.Contains(export, []byte("private-resource-name")) {
 		t.Fatal("cannot export confidential ledger", err)
 	}
+	selected, err := ExportConfidentialWithKeys(f.Bytes(), id, bytes.Repeat([]byte{0x43}, 32), key)
+	if err != nil || !bytes.Equal(selected, export) {
+		t.Fatal("cannot select historical ledger key", err)
+	}
+	if _, err := ExportConfidentialWithKeys(f.Bytes(), id, bytes.Repeat([]byte{0x43}, 32)); err == nil {
+		t.Fatal("accepted missing ledger key")
+	}
 	if _, err := ExportConfidential(f.Bytes(), bytes.Repeat([]byte{0x43}, 32), id); err == nil {
 		t.Fatal("accepted incorrect key")
 	}

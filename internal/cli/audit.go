@@ -35,7 +35,7 @@ var expectFor = func(planner.Check) *engine.Scope { return nil }
 
 // audit runs the plan under supervision and publishes what happened. The
 // exceptions are the run's, or none.
-func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag *output.Sink) int {
+func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag *output.Sink, publishedHook ...func(store.Result)) int {
 	start := time.Now()
 	settings := run.Settings()
 	plan := planner.Build(run).Checks
@@ -165,6 +165,9 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 		}
 	}
 	if err == nil && published.Report != nil {
+		if len(publishedHook) > 0 && publishedHook[0] != nil {
+			publishedHook[0](published)
+		}
 		p := published.Report
 		summary = engine.Summary{Execution: p.Execution, Outcome: p.Outcome, Coverage: p.Coverage}
 	}

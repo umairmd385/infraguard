@@ -732,6 +732,11 @@ func Inspect(root, runID string) (Result, error) {
 
 // InspectWithKey verifies a run, decrypting a confidential report in memory.
 func InspectWithKey(root, runID string, key []byte) (Result, error) {
+	return InspectWithKeys(root, runID, key)
+}
+
+// InspectWithKeys selects the envelope's key from explicitly supplied keys.
+func InspectWithKeys(root, runID string, keys ...[]byte) (Result, error) {
 	if !runIDs.MatchString(runID) {
 		return Result{}, ErrRunID
 	}
@@ -788,6 +793,10 @@ func InspectWithKey(root, runID string, key []byte) (Result, error) {
 	}
 	plain := body
 	if sealed {
+		key, keyErr := protection.SelectStoredKey(body, keys...)
+		if keyErr != nil {
+			return no("confidential report requires the correct key")
+		}
 		plain, err = protection.OpenStored(key, runID, reportName, body)
 		if err != nil {
 			return no("confidential report requires the correct key")

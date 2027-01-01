@@ -17,3 +17,20 @@ func TestProtectRedactionFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectVaultSelectors(t *testing.T) {
+	for _, kind := range []string{"stored", "ledger"} {
+		if _, ok := parseProtect([]string{"open", "--kind", kind, "--in", "input", "--out", "output", "--vault", "vault"}); !ok {
+			t.Fatal("vault open rejected", kind)
+		}
+	}
+	for _, args := range [][]string{
+		{"seal", "--kind", "snapshot", "--in", "a", "--out", "b", "--vault", "v"},
+		{"open", "--kind", "snapshot", "--in", "a", "--out", "b", "--vault", "v"},
+		{"open", "--kind", "stored", "--in", "a", "--out", "b", "--vault", "v", "--key", "k"},
+	} {
+		if _, ok := parseProtect(args); ok {
+			t.Fatal("accepted ambiguous vault selector", args)
+		}
+	}
+}

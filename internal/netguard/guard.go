@@ -212,7 +212,7 @@ func open(ctx context.Context, run *authz.Run, root string) (*Guard, error) {
 	// Before anything raw can be stored. A run with a key that cannot be applied
 	// does not start.
 	key, sealed := run.EncryptionKey()
-	if configured := run.Settings().Reporting.EncryptionKeyFile != ""; configured {
+	if configured := run.Settings().Reporting.EncryptionKeyFile != "" || run.Settings().Reporting.KeyVault != ""; configured {
 		var sealErr error
 		if run.Settings().Reporting.Confidential {
 			if confidential, ok := s.(interface{ SealConfidential([]byte) error }); ok {

@@ -29,6 +29,7 @@ netguard FuzzSignAWS
 offline FuzzManifest
 offline FuzzSBOM
 offline FuzzTerraform
+offline FuzzStaticTemplates
 netaddr FuzzSpecialUseAgreesWithTheAddressPolicy
 netaddr FuzzSpecialUseISATAPIdentifier
 checks/dns FuzzParseCAA
@@ -38,6 +39,9 @@ checks/email FuzzParseDKIM
 checks/tls FuzzInspectCertificate
 checks/http FuzzParseHTTPHeaders
 active FuzzParseScannerOutput
+active FuzzNucleiOutput
+cloudposture FuzzSnapshot
+strictjson FuzzValid
 repo FuzzParseGitleaks
 passive FuzzParseProviderPages
 TARGETS

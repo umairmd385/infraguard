@@ -115,8 +115,10 @@ type Reporting struct {
 	// EncryptionKeyFile holds the key a run encrypts its input and evidence
 	// with; empty keeps them in plaintext.
 	EncryptionKeyFile string
-	Confidential      bool
-	Formats           []string
+	// KeyVault selects a persistent private key vault for new runs.
+	KeyVault     string
+	Confidential bool
+	Formats      []string
 }
 
 var (
@@ -181,6 +183,13 @@ func Load(path string) (*Config, error) {
 		return nil, invalid("reporting.output_directory", 0, err.Error())
 	}
 	c.Reporting.OutputDirectory = out
+	if vault := c.Reporting.KeyVault; vault != "" {
+		resolved, err := outputDirectory(path, vault)
+		if err != nil || resolved == out || strings.HasPrefix(resolved, out+"/") || strings.HasPrefix(out, resolved+"/") {
+			return nil, invalid("reporting.key_vault", 0, "key vault must be separate from the report directory")
+		}
+		c.Reporting.KeyVault = resolved
+	}
 	if key := c.Reporting.EncryptionKeyFile; key != "" {
 		resolved, err := outputDirectory(path, key)
 		if err != nil {
@@ -620,7 +629,7 @@ func (c *Config) settings(d *decoder, root object) {
 		d.fail("policy.additional_mandatory_checks", policy.m["additional_mandatory_checks"], "names no check known to this build")
 	}
 
-	reporting := root.child("reporting", "output_directory", "formats", "encryption_key_file", "confidential")
+	reporting := root.child("reporting", "output_directory", "formats", "encryption_key_file", "key_vault", "confidential")
 	c.Reporting.Confidential = reporting.boolean("confidential", false)
 	c.Reporting.OutputDirectory = reporting.str("output_directory", "./reports")
 	if c.Reporting.OutputDirectory == "" {
@@ -632,7 +641,16 @@ func (c *Config) settings(d *decoder, root object) {
 		}
 		c.Reporting.EncryptionKeyFile = key
 	}
-	if c.Reporting.Confidential && c.Reporting.EncryptionKeyFile == "" {
+	if vault := reporting.str("key_vault", ""); vault != "" {
+		if !isLocalFilePath(vault) {
+			d.fail("reporting.key_vault", reporting.m["key_vault"], "key vault must be a relative path inside the configuration directory")
+		}
+		c.Reporting.KeyVault = vault
+	}
+	if c.Reporting.KeyVault != "" && c.Reporting.EncryptionKeyFile != "" {
+		d.fail("reporting.key_vault", reporting.m["key_vault"], "choose key_vault or encryption_key_file")
+	}
+	if c.Reporting.Confidential && c.Reporting.EncryptionKeyFile == "" && c.Reporting.KeyVault == "" {
 		d.fail("reporting.confidential", reporting.m["confidential"], "confidential reporting requires an encryption key")
 	}
 	if c.Reporting.Confidential && c.Assessment.Activity == "passive" {

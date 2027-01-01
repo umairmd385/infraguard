@@ -100,3 +100,42 @@ func confidentialEvents(raw, key []byte, runID string, export bool) ([]byte, err
 	}
 	return out.Bytes(), nil
 }
+
+// ExportConfidentialWithKeys selects a retained key using the first sealed
+// event's key identifier. ExportConfidential authenticates the complete ledger
+// before any plaintext is returned.
+func ExportConfidentialWithKeys(raw []byte, runID string, keys ...[]byte) ([]byte, error) {
+	if len(raw) > MaxSize {
+		return nil, ErrTampered
+	}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 4096), MaxLine+1)
+	for sc.Scan() {
+		var r record
+		if json.Unmarshal(sc.Bytes(), &r) != nil {
+			return nil, ErrTampered
+		}
+		if r.Type == "run-start" {
+			continue
+		}
+		sealed, err := base64.StdEncoding.DecodeString(r.Data["sealed"])
+		if err != nil {
+			return nil, ErrTampered
+		}
+		for _, key := range keys {
+			if len(key) != 32 {
+				continue
+			}
+			mac := hmac.New(sha256.New, key)
+			_, _ = mac.Write([]byte("infraguard confidential audit v1"))
+			derived := mac.Sum(nil)
+			_, err := protection.SelectStoredKey(sealed, derived)
+			clear(derived)
+			if err == nil {
+				return ExportConfidential(raw, key, runID)
+			}
+		}
+		return nil, ErrTampered
+	}
+	return nil, ErrTampered
+}

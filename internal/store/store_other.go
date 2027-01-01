@@ -56,5 +56,7 @@ func Inspect(string, string) (Result, error) { return Result{}, ErrUnsupported }
 // InspectWithKey refuses.
 func InspectWithKey(string, string, []byte) (Result, error) { return Result{}, ErrUnsupported }
 
+func InspectWithKeys(string, string, ...[]byte) (Result, error) { return Result{}, ErrUnsupported }
+
 // QualifyDir refuses: there is no weaker fallback.
 func QualifyDir(string) error { return ErrUnsupported }

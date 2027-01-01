@@ -40,11 +40,20 @@ func completionSpecs() []completionSpec {
 		if m := formatValues.FindStringSubmatch(c.Synopsis); m != nil {
 			s.formats = strings.ReplaceAll(m[1], "|", " ")
 		}
+		if c.Name == "assess" {
+			s.formats = "json sarif html markdown csv junit jsonl"
+		}
 		switch c.Name {
 		case "help":
 			s.words = strings.Join(names, " ")
 		case "completion":
 			s.words = strings.Join(shells, " ")
+			s.flags = append(s.flags, "--help")
+		case "policy":
+			s.words = "validate"
+			s.flags = append(s.flags, "--help")
+		case "vault":
+			s.words = "init rotate status retire recover open-export"
 			s.flags = append(s.flags, "--help")
 		default:
 			s.flags = append(s.flags, "--help")

@@ -1,8 +1,11 @@
 # Platform support
-Status: Accepted at M0 (2026-12-04), ADR-0009. Implemented; no platform is qualified (M1-Q pending). CI is configured to run the tests on Ubuntu 24.04, amd64 and arm64.
+Status for the current candidate: IMPLEMENTED_UNVERIFIED. Linux amd64 and
+arm64 require new native qualification. Historical results do not transfer.
+The table below describes the original audit platform boundary. Offline
+assessment and vault operations also depend on Linux safe-file support.
+Utility commands have individual platform contracts.
 
-Every command except `version`, `help`, `sbom`, `discover-script` and `completion` refuses (exit 6) outside linux/amd64 and
-linux/arm64. amd64
+Audit commands require linux/amd64 or linux/arm64. amd64
 is the primary platform; arm64 is intended but **not runtime-qualified**; macOS and Windows
 are compile-only.
 
@@ -25,4 +28,6 @@ External scanners are refused as root.
 ## Report storage filesystems (M1-E)
 Only the ext2/3/4 family is accepted (they share one identifier). tmpfs, overlay, XFS,
 btrfs, NFS, FUSE and all others are refused until qualified. Mount options such as data
-journaling modes are not inspected. Tested on one ext4 volume and one kernel.
+journaling modes are not inspected. Historical testing covered one ext4
+volume and one kernel. Phase 18 qualification requires ext4 and at least
+15 GiB free on the temporary filesystem.

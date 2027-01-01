@@ -10,6 +10,15 @@ InfraGuard checks public and private domains (DNS, email, TLS, HTTP), AWS accoun
 
 **Read the [user guide](docs/guide/getting-started.md)** · [Commands](docs/reference/CLI-REFERENCE.md) · [Limitations](docs/reference/LIMITATIONS.md) · [All documentation](docs/README.md) · [Changelog](CHANGELOG.md)
 
+The development branch adds [unified local assessment](docs/guide/unified-assessment.md),
+a [synthetic demonstration](examples/product-offline/README.md) and
+[CI export contracts](docs/guide/ci-exports.md). These changes remain unverified
+pending [Phase 18](docs/project/PHASE-18-VERIFICATION-PLAN.md).
+The proposed [candidate](docs/project/PHASE-18A-CANDIDATE.md) remains
+IMPLEMENTED_UNVERIFIED. See the [acceptance matrix](docs/project/PHASE-18A-ACCEPTANCE.md),
+[deployment guide](docs/guide/release-deployment.md) and
+[proposed release notes](docs/project/PHASE-18A-RELEASE-NOTES.md).
+
 > **Release status:** [v0.1.4](https://github.com/umairmd385/infraguard/releases/tag/v0.1.4) is the newest release and includes `infraguard scan`. It is a pre-release. What changed: [CHANGELOG](CHANGELOG.md).
 
 ## What a scan looks like
@@ -154,3 +163,11 @@ Build and test: [docs/project/DEVELOPING.md](docs/project/DEVELOPING.md). Report
 ## License
 
 [Apache-2.0](LICENSE).
+
+## Release preparation
+
+See the [final implementation review](docs/project/FINAL-IMPLEMENTATION-REVIEW.md),
+[release scope](docs/project/PRODUCT-CAPABILITY-MATRIX.md) and
+[Phase 18 plan](docs/project/PHASE-18-VERIFICATION-PLAN.md). New functionality
+remains unverified. The [vault guide](docs/guide/unified-live-and-vault.md)
+describes confidential storage and authorized assessment boundaries.

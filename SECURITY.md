@@ -10,7 +10,10 @@ InfraGuard is maintained by one person. There is no guaranteed response time.
 
 ## Supported versions
 
-Pre-v1.0: only the newest release gets fixes. Releases are not signed, and there has been no independent security review.
+Pre-v1.0: only the newest release gets fixes. The release workflow requires
+publisher signatures against an enrolled key. Verify the specific artifact
+using the [release key guide](docs/project/RELEASE-KEY-GUIDE.md). Independent
+security acceptance for the current candidate remains pending.
 
 ## In scope
 

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "threshold": "high",
+  "require_complete": true,
+  "min_complete_sources_percent": 100,
+  "organization": "example",
+  "project": "demo",
+  "criticality": {"azure": "high"}
+}

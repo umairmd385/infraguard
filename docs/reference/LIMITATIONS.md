@@ -1,6 +1,16 @@
 # Known Limitations and Operational Boundaries
 Status: reflects InfraGuard on `main` (M1–M10, AI-era defense enhancements and finding exceptions). Pre-release external human security review remains open before a formal `v1.0` release.
 
+## Confidential storage in the proposed candidate
+
+Default audit storage is plaintext. Explicit confidential reporting encrypts
+reports and stored inputs, with encrypted ledger event data and visible
+structural metadata. The Linux vault retains historical keys through
+rotation. See [confidential reporting](../guide/confidential-reporting.md)
+and [vault recovery](../guide/unified-live-and-vault.md). The older storage
+notes below describe default plaintext mode. New behavior remains
+unverified for this candidate.
+
 ## Quick scan (`scan`)
 What the cloud, Kubernetes and host checks read and judge, under [Assessment & Protocol Coverage](#assessment--protocol-coverage), applies to `scan` too. What the other sections say about approval, the ledger and report storage is about `audit`.
 - **No recorded approval or tamper evidence:** live scans require explicit target names, an authorization acknowledgement and `--unsafe-legacy-collection`. This does not verify human approval. Collectors remain outside the network guard and use their configured credentials. Saved reports can be edited without detection.

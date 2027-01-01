@@ -200,6 +200,11 @@ func ReadAt(dirfd int, name string, max int64) ([]byte, error) {
 	return readAt(dirfd, name, max, false)
 }
 
+// ReadSecretAt reads a private file relative to a held, verified directory.
+func ReadSecretAt(dirfd int, name string, max int64) ([]byte, error) {
+	return readAt(dirfd, name, max, true)
+}
+
 func readAt(dirfd int, name string, max int64, secret bool) ([]byte, error) {
 	uid := uint32(os.Geteuid())
 	fd, err := openAt(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY)

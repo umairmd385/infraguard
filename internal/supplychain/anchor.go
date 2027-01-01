@@ -66,9 +66,9 @@ func ComputeAuditAnchor(runID string, auditRaw, reportRaw []byte, now time.Time,
 	}
 	plain := reportRaw
 	if bytes.HasPrefix(reportRaw, []byte("IGPROT")) {
-		var key []byte
-		if len(keys) > 0 {
-			key = keys[0]
+		key, keyErr := protection.SelectStoredKey(reportRaw, keys...)
+		if keyErr != nil {
+			return AnchorReceipt{}, fmt.Errorf("%w: confidential report requires the correct key", ErrAnchor)
 		}
 		plain, err = protection.OpenStored(key, runID, "report.json", reportRaw)
 		if err != nil {
@@ -169,11 +169,7 @@ func VerifyAnchorBytes(runID string, auditRaw, reportRaw []byte, receipt AnchorR
 }
 
 func inspectAndReadRun(root, runID string, keys ...[]byte) (auditRaw, reportRaw []byte, err error) {
-	var key []byte
-	if len(keys) > 0 {
-		key = keys[0]
-	}
-	res, err := store.InspectWithKey(root, runID, key)
+	res, err := store.InspectWithKeys(root, runID, keys...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrAnchor, err)
 	}

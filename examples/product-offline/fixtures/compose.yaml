@@ -1,0 +1,5 @@
+services:
+  app:
+    image: example.invalid/demo:dev
+    privileged: true
+    ports: ["8080:80"]

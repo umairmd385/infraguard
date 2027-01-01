@@ -22,19 +22,22 @@ to a location approved for sensitive security information.
   root settings, host namespaces and paths, selected added capabilities and
   missing CPU or memory limits. Admission defaults and image users are unknown.
 - Dockerfiles are checked for explicit root selection and base images without
-  digest pins. Build arguments and inherited image configuration are not resolved.
+  digest pins. A bounded subset of stage inheritance, ARG, ENV, continuations
+  and heredocs is supported. External image configuration remains unknown.
 - Text files are checked for private-key markers, GitHub token shapes, AWS key
   identifiers and possible credential assignments. Values are never included in
   findings. Matches can be false positives and are never validated online.
 - CycloneDX 1.5 and SPDX 2.3 JSON inventories are supported. Advisory matching
-  currently covers Go package URLs with stable three-part versions. Other
-  ecosystems, prereleases and missing versions remain incomplete. No
+  covers canonical subsets of Go, npm, Cargo, Python and NuGet package URLs
+  in version 2 databases, including supported prereleases. Other ecosystems,
+  unsupported version spellings and missing versions remain incomplete. No
   reachability or exploitability is inferred.
 - Terraform HCL and JSON support checks for explicit S3 public access settings,
   public ACLs, database exposure and encryption, internet-wide security group
   ingress and optional EC2 metadata tokens. Only statically known values are
-  evaluated. Variables, dynamic blocks, instance multiplicity and modules
-  make coverage incomplete. Modules are never downloaded or resolved.
+  evaluated. Same-file HCL locals, defaults and simple conditionals are
+  supported within bounds. Overridable defaults, dynamic blocks, instance
+  multiplicity and modules make coverage incomplete. Modules are never downloaded or resolved.
   Select a directory to include local files within that root. Provider defaults,
   missing resources and deployed state are outside the assessment.
 
@@ -54,7 +57,8 @@ infraguard assess --path ./bom.json --advisories ./advisories.json \
   --advisories-sha256 "$TRUSTED_SHA256"
 ```
 
-The database format uses `version` set to `1`, a UTC `generated_at`, a
+The database format uses `version` set to `1` for Go or `2` for Go, npm and
+Cargo with an additional `ecosystem` field per advisory. It has a UTC `generated_at`, a
 `source` identifier and an `advisories` array. Each entry has an `id`,
 `package`, `severity`, an optional inclusive `introduced` version and an
 exclusive `fixed` version. See the [synthetic example](../../examples/phase6/advisories.json).
@@ -76,3 +80,5 @@ MPL obligations when distributing binaries, including access to covered source.
 The parser accepts at most 256 KiB, 16,000 lines, 48 delimiter levels and
 4,096 opening delimiters per file. These conservative limits also count
 delimiters in strings. The license policy records the reviewed modules.
+
+For combined local sources, policy and additional reports, see the [unified assessment guide](unified-assessment.md).

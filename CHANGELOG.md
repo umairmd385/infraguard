@@ -4,6 +4,32 @@ What changed for someone using InfraGuard. All releases so far are pre-releases.
 
 ## Unreleased
 
+### Phase 18A preparation
+
+- Require sealed reports when selecting verified confidential history.
+- Refuse vault management on unsupported platforms.
+- Prepare the candidate acceptance matrix, deployment and pilot guidance,
+  release notes and an explicitly invoked native verification runner.
+  Qualification remains pending.
+
+### Final implementation cycle, unverified
+
+- Added explicitly authorized unified audit plans and encrypted assessment exports.
+- Integrated a persistent Linux key vault with rotation, recovery and historical reads.
+- Extended static Dockerfile handling, Kubernetes effective user checks and
+  canonical Python and NuGet advisory comparisons.
+- Added protocol check discovery, lifecycle derivation and release scope records.
+  Phase 18 and independent acceptance remain pending.
+
+### Development branch, unverified
+
+- Added a bounded local assessment manifest, selected normalized cloud checks,
+  static IaC and OCI checks, and expanded stable-release advisory matching.
+- Added policy validation, partial control mappings, evidence-linked risk
+  inventory, baseline comparison and local report exports.
+- Added in-memory storage key rotation and prepared regression and fuzz targets.
+- Consolidated verification and release acceptance remain NOT_RUN.
+
 ### Security and reliability
 
 - `infraguard rules` now lists every AWS, Kubernetes and host rule, filters by `--provider`, and `rules explain ID` describes one. Its JSON adds `check_id`, `severities` and `states`.

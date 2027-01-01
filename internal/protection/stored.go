@@ -3,6 +3,7 @@ package protection
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 )
 
@@ -18,8 +19,10 @@ const StoredOverhead = 8 + keyIDLen + 12 + 16
 
 // KeyID names a key without revealing it.
 func KeyID(key []byte) string {
-	sum := sha256.Sum256(append([]byte("infraguard key id\x00"), key...))
-	return hex.EncodeToString(sum[:])[:keyIDLen]
+	h := sha256.New()
+	_, _ = h.Write([]byte("infraguard key id\x00"))
+	_, _ = h.Write(key)
+	return hex.EncodeToString(h.Sum(nil))[:keyIDLen]
 }
 
 func storedAAD(head []byte, runID, name string) []byte {
@@ -46,6 +49,9 @@ func OpenStored(key []byte, runID, name string, sealed []byte) ([]byte, error) {
 	const head = 8 + keyIDLen
 	if err != nil || len(sealed) > MaxPlaintext+StoredOverhead || len(sealed) < head+a.NonceSize()+a.Overhead() ||
 		string(sealed[:8]) != string(storedHeader) {
+		return nil, ErrProtected
+	}
+	if subtle.ConstantTimeCompare(sealed[8:head], []byte(KeyID(key))) != 1 {
 		return nil, ErrProtected
 	}
 	nonce := sealed[head : head+a.NonceSize()]

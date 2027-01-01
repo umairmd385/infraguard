@@ -485,3 +485,117 @@ confinement, independent review and hardware durability remain BLOCKED.
 Proposed source fingerprint (tracker excluded)
 
 `b5cf11fe53885ad4444cacf07bb90cc42de025e43f195ac06237bac896b49b20`
+
+## Phases 10–17 implementation cycle
+
+Development branch `phase-10-product-completion` preserves the frozen
+`phase-9-candidate` commit `394a5ed5d08f55e4086c91c2d4ebaee20ddfb6a3`.
+Starting source fingerprint
+`b5cf11fe53885ad4444cacf07bb90cc42de025e43f195ac06237bac896b49b20`.
+Ending working-tree fingerprint, excluding this tracker
+`f86d074a3a7cf094ce96b1d50abdc7134d2706245633ed7dfacef5656a86953c`.
+
+The local assessment engine now combines explicitly selected files and snapshots,
+reports coverage and unknowns, evaluates policies and unsigned baselines, and
+produces evidence-linked inventory, risk and report exports. Selected normalized
+cloud facts, static IaC checks, SBOM relationships and pinned advisory matching
+extend existing evaluators. The storage keyring is in memory only. All new
+functionality is IMPLEMENTED_UNVERIFIED pending Phase 18.
+
+The [capability matrix](PRODUCT-CAPABILITY-MATRIX.md) records providers, resource
+coverage and limitations. The [registered rule catalogue](IMPLEMENTED-RULE-CATALOGUE.json)
+and [implementation inventory](PRODUCT-IMPLEMENTATION-INVENTORY.json) contain
+static counts, task status, changed files, security implications, prepared tests,
+dependencies and next actions. The [assessment guide](../guide/unified-assessment.md),
+[integration guide](../guide/ci-exports.md) and [operations guide](../guide/product-operations.md)
+describe local use. Synthetic inputs live in `examples/product-offline`.
+
+No tests, builds, vet, fuzz or mutation campaigns, benchmarks, live assessments,
+or qualification workflows were run in this cycle. Static source review and
+formatting were performed. Historical Phase 9 evidence retains its original
+identity. No release, tag, push or production qualification was performed.
+
+Outstanding work includes authorized unified live orchestration, expanded guarded
+cloud collection, broader IaC and package ecosystem support, effective identity
+and network relationships, authenticated lifecycle storage, persistent key
+management and independent acceptance. The [release checklist](PHASE-17-RELEASE-PREPARATION.md)
+and [Phase 18 plan](PHASE-18-VERIFICATION-PLAN.md) preserve the release gates.
+
+### Exact continuation
+
+Start with P10-03. Design and implement a scoped adapter around existing
+authorization and guarded collection APIs, preserving immutable targets,
+credential binding, expiry, cancellation and fail-closed behavior. Prepare
+regression fixtures without running them. Continue with P11-02 and the remaining
+limitations in the inventory. Freeze a new candidate only after implementation
+review and authorization, then execute Phase 18 on its recorded identity.
+
+
+## Final implementation gap closure and feature freeze
+
+This cycle continues the same branch and preserves the frozen Phase 9
+candidate. Starting working-tree fingerprint
+`f86d074a3a7cf094ce96b1d50abdc7134d2706245633ed7dfacef5656a86953c`.
+
+Ending working-tree fingerprint, excluding this tracker
+`18edb5d73b2b2352cd971e4ad0e1c26682221d861904f2613ff26c5254c1750b`.
+
+P10-03 now routes explicitly authorized, bounded sources through the existing
+guarded audit path. Persistent Linux vault management is integrated with
+confidential audit storage, historical reads, protection and sealed assessment
+exports. Kubernetes effective user handling, Dockerfile stage handling,
+canonical package comparisons, protocol discovery and derived finding lifecycle
+were extended. All new work remains IMPLEMENTED_UNVERIFIED.
+
+The static catalogue contains 136 registered finding rules and 11 protocol
+check descriptors. The inventory lists 30 Go fuzz declarations and 380
+mutation definitions. These counts describe source declarations only.
+
+The [final review](FINAL-IMPLEMENTATION-REVIEW.md) records corrected
+source-level issues and remaining limits. The
+[capability matrix](PRODUCT-CAPABILITY-MATRIX.md) and
+[feature-freeze checklist](RELEASE-FEATURE-FREEZE.md) exclude unsupported
+provider, parser, ecosystem, identity and compliance capabilities from the
+proposed release. The [Phase 18 plan](PHASE-18-VERIFICATION-PLAN.md) retains
+all mandatory gates.
+
+No builds, tests, static analysis commands, benchmarks, fuzz or mutation
+campaigns, qualification workflows or live infrastructure assessments were
+executed. No commit, push, tag or publication was made. Historical Phase 9
+results remain bound to their original identity.
+
+### Next authorized milestone
+
+Freeze a canonical candidate and record its identity, then execute Phase 18
+only after authorization. Independent acceptance remains outstanding.
+
+## Phase 18A final candidate preparation
+
+Branch `phase-10-product-completion`, historical HEAD
+`394a5ed5d08f55e4086c91c2d4ebaee20ddfb6a3` preserved.
+
+Starting fingerprint
+`18edb5d73b2b2352cd971e4ad0e1c26682221d861904f2613ff26c5254c1750b`.
+
+Proposed ending fingerprint, excluding this tracker
+`bbc9a0c35792f31c2b93b689e870ef1ba996847ed531390c660abdf6d65a3451`.
+
+The [source review](PHASE-18A-SECURITY-REVIEW.md) records the sealed-history
+and vault platform corrections and their prepared regression tests. The
+[capability matrix](PRODUCT-CAPABILITY-MATRIX.md), [rule catalogue](IMPLEMENTED-RULE-CATALOGUE.json)
+and [changed-file inventory](PRODUCT-IMPLEMENTATION-INVENTORY.json) describe
+136 registered rules, 11 protocol descriptors, 30 fuzz declarations and
+380 mutation definitions. All new implementation remains IMPLEMENTED_UNVERIFIED.
+
+The [acceptance matrix](PHASE-18A-ACCEPTANCE.md) records outstanding gates.
+The [runner](PHASE-18-VERIFICATION-RUNNER.md), [package inventory](PHASE-18A-PACKAGE-INVENTORY.md),
+[deployment guide](../guide/release-deployment.md), [release notes](PHASE-18A-RELEASE-NOTES.md),
+[pilot plan](PHASE-18A-PILOT.md) and [backlog](POST-RELEASE-BACKLOG.md) are
+prepared. The [candidate proposal](PHASE-18A-CANDIDATE.md) records owner actions.
+
+No builds, tests, static analyzers, benchmarks, fuzz or mutation campaigns,
+qualification workflows or live assessments ran. No commit, push, tag or
+publication was made. Historical evidence remains tied to its original identity.
+
+Next action is explicit owner approval for one local candidate commit only.
+Phase 18B execution and subsequent release decisions require separate approval.

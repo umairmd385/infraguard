@@ -11,8 +11,8 @@ import (
 )
 
 type protectFlags struct {
-	mode, kind, in, out, key string
-	fields                   []string
+	mode, kind, in, out, key, vault string
+	fields                          []string
 }
 
 func parseProtect(args []string) (protectFlags, bool) {
@@ -44,6 +44,8 @@ func parseProtect(args []string) (protectFlags, bool) {
 			field = &f.out
 		case "--key":
 			field = &f.key
+		case "--vault":
+			field = &f.vault
 		default:
 			return f, false
 		}
@@ -56,7 +58,9 @@ func parseProtect(args []string) (protectFlags, bool) {
 		}
 		*field = v
 	}
-	keyOK := f.key != "" && f.mode != "redact" || f.key == "" && f.mode == "redact"
+	keyOK := f.key != "" && f.vault == "" && f.mode != "redact" ||
+		f.vault != "" && f.key == "" && f.mode == "open" && (f.kind == "stored" || f.kind == "ledger") ||
+		f.key == "" && f.vault == "" && f.mode == "redact"
 	return f, (f.kind == "snapshot" || f.kind == "evidence" || (f.kind == "stored" || f.kind == "ledger") && f.mode == "open") && f.in != "" && f.out != "" && keyOK
 }
 
@@ -81,28 +85,47 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 		}
 		return ExitOK
 	}
-	keyPath, err := safefile.Absolute(f.key)
-	if err != nil {
-		diag.Line("protect: invalid key path")
-		return ExitInvalid
-	}
 	outPath, err := safefile.Absolute(f.out)
-	if err != nil || path.Dir(outPath) == path.Dir(keyPath) {
-		diag.Line("protect: output must be in a different directory from the key")
-		return ExitInvalid
-	}
-	rawKey, err := safefile.ReadSecret(keyPath, 256)
 	if err != nil {
-		diag.Line("protect: cannot read private key file")
+		diag.Line("protect: invalid output path")
 		return ExitInvalid
 	}
-	key, err := protection.ParseKey(rawKey)
-	clear(rawKey)
-	if err != nil {
-		diag.Line("protect: invalid key")
-		return ExitInvalid
+	var keys [][]byte
+	defer func() {
+		for _, key := range keys {
+			clear(key)
+		}
+	}()
+	if f.vault != "" {
+		_, ok := separateVaultOutput(f.vault, outPath)
+		if !ok {
+			diag.Line("protect: output must be outside the vault")
+			return ExitInvalid
+		}
+		keys, err = protection.VaultKeys(f.vault)
+		if err != nil {
+			diag.Line("protect: cannot open private vault")
+			return ExitInvalid
+		}
+	} else {
+		keyPath, e := safefile.Absolute(f.key)
+		if e != nil || path.Dir(outPath) == path.Dir(keyPath) {
+			diag.Line("protect: output must be in a different directory from the key")
+			return ExitInvalid
+		}
+		rawKey, e := safefile.ReadSecret(keyPath, 256)
+		if e != nil {
+			diag.Line("protect: cannot read private key file")
+			return ExitInvalid
+		}
+		key, e := protection.ParseKey(rawKey)
+		clear(rawKey)
+		if e != nil {
+			diag.Line("protect: invalid key")
+			return ExitInvalid
+		}
+		keys = append(keys, key)
 	}
-	defer clear(key)
 	limit := int64(protection.MaxPlaintext)
 	if f.kind == "stored" {
 		limit += protection.StoredOverhead
@@ -125,7 +148,7 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 			err = protection.ErrProtected
 			break
 		}
-		result, err = auditledger.ExportConfidential(raw, key, path.Base(path.Dir(in)))
+		result, err = auditledger.ExportConfidentialWithKeys(raw, path.Base(path.Dir(in)), keys...)
 	case f.kind == "stored":
 		// A file a run encrypted is bound to the run and its name: both are
 		// taken from where it lies.
@@ -135,11 +158,16 @@ func runProtect(f protectFlags, diag *output.Sink) int {
 			err = protection.ErrProtected
 			break
 		}
+		key, keyErr := protection.SelectStoredKey(raw, keys...)
+		if keyErr != nil {
+			err = keyErr
+			break
+		}
 		result, err = protection.OpenStored(key, path.Base(path.Dir(in)), name, raw)
 	case f.mode == "seal":
-		result, err = protection.Seal(f.kind, key, raw)
+		result, err = protection.Seal(f.kind, keys[0], raw)
 	default:
-		result, err = protection.Open(f.kind, key, raw)
+		result, err = protection.Open(f.kind, keys[0], raw)
 	}
 	if err != nil {
 		diag.Line("protect: authentication or encryption failed")

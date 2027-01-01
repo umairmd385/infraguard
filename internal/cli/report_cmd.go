@@ -67,11 +67,7 @@ func readReportFile(label, path string, diag *output.Sink, keys ...[]byte) (_ fi
 		return refuse("%s", err)
 	}
 	if dir := filepath.Dir(abs); runFolder.MatchString(filepath.Base(dir)) {
-		var key []byte
-		if len(keys) > 0 {
-			key = keys[0]
-		}
-		res, err := store.InspectWithKey(filepath.Dir(dir), filepath.Base(dir), key)
+		res, err := store.InspectWithKeys(filepath.Dir(dir), filepath.Base(dir), keys...)
 		if err != nil {
 			return refuse("report does not verify against its run folder: %s", err)
 		}

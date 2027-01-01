@@ -8,7 +8,10 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 
 | Command | What it does | Group |
 |---|---|---|
-| [`assess`](#assess) | Assess local manifests, Dockerfiles and credential indicators. | Start here |
+| [`vault`](#vault) | Manage a private persistent encryption vault. | Maintain |
+| [`policy`](#policy) | Validate a local assessment policy. | Run a check |
+| [`compliance`](#compliance) | List technical control mappings. | Read the results |
+| [`assess`](#assess) | Assess local files and explicitly selected infrastructure snapshots. | Start here |
 | [`rules`](#rules) | List and explain the versioned infrastructure rules. | Read the results |
 | [`init`](#init) | Create a ready-to-run workspace for what you want to check. | Start here |
 | [`scan`](#scan) | Check a cluster, AWS account or host, with no configuration. | Start here |
@@ -29,32 +32,98 @@ For a task-by-task introduction, start with the [user guide](../guide/getting-st
 | [`version`](#version) | Show the version. | Maintain |
 | [`help`](#help) | Show this overview, or help for one command. | Maintain |
 
-## `assess`
+## `vault`
 
-**Assess local manifests, Dockerfiles and credential indicators.**
+**Manage a private persistent encryption vault.**
 
-Reads selected local files without executing them. Reports locations and remediation without printing matched secrets. Coverage is bounded and skipped unsafe inputs can make the result incomplete. Exit 4 means incomplete and exit 5 means findings were detected.
+Manages keys in an existing private directory. Rotation affects future writes. Retirement disables reads without deleting keys. Open-export writes a private plaintext copy.
 
-- **Usage:** `infraguard assess --path FILE_OR_DIR [--format json|sarif] [--advisories FILE --advisories-sha256 HEX]`
+- **Usage:** `infraguard vault init|rotate|status|retire|recover|open-export --dir DIR [--id ID] [--in FILE --out FILE]`
 - **Network:** None
-- **Platforms:** Linux and macOS
+- **Platforms:** Linux
 
 | Flag | Required | Description |
 |---|---|---|
-| `--path FILE_OR_DIR` | Yes | Local file or directory to assess. |
-| `--format json|sarif` | No | Output format. Defaults to json. |
+| `--dir DIR` | Yes | Existing private vault directory, mode 0700, outside report directories. |
+| `--id ID` | No | Required for retire and recover. |
+| `--in FILE` | No | Encrypted assessment export for open-export. |
+| `--out FILE` | No | New private plaintext output for open-export. |
+
+```sh
+infraguard vault status --dir ./keys/vault
+infraguard vault rotate --dir ./keys/vault
+```
+
+## `policy`
+
+**Validate a local assessment policy.**
+
+Validates policy inheritance and exception metadata without assessing resources. Outputs a JSON summary.
+
+- **Usage:** `infraguard policy validate --file FILE`
+- **Network:** None
+- **Platforms:** Linux
+
+| Flag | Required | Description |
+|---|---|---|
+| `--file FILE` | Yes | Versioned policy file in a trusted directory. |
+
+```sh
+infraguard policy validate --file ./policy.json
+```
+
+## `compliance`
+
+**List technical control mappings.**
+
+Lists the implemented partial technical mappings. Unlisted controls are unassessed. Mappings do not establish certification.
+
+- **Usage:** `infraguard compliance [--format text|json]`
+- **Network:** None
+- **Platforms:** All
+
+| Flag | Required | Description |
+|---|---|---|
+| `--format text|json` | No | Output format. Defaults to text. |
+
+```sh
+infraguard compliance --format json
+```
+
+## `assess`
+
+**Assess local files and explicitly selected infrastructure snapshots.**
+
+Reads selected local files without executing them. A manifest combines local file and bound snapshot assessments on Linux. Live plans require explicit opt-in, independently authorized targets and encrypted output. Coverage is bounded and skipped unsafe inputs can make the result incomplete. Exit 4 means incomplete and exit 5 means findings or policy violations were detected.
+
+- **Usage:** `infraguard assess --path FILE_OR_DIR [--format json|sarif] [--advisories FILE --advisories-sha256 HEX] | --manifest FILE [--format json|html|sarif|markdown|csv|junit|jsonl] [--baseline FILE] | --live-plan FILE --allow-live --seal-vault DIR --out FILE`
+- **Network:** None unless an authorized live plan is explicitly requested
+- **Platforms:** Linux and macOS for file paths; Linux for manifests and live plans
+
+| Flag | Required | Description |
+|---|---|---|
+| `--path FILE_OR_DIR` | No | Local file or directory to assess. Choose either --path or --manifest. |
+| `--manifest FILE` | No | Linux-only local assessment manifest. |
+| `--live-plan FILE` | No | Versioned plan of separately authorized configurations. |
+| `--allow-live` | No | Explicitly permit collection for the selected live plan. |
+| `--seal-vault DIR` | No | Encrypt JSON output using this private vault. |
+| `--out FILE` | No | New encrypted output file outside the vault. |
+| `--format json|html|sarif|markdown|csv|junit|jsonl` | No | Output format. Defaults to json. Path assessments support json and sarif. |
+| `--baseline FILE` | No | Compare a manifest assessment with a previous unsigned JSON result. Comparison does not change policy decisions. |
+| `--workers N` | No | Manifest source workers from 1 to 4. Defaults to 2. |
 | `--advisories FILE` | No | Offline Go advisory database. Requires its independently verified SHA-256. |
 | `--advisories-sha256 HEX` | No | Expected SHA-256 of the advisory database. |
 
 ```sh
 infraguard assess --path ./manifests --format sarif
+infraguard assess --manifest ./assessment.json --format html
 ```
 
 ## `rules`
 
 **List and explain the versioned infrastructure rules.**
 
-Lists infrastructure and offline assessment rules. Explain shows evidence, applicability, remediation and limitations. Domain, email, TLS and HTTP checks are not yet in this catalogue.
+Lists infrastructure and offline rules plus check-level descriptors for DNS, email, TLS and HTTP. Protocol check descriptors can emit multiple finding keys and severities. Explain shows evidence, applicability, remediation and limitations.
 
 - **Usage:** `infraguard rules [explain ID | --provider NAME] [--format text|json]`
 - **Network:** None
@@ -62,7 +131,7 @@ Lists infrastructure and offline assessment rules. Explain shows evidence, appli
 
 | Flag | Required | Description |
 |---|---|---|
-| `--provider NAME` | No | List rules of aws, kubernetes, host, dockerfile, secrets or dependencies. |
+| `--provider NAME` | No | Filter by aws, azure, gcp, kubernetes, host, dockerfile, terraform, compose, cloudformation, arm, oci, kustomize, secrets, dependencies, dns, email, tls or http. |
 | `--format text|json` | No | Output format. Defaults to text. |
 
 ```sh
@@ -231,9 +300,9 @@ infraguard audit --config baseline.yaml --no-exceptions
 
 **Encrypt, decrypt or redact a bounded export.**
 
-Seal and open require a private hex key file in a separate directory. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
+Seal and open require a private hex key file in a separate directory. Open can also use a vault for stored files and ledgers. Open with --kind stored decrypts a file a run encrypted, read from its run folder. Redact creates a non-authoritative JSON copy with classified fields and selected pointers masked. Review the output for remaining sensitive data. Outputs are private and never overwritten.
 
-- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence|stored|ledger --in FILE --out FILE [--key FILE] [--field POINTER]`
+- **Usage:** `infraguard protect seal|open|redact --kind snapshot|evidence|stored|ledger --in FILE --out FILE [--key FILE | --vault DIR] [--field POINTER]`
 - **Network:** None
 - **Platforms:** linux/amd64, linux/arm64
 
@@ -242,7 +311,8 @@ Seal and open require a private hex key file in a separate directory. Open with 
 | `--kind KIND` | Yes | snapshot or evidence, authenticated with the export. For open only, stored decrypts a run file and ledger exports confidential audit events. |
 | `--in FILE` | Yes | Input file, up to 64 MiB. |
 | `--out FILE` | Yes | New output file in an existing private directory. |
-| `--key FILE` | No | Required for seal and open. Private file containing a 64-character hex key. |
+| `--key FILE` | No | Private file containing a 64-character hex key for seal or open. |
+| `--vault DIR` | No | Private vault for opening stored files or ledgers. Choose this or --key. |
 | `--field POINTER` | No | For redact only. Repeat for additional JSON pointers to mask. |
 
 ```sh
@@ -264,6 +334,7 @@ Prints to standard output, so redirect it to a file. HTML adds related findings 
 | Flag | Required | Description |
 |---|---|---|
 | `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
+| `--decrypt-vault DIR` | No | Private vault for active and historical keys. Choose this or --decrypt-key. |
 | `--input FILE` | Yes | Path to an InfraGuard report.json file (schema v1.0, v1.1, v1.2, v1.3, v1.4, v1.5, v1.6, v1.7, v1.8, or v1.9). |
 | `--format FORMAT` | Yes | Output format. html or sarif. |
 
@@ -285,6 +356,7 @@ Use it after fixing something. A finding is called fixed only when the newer run
 | Flag | Required | Description |
 |---|---|---|
 | `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
+| `--decrypt-vault DIR` | No | Private vault for active and historical keys. Choose this or --decrypt-key. |
 | `--previous FILE` | Yes | Path to baseline/previous report.json file. |
 | `--current FILE` | Yes | Path to current report.json file (must not downgrade schema version). |
 | `--format FORMAT` | No | Output format: text (default), json, or html. |
@@ -307,6 +379,7 @@ Verifies each run's audit log and lists the runs oldest first. Exit status 4 mea
 | Flag | Required | Description |
 |---|---|---|
 | `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
+| `--decrypt-vault DIR` | No | Private vault for active and historical keys. Choose this or --decrypt-key. |
 | `--dir DIR` | Yes | Path to the reports output directory holding run subdirectories. |
 | `--format FORMAT` | No | Output format: text (default) or json. |
 
@@ -328,6 +401,7 @@ Give it the reports of different layers (cloud, cluster, host). It lists chains 
 | Flag | Required | Description |
 |---|---|---|
 | `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
+| `--decrypt-vault DIR` | No | Private vault for active and historical keys. Choose this or --decrypt-key. |
 | `--reports LIST` | Yes | Comma-separated paths to report.json files. One in its run folder must match the audit log; any other is labelled as unverified input. |
 | `--format FORMAT` | No | Output format: text (default) or json. |
 
@@ -349,6 +423,7 @@ Prints a receipt of a run's audit log. Keep it somewhere else. Sign it with a pr
 | Flag | Required | Description |
 |---|---|---|
 | `--decrypt-key FILE` | No | Private key file for confidential runs. One key is used for all inputs. |
+| `--decrypt-vault DIR` | No | Private vault for active and historical keys. Choose this or --decrypt-key. |
 | `--dir DIR` | Yes | Path to the reports output directory containing the run subdirectory. |
 | `--run ID` | Yes | 32-character hexadecimal run identifier. |
 | `--verify FILE` | No | Verify the run directory against an externally stored ig-anchor-1 JSON receipt. |

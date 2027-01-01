@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/umairmd385/infraguard/internal/cloudposture"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/infra"
 	"github.com/umairmd385/infraguard/internal/offline"
@@ -29,7 +30,7 @@ func parseRules(c *command, args []string) bool {
 		switch {
 		case name == "--format" && slices.Contains([]string{"text", "json"}, value):
 			c.format = value
-		case name == "--provider" && c.ruleID == "" && slices.Contains([]string{"aws", "kubernetes", "host", "dockerfile", "secrets", "dependencies"}, value):
+		case name == "--provider" && c.ruleID == "" && slices.Contains([]string{"aws", "azure", "gcp", "kubernetes", "host", "dockerfile", "terraform", "secrets", "dependencies", "compose", "cloudformation", "arm", "oci", "kustomize", "dns", "email", "tls", "http"}, value):
 			c.ruleProvider = value
 		default:
 			return false
@@ -40,6 +41,15 @@ func parseRules(c *command, args []string) bool {
 
 func runRules(c command, out io.Writer, diag *output.Sink) int {
 	catalogue := infra.Rules()
+	catalogue = append(catalogue, protocolRules()...)
+	for _, r := range cloudposture.Rules() {
+		w := infra.WorkloadRule{ID: r.ID, Version: r.Version, Title: r.Fact, Description: "Checks the declared " + r.Fact + " fact.",
+			Provider: r.Provider, ResourceType: r.ResourceType, Severity: r.Severity, RequiredEvidence: r.Fact,
+			Applicability: "Normalized offline cloud snapshots", Remediation: r.Remediation,
+			Limitations: "Declared configuration only. Missing facts are unknown.", FindingState: findings.Fail}
+		catalogue = append(catalogue, infra.Rule{WorkloadRule: w, CheckID: "cloud." + r.ResourceType,
+			Severities: []string{r.Severity}, States: []findings.State{findings.Fail}})
+	}
 	for _, r := range offline.Rules() {
 		w := infra.WorkloadRule{ID: r.ID, Version: r.Version, Title: r.Title, Description: r.Title + ".",
 			Provider: r.Provider, ResourceType: "source", Severity: r.Severity, RequiredEvidence: r.Evidence,
@@ -74,7 +84,7 @@ func runRules(c command, out io.Writer, diag *output.Sink) int {
 			}
 		}
 		if err == nil {
-			_, err = fmt.Fprintf(out, "%d rules. Details: infraguard rules explain ID\n", len(rules))
+			_, err = fmt.Fprintf(out, "%d rules and check descriptors. Details: infraguard rules explain ID\n", len(rules))
 		}
 	}
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/strictjson"
 )
 
 const maxAdvisories = 8 << 20
@@ -22,10 +23,13 @@ var ErrDatabase = errors.New("invalid or untrusted offline advisory database")
 var safeName = regexp.MustCompile(`^[A-Za-z0-9._/@+:-]{1,256}$`)
 var moduleName = regexp.MustCompile(`^[A-Za-z0-9._~/-]{1,256}$`)
 var advisoryID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{2,63}$`)
+var npmName = regexp.MustCompile(`^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]{0,213}$`)
+var cargoName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var licenseID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$`)
 var stableVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[A-Za-z0-9.-]+)?$`)
 
-// Database contains operator-pinned offline advisories for Go modules.
-// Only stable three-part semantic versions are currently compared.
+// Database contains operator-pinned offline advisories.
+// Supported canonical ecosystem versions are compared within pinned ranges.
 type Database struct {
 	Version     string     `json:"version"`
 	GeneratedAt time.Time  `json:"generated_at"`
@@ -35,19 +39,17 @@ type Database struct {
 	digest      string
 }
 type Advisory struct {
-	ID         string `json:"id"`
-	Package    string `json:"package"`
-	Severity   string `json:"severity"`
-	Introduced string `json:"introduced,omitempty"`
-	Fixed      string `json:"fixed"`
+	Ecosystem  string   `json:"ecosystem,omitempty"`
+	Aliases    []string `json:"aliases,omitempty"`
+	ID         string   `json:"id"`
+	Package    string   `json:"package"`
+	Severity   string   `json:"severity"`
+	Introduced string   `json:"introduced,omitempty"`
+	Fixed      string   `json:"fixed"`
 }
 
 // LoadDatabase verifies the exact bytes against an independently supplied digest.
 func LoadDatabase(path, digest string, now time.Time) (*Database, error) {
-	expected, err := hex.DecodeString(digest)
-	if err != nil || len(expected) != sha256.Size {
-		return nil, ErrDatabase
-	}
 	f, err := openFile(path)
 	if err != nil {
 		return nil, ErrDatabase
@@ -62,6 +64,15 @@ func LoadDatabase(path, digest string, now time.Time) (*Database, error) {
 		return nil, ErrDatabase
 	}
 	defer clear(raw)
+	return ParseDatabase(raw, digest, now)
+}
+
+// ParseDatabase verifies a bounded copy against an independently pinned digest.
+func ParseDatabase(raw []byte, digest string, now time.Time) (*Database, error) {
+	expected, err := hex.DecodeString(digest)
+	if err != nil || len(expected) != sha256.Size || len(raw) > maxAdvisories {
+		return nil, ErrDatabase
+	}
 	sum := sha256.Sum256(raw)
 	if !bytes.Equal(sum[:], expected) || !uniqueJSON(raw) {
 		return nil, ErrDatabase
@@ -69,23 +80,33 @@ func LoadDatabase(path, digest string, now time.Time) (*Database, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var db Database
-	if dec.Decode(&db) != nil || dec.Decode(new(any)) != io.EOF || db.Version != "1" ||
+	if dec.Decode(&db) != nil || dec.Decode(new(any)) != io.EOF || (db.Version != "1" && db.Version != "2") ||
 		db.GeneratedAt.IsZero() || db.GeneratedAt.After(now.Add(5*time.Minute)) ||
 		!safeName.MatchString(db.Source) || len(db.Advisories) > 50000 {
 		return nil, ErrDatabase
 	}
 	seen := map[string]bool{}
-	for _, a := range db.Advisories {
-		if !advisoryID.MatchString(a.ID) || !moduleName.MatchString(a.Package) || strings.Contains(a.Package, "..") ||
+	for i := range db.Advisories {
+		a := &db.Advisories[i]
+		if db.Version == "1" {
+			if a.Ecosystem != "" && a.Ecosystem != "golang" {
+				return nil, ErrDatabase
+			}
+			a.Ecosystem = "golang"
+		}
+		if !advisoryID.MatchString(a.ID) || len(a.Aliases) > 16 || !validPackage(a.Ecosystem, a.Package) ||
 			!slices.Contains([]string{"critical", "high", "medium", "low", "info"}, a.Severity) ||
-			!stableVersion.MatchString(a.Fixed) || a.Introduced != "" && (!stableVersion.MatchString(a.Introduced) || compareVersion(a.Introduced, a.Fixed) >= 0) {
+			!validEcosystemVersion(a.Ecosystem, a.Fixed) || a.Introduced != "" && (!validEcosystemVersion(a.Ecosystem, a.Introduced) || compareEcosystemVersion(a.Ecosystem, a.Introduced, a.Fixed) >= 0) {
 			return nil, ErrDatabase
 		}
-		key := a.ID + "\x00" + a.Package
-		if seen[key] {
-			return nil, ErrDatabase
+		a.Package = normalizePackage(a.Ecosystem, a.Package)
+		for _, id := range append([]string{a.ID}, a.Aliases...) {
+			key := a.Ecosystem + "\x00" + a.Package + "\x00" + id
+			if !advisoryID.MatchString(id) || seen[key] {
+				return nil, ErrDatabase
+			}
+			seen[key] = true
 		}
-		seen[key] = true
 	}
 	db.stale = now.Sub(db.GeneratedAt) > 90*24*time.Hour
 	db.digest = hex.EncodeToString(sum[:])
@@ -93,52 +114,26 @@ func LoadDatabase(path, digest string, now time.Time) (*Database, error) {
 }
 
 // Reject duplicate keys and excessive nesting before interpreting a document.
-func uniqueJSON(raw []byte) bool {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	nodes := 0
-	var value func(int) bool
-	value = func(depth int) bool {
-		nodes++
-		if depth > 64 || nodes > 500000 {
-			return false
-		}
-		t, err := d.Token()
-		if err != nil {
-			return false
-		}
-		delim, ok := t.(json.Delim)
-		if !ok {
-			return true
-		}
-		switch delim {
-		case '{':
-			keys := map[string]bool{}
-			for d.More() {
-				k, err := d.Token()
-				name, ok := k.(string)
-				if err != nil || !ok || keys[name] {
-					return false
-				}
-				keys[name] = true
-				if !value(depth + 1) {
-					return false
-				}
-			}
-			end, err := d.Token()
-			return err == nil && end == json.Delim('}')
-		case '[':
-			for d.More() {
-				if !value(depth + 1) {
-					return false
-				}
-			}
-			end, err := d.Token()
-			return err == nil && end == json.Delim(']')
-		}
+func uniqueJSON(raw []byte) bool { return strictjson.Valid(raw) }
+
+// Comparisons accept only the explicitly supported canonical versions.
+// Unsupported ecosystems and spellings remain unknown.
+func validPackage(ecosystem, name string) bool {
+	if strings.Contains(name, "..") {
 		return false
 	}
-	return value(0) && d.Decode(new(any)) == io.EOF
+	switch ecosystem {
+	case "golang":
+		return moduleName.MatchString(name)
+	case "npm":
+		return npmName.MatchString(name)
+	case "cargo":
+		return cargoName.MatchString(name)
+	case "pypi", "nuget":
+		return registryName.MatchString(name)
+	default:
+		return false
+	}
 }
 
 func compareVersion(a, b string) int {
@@ -161,10 +156,11 @@ func compareVersion(a, b string) int {
 }
 
 type Component struct {
-	Name      string `json:"name"`
-	Version   string `json:"version,omitempty"`
-	Ecosystem string `json:"ecosystem,omitempty"`
-	PURL      string `json:"purl,omitempty"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version,omitempty"`
+	Ecosystem string   `json:"ecosystem,omitempty"`
+	PURL      string   `json:"purl,omitempty"`
+	Licenses  []string `json:"licenses,omitempty"`
 }
 type Relationship struct {
 	From int `json:"from"`
@@ -182,15 +178,21 @@ type Inventory struct {
 }
 
 type cdxComponent struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	PURL    string `json:"purl"`
-	Ref     string `json:"bom-ref"`
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	PURL     string `json:"purl"`
+	Ref      string `json:"bom-ref"`
+	Licenses []struct {
+		License struct {
+			ID string `json:"id"`
+		} `json:"license"`
+	} `json:"licenses"`
 }
 type spdxPackage struct {
 	Name     string `json:"name"`
 	Version  string `json:"versionInfo"`
 	Ref      string `json:"SPDXID"`
+	License  string `json:"licenseDeclared"`
 	External []struct {
 		Type    string `json:"referenceType"`
 		Locator string `json:"referenceLocator"`
@@ -208,23 +210,33 @@ func component(name, version, purl string) Component {
 	// Accept simple package URLs only. Query and fragment may contain credentials.
 	if strings.HasPrefix(purl, "pkg:") && !strings.ContainsAny(purl, "?#") && len(purl) <= 512 {
 		base, err := url.PathUnescape(purl)
-		if err == nil && safeName.MatchString(base) {
+		if err == nil && safePURL.MatchString(base) {
 			kind, rest, ok := strings.Cut(strings.TrimPrefix(base, "pkg:"), "/")
-			pkg, v, has := strings.Cut(rest, "@")
-			if ok && has && safeName.MatchString(pkg) && stableVersion.MatchString(v) && output.Redact(base) == base {
+			split := strings.LastIndexByte(rest, '@')
+			pkg, v := "", ""
+			if split > 0 {
+				pkg, v = rest[:split], rest[split+1:]
+			}
+			if ok && split > 0 && safeName.MatchString(pkg) && validEcosystemVersion(kind, v) && output.Redact(base) == base {
 				c.PURL = base
 				c.Ecosystem = kind
-				if kind == "golang" {
-					if !moduleName.MatchString(pkg) || strings.Contains(pkg, "..") {
-						return Component{}
-					}
-					c.Name = pkg
+				if validPackage(kind, pkg) {
+					c.Name = normalizePackage(kind, pkg)
 					c.Version = v
+				} else if kind == "golang" || kind == "npm" || kind == "cargo" || kind == "pypi" || kind == "nuget" {
+					return Component{}
 				}
 			}
 		}
 	}
 	return c
+}
+
+func addLicense(c *Component, id string) {
+	if licenseID.MatchString(id) && id != "NOASSERTION" && id != "NONE" &&
+		output.Redact(id) == id && !slices.Contains(c.Licenses, id) && len(c.Licenses) < 32 {
+		c.Licenses = append(c.Licenses, id)
+	}
 }
 
 func (a *assessor) sbom(path string, raw []byte, db *Database) {
@@ -274,7 +286,12 @@ func (a *assessor) sbom(path string, raw []byte, db *Database) {
 				}
 				refs[p.Ref] = len(inv.Components)
 			}
-			inv.Components = append(inv.Components, component(p.Name, p.Version, p.PURL))
+			c := component(p.Name, p.Version, p.PURL)
+			for _, l := range p.Licenses {
+				addLicense(&c, l.License.ID)
+			}
+			slices.Sort(c.Licenses)
+			inv.Components = append(inv.Components, c)
 		}
 		for _, d := range doc.Dependencies {
 			for _, to := range d.To {
@@ -314,7 +331,9 @@ func (a *assessor) sbom(path string, raw []byte, db *Database) {
 					break
 				}
 			}
-			inv.Components = append(inv.Components, component(p.Name, p.Version, purl))
+			c := component(p.Name, p.Version, purl)
+			addLicense(&c, p.License)
+			inv.Components = append(inv.Components, c)
 		}
 		for _, r := range doc.Relationships {
 			if r.Type == "DEPENDS_ON" {
@@ -362,25 +381,32 @@ func (a *assessor) sbom(path string, raw []byte, db *Database) {
 			a.Incomplete = true
 		}
 		byPackage := map[string][]Advisory{}
+		covered := map[string]bool{}
 		for _, adv := range db.Advisories {
-			byPackage[adv.Package] = append(byPackage[adv.Package], adv)
+			ecosystem := adv.Ecosystem
+			if ecosystem == "" && db.Version == "1" {
+				ecosystem = "golang"
+			}
+			key := ecosystem + "\x00" + adv.Package
+			covered[ecosystem] = true
+			byPackage[key] = append(byPackage[key], adv)
 		}
 		for _, c := range inv.Components {
-			if c.Ecosystem != "golang" || !stableVersion.MatchString(c.Version) {
+			if !covered[c.Ecosystem] || !validPackage(c.Ecosystem, c.Name) || !validEcosystemVersion(c.Ecosystem, c.Version) {
 				a.Incomplete = true
 				if !db.stale {
 					inv.AdvisoryStatus = "partial"
 				}
 				continue
 			}
-			for _, adv := range byPackage[c.Name] {
+			for _, adv := range byPackage[c.Ecosystem+"\x00"+c.Name] {
 				a.comparisons++
 				if a.comparisons > 1000000 {
 					a.Incomplete = true
 					inv.AdvisoryStatus = "partial"
 					break
 				}
-				if compareVersion(c.Version, adv.Fixed) >= 0 || adv.Introduced != "" && compareVersion(c.Version, adv.Introduced) < 0 {
+				if compareEcosystemVersion(c.Ecosystem, c.Version, adv.Fixed) >= 0 || adv.Introduced != "" && compareEcosystemVersion(c.Ecosystem, c.Version, adv.Introduced) < 0 {
 					continue
 				}
 				if len(a.Findings) >= MaxFindings {

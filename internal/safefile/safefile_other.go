@@ -17,6 +17,8 @@ func OpenDir(string) (int, error) { return -1, ErrUnsupported }
 // ReadAt refuses on unsupported platforms.
 func ReadAt(int, string, int64) ([]byte, error) { return nil, ErrUnsupported }
 
+func ReadSecretAt(int, string, int64) ([]byte, error) { return nil, ErrUnsupported }
+
 func WritePrivateFile(string, string, []byte) error { return ErrUnsupported }
 
 func ListSubdirs(string) ([]string, error) { return nil, ErrUnsupported }

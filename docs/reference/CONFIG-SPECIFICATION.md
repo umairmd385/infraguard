@@ -51,11 +51,19 @@ policy:
 reporting: {output_directory: ./reports, formats: [json]}
 # reporting.encryption_key_file: optional private key file, outside the report
 # directory; encrypts each run's input and evidence files (ADR-0022).
+# reporting.key_vault: optional relative private Linux vault directory,
+# mutually exclusive with encryption_key_file.
+# reporting.confidential: false; requires a key source when true.
 secrets: {shodan_api_key_env: ""}
 ```
 
 `secrets.shodan_api_key_env` names the variable holding the Shodan key. The Censys token is
 read from `INFRAGUARD_CENSYS_TOKEN`.
+
+For confidential reporting, choose exactly one of `encryption_key_file` and
+`key_vault`. The vault path must be relative to the configuration directory
+and separate from the report directory. Confidential reporting refuses
+plaintext HTML and passive discovery. See the [vault and recovery guide](../guide/unified-live-and-vault.md).
 
 ## Native Kubernetes collection
 

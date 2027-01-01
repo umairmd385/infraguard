@@ -89,9 +89,10 @@ type podSpec struct {
 		RunAsNonRoot *bool
 		RunAsUser    *int64
 	}
-	Containers     []container
-	InitContainers []container
-	Volumes        []struct{ HostPath json.RawMessage }
+	Containers          []container
+	InitContainers      []container
+	EphemeralContainers []container
+	Volumes             []struct{ HostPath json.RawMessage }
 }
 type controller struct {
 	Metadata metadata `json:"metadata"`
@@ -263,7 +264,7 @@ func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod
 		}
 		privileged, writable, ai := false, false, false
 		nonroot := true
-		containers := append(p.Spec.Containers, p.Spec.InitContainers...)
+		containers := slices.Concat(p.Spec.Containers, p.Spec.InitContainers, p.Spec.EphemeralContainers)
 		if len(containers) == 0 {
 			nonroot = false
 		}
@@ -271,13 +272,16 @@ func buildSnapshot(target, exportedAt string, namespaces []namespace, pods []pod
 			sc := x.SecurityContext
 			privileged = privileged || sc.Privileged != nil && *sc.Privileged
 			writable = writable || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem
-			nr := p.Spec.SecurityContext.RunAsNonRoot != nil && *p.Spec.SecurityContext.RunAsNonRoot ||
-				p.Spec.SecurityContext.RunAsUser != nil && *p.Spec.SecurityContext.RunAsUser > 0
+			nr := p.Spec.SecurityContext.RunAsNonRoot != nil && *p.Spec.SecurityContext.RunAsNonRoot
 			if sc.RunAsNonRoot != nil {
 				nr = *sc.RunAsNonRoot
 			}
+			uid := p.Spec.SecurityContext.RunAsUser
 			if sc.RunAsUser != nil {
-				nr = *sc.RunAsUser > 0
+				uid = sc.RunAsUser
+			}
+			if uid != nil {
+				nr = *uid > 0
 			}
 			nonroot = nonroot && nr
 			for _, port := range x.Ports {

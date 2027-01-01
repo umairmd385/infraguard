@@ -83,6 +83,7 @@ type command struct {
 	init                 initFlags
 	scan                 scanFlags
 	protect              protectFlags
+	vault                vaultFlags
 }
 
 // parse inspects arguments only, so usage errors precede every other refusal.
@@ -92,7 +93,7 @@ func parse(args []string) (command, bool) {
 	}
 	c := command{name: args[0]}
 	switch c.name {
-	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan", "protect", "rules", "assess":
+	case "validate", "plan", "audit", "report", "correlate", "diff", "history", "sbom", "anchor", "version", "doctor", "init", "discover-script", "completion", "uninstall", "scan", "protect", "rules", "assess", "policy", "compliance", "vault":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			c.topic = c.name
 			c.name = "help"
@@ -124,6 +125,26 @@ func parse(args []string) (command, bool) {
 		f, ok := parseProtect(args[1:])
 		c.protect = f
 		return c, ok
+	case "vault":
+		f, ok := parseVault(args[1:])
+		c.vault = f
+		return c, ok
+	case "policy":
+		if len(args) == 4 && args[1] == "validate" && args[2] == "--file" && args[3] != "" && !strings.HasPrefix(args[3], "--") {
+			c.input = args[3]
+			return c, true
+		}
+		return c, false
+	case "compliance":
+		c.format = "text"
+		if len(args) == 1 {
+			return c, true
+		}
+		if len(args) == 3 && args[1] == "--format" && slices.Contains([]string{"text", "json"}, args[2]) {
+			c.format = args[2]
+			return c, true
+		}
+		return c, false
 	case "rules":
 		return c, parseRules(&c, args[1:])
 	case "report":
@@ -198,29 +219,48 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 		}
 	}()
 	var keyPath string
+	var vaultPath string
 	if len(args) > 0 && slices.Contains([]string{"report", "diff", "history", "correlate", "anchor"}, args[0]) {
 		var valid bool
-		args, keyPath, valid = extractDecryptKey(args)
+		args, vaultPath, valid = extractDecryptVault(args)
 		if !valid {
+			diag.Line("invalid --decrypt-vault argument")
+			return ExitInvalid
+		}
+		args, keyPath, valid = extractDecryptKey(args)
+		if !valid || keyPath != "" && vaultPath != "" {
 			diag.Line("invalid --decrypt-key argument")
 			return ExitInvalid
 		}
 	}
-	var decryptKey []byte
+	var decryptKeys [][]byte
 	if keyPath != "" {
 		raw, err := safefile.ReadSecret(keyPath, 256)
 		if err != nil {
 			diag.Line("cannot read private decryption key")
 			return ExitInvalid
 		}
-		decryptKey, err = protection.ParseKey(raw)
+		key, err := protection.ParseKey(raw)
 		clear(raw)
 		if err != nil {
 			diag.Line("invalid decryption key")
 			return ExitInvalid
 		}
-		defer clear(decryptKey)
+		decryptKeys = append(decryptKeys, key)
 	}
+	if vaultPath != "" {
+		var err error
+		decryptKeys, err = protection.VaultKeys(vaultPath)
+		if err != nil {
+			diag.Line("cannot open private decryption vault")
+			return ExitInvalid
+		}
+	}
+	defer func() {
+		for _, key := range decryptKeys {
+			clear(key)
+		}
+	}()
 	c, ok := parse(args)
 	if !ok {
 		diag.Line("invalid command or arguments")
@@ -279,31 +319,40 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 	case "scan":
 		return runScan(c.scan, env, output.Document(stdout), out, diag)
 	case "assess":
+		if c.offline.livePlan != "" {
+			return runUnifiedLive(c.offline, env, out, diag)
+		}
 		return runOffline(c.offline, output.Document(stdout), diag)
+	case "vault":
+		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
+			diag.Line("refusing to manage vault: %s", err)
+			return ExitUnmet
+		}
+		return runVault(c.vault, out, diag)
 	case "report":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to report: %s", err)
 			return ExitUnmet
 		}
-		return runReport(c.input, c.format, output.Document(stdout), diag, decryptKey)
+		return runReport(c.input, c.format, output.Document(stdout), diag, decryptKeys...)
 	case "correlate":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to correlate: %s", err)
 			return ExitUnmet
 		}
-		return runCorrelate(c.reports, c.format, output.Document(stdout), diag, decryptKey)
+		return runCorrelate(c.reports, c.format, output.Document(stdout), diag, decryptKeys...)
 	case "diff":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to diff: %s", err)
 			return ExitUnmet
 		}
-		return runDiff(c.prev, c.curr, c.format, output.Document(stdout), diag, decryptKey)
+		return runDiff(c.prev, c.curr, c.format, output.Document(stdout), diag, decryptKeys...)
 	case "history":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to read history: %s", err)
 			return ExitUnmet
 		}
-		return runHistory(c.dir, c.format, output.Document(stdout), diag, decryptKey)
+		return runHistory(c.dir, c.format, output.Document(stdout), diag, decryptKeys...)
 	case "sbom":
 		return runSBOM(output.Document(stdout), diag)
 	case "anchor":
@@ -311,13 +360,17 @@ func Run(args []string, stdout, stderr io.Writer, env Env) (code int) {
 			diag.Line("refusing to anchor: %s", err)
 			return ExitUnmet
 		}
-		return runAnchor(anchorFlags{c.dir, c.runID, c.verify, c.signKey, c.trustedKey}, output.Document(stdout), diag, decryptKey)
+		return runAnchor(anchorFlags{c.dir, c.runID, c.verify, c.signKey, c.trustedKey}, output.Document(stdout), diag, decryptKeys...)
 	case "protect":
 		if err := platform.Supported(env.System.GOOS, env.System.GOARCH); err != nil {
 			diag.Line("refusing to protect: %s", err)
 			return ExitUnmet
 		}
 		return runProtect(c.protect, diag)
+	case "policy":
+		return runPolicy(c.input, output.Document(stdout), diag)
+	case "compliance":
+		return runCompliance(c.format, output.Document(stdout), diag)
 	case "rules":
 		return runRules(c, output.Document(stdout), diag)
 	case "version":

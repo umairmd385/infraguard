@@ -2,13 +2,16 @@
 package offline
 
 import (
-	"bufio"
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,6 +46,20 @@ type Rule struct {
 }
 
 var rules = []Rule{
+	{"secret-gitlab-token", "1", "secrets", "GitLab token shape", "high", "token format", "Revoke the token and remove it from source.", "https://docs.gitlab.com/security/tokens/", "Token validity is not checked."},
+	{"secret-slack-token", "1", "secrets", "Slack token shape", "high", "token format", "Revoke the token and remove it from source.", "https://api.slack.com/authentication/token-types", "Token validity is not checked."},
+	{"secret-aws-secret", "1", "secrets", "Possible AWS secret access key", "high", "contextual secret_access_key assignment and entropy", "Rotate the associated key and remove the value.", "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html", "No credential validation is performed."},
+	{"iac-compose-privileged", "1", "compose", "Privileged service", "high", "services.*.privileged", "Disable privileged mode.", "https://docs.docker.com/compose/compose-file/", "Declared configuration only."},
+	{"iac-compose-host-network", "1", "compose", "Service uses host networking", "high", "services.*.network_mode", "Use an isolated network.", "https://docs.docker.com/compose/compose-file/", "Declared configuration only."},
+	{"iac-compose-docker-socket", "1", "compose", "Service mounts Docker socket", "high", "services.*.volumes", "Remove the Docker socket mount.", "https://docs.docker.com/compose/compose-file/", "Short and long volume syntax are supported."},
+	{"iac-compose-public-port", "1", "compose", "Service publishes a wildcard port", "medium", "services.*.ports", "Bind to a specific interface where possible.", "https://docs.docker.com/compose/compose-file/", "Host firewall and reachability are not assessed."},
+	{"iac-cfn-public-db", "1", "cloudformation", "Database declares public access", "high", "AWS::RDS::DBInstance.PubliclyAccessible", "Disable public access.", "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-rds-dbinstance.html", "Intrinsic functions are unknown."},
+	{"iac-cfn-public-s3", "1", "cloudformation", "Bucket declares public ACL", "high", "AWS::S3::Bucket.AccessControl", "Remove public ACLs.", "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-s3-bucket.html", "Bucket policies are not evaluated."},
+	{"iac-arm-public-storage", "1", "arm", "Storage permits public blobs", "high", "Microsoft.Storage/storageAccounts.properties.allowBlobPublicAccess", "Disable public blob access.", "https://learn.microsoft.com/azure/templates/microsoft.storage/storageaccounts", "Expressions are unknown."},
+	{"iac-arm-https", "1", "arm", "Storage does not require HTTPS", "high", "Microsoft.Storage/storageAccounts.properties.supportsHttpsTrafficOnly", "Require HTTPS.", "https://learn.microsoft.com/azure/templates/microsoft.storage/storageaccounts", "Expressions are unknown."},
+	{"iac-oci-root", "1", "oci", "Image explicitly selects root", "high", "config.User", "Select a dedicated non-root image user.", "https://github.com/opencontainers/image-spec", "Image filesystem and runtime overrides are not assessed."},
+	{"iac-kustomize-remote", "1", "kustomize", "Remote resource reference", "medium", "resources", "Vendor and review remote resources before assessment.", "https://kubectl.docs.kubernetes.io/references/kustomize/", "Remote resources are never fetched."},
+
 	{"iac-k8s-privileged", "1", "kubernetes", "Privileged container", "high", "securityContext.privileged", "Disable privileged mode.", "https://kubernetes.io/docs/concepts/security/pod-security-standards/", "Admission defaults are not evaluated."},
 	{"iac-k8s-root", "1", "kubernetes", "Container explicitly runs as root", "high", "runAsUser", "Set a nonzero runAsUser and require runAsNonRoot.", "https://kubernetes.io/docs/concepts/security/pod-security-standards/", "Image user is not inspected."},
 	{"iac-k8s-host", "1", "kubernetes", "Workload uses a host namespace or host path", "high", "host namespace or hostPath", "Remove host access or constrain it to a reviewed exception.", "https://kubernetes.io/docs/concepts/security/pod-security-standards/", "Only declared configuration is assessed."},
@@ -82,14 +99,22 @@ type Finding struct {
 
 // Result describes the coverage of a bounded offline assessment.
 type Result struct {
-	Version    string      `json:"version"`
-	Files      int         `json:"files_assessed"`
-	Bytes      int64       `json:"bytes_read"`
-	Skipped    int         `json:"files_skipped"`
-	Incomplete bool        `json:"incomplete"`
-	Coverage   Coverage    `json:"coverage"`
-	Findings   []Finding   `json:"findings"`
-	SBOMs      []Inventory `json:"sboms,omitempty"`
+	Version    string         `json:"version"`
+	Files      int            `json:"files_assessed"`
+	Bytes      int64          `json:"bytes_read"`
+	Skipped    int            `json:"files_skipped"`
+	Incomplete bool           `json:"incomplete"`
+	Coverage   Coverage       `json:"coverage"`
+	Findings   []Finding      `json:"findings"`
+	SBOMs      []Inventory    `json:"sboms,omitempty"`
+	Evidence   []FileEvidence `json:"file_evidence,omitempty"`
+}
+
+// FileEvidence identifies the exact bytes read without retaining their contents.
+type FileEvidence struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Bytes  int    `json:"bytes"`
 }
 
 // Coverage counts the source types actually assessed.
@@ -97,6 +122,12 @@ type Coverage struct {
 	SecretFiles int `json:"secret_files"`
 	Workloads   int `json:"kubernetes_workloads"`
 	Dockerfiles int `json:"dockerfiles"`
+	Terraform   int `json:"terraform_files,omitempty"`
+	Templates   int `json:"templates,omitempty"`
+	Compose     int `json:"compose_files,omitempty"`
+	OCI         int `json:"oci_documents,omitempty"`
+	Kustomize   int `json:"kustomizations,omitempty"`
+	SBOMs       int `json:"sboms,omitempty"`
 	Unsupported int `json:"unsupported_files"`
 }
 
@@ -121,7 +152,14 @@ func (a *assessor) add(id, path string, line int) {
 	for _, r := range rules {
 		if r.ID == id {
 			path = safePath(path)
-			a.Findings = append(a.Findings, Finding{RuleID: id, Path: path, Line: line, Severity: r.Severity, Title: r.Title, Remediation: r.Remediation})
+			confidence := ""
+			if strings.HasPrefix(id, "secret-") {
+				confidence = "medium"
+			}
+			if id == "secret-assignment" || id == "secret-aws-key-id" {
+				confidence = "low"
+			}
+			a.Findings = append(a.Findings, Finding{RuleID: id, Path: path, Line: line, Severity: r.Severity, Title: r.Title, Remediation: r.Remediation, Confidence: confidence})
 			a.seen[key] = true
 			return
 		}
@@ -130,6 +168,9 @@ func (a *assessor) add(id, path string, line int) {
 }
 
 var (
+	gitlabToken = regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)
+	slackToken  = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}`)
+	awsSecret   = regexp.MustCompile(`(?i)aws[_-]?secret[_-]?access[_-]?key\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})`)
 	githubToken = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
 	awsID       = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
 	assignment  = regexp.MustCompile(`(?i)(?:password|passwd|api[_-]?key|client[_-]?secret|secret[_-]?key|token)\s*[:=]\s*["']?([A-Za-z0-9_./+!@#$%=-]{12,})`)
@@ -140,6 +181,17 @@ func (a *assessor) secrets(path string, data []byte) {
 	for i, line := range strings.Split(string(data), "\n") {
 		if strings.Contains(line, "-----BEGIN ") && strings.Contains(line, "PRIVATE KEY-----") {
 			a.add("secret-private-key", path, i+1)
+		}
+		if gitlabToken.MatchString(line) {
+			a.add("secret-gitlab-token", path, i+1)
+		}
+		if slackToken.MatchString(line) {
+			a.add("secret-slack-token", path, i+1)
+		}
+		for _, m := range awsSecret.FindAllStringSubmatch(line, -1) {
+			if entropy(m[1]) >= 3.5 {
+				a.add("secret-aws-secret", path, i+1)
+			}
 		}
 		if githubToken.MatchString(line) {
 			a.add("secret-github-token", path, i+1)
@@ -156,56 +208,23 @@ func (a *assessor) secrets(path string, data []byte) {
 	}
 }
 
-func (a *assessor) docker(path string, data []byte) {
-	s := bufio.NewScanner(bytes.NewReader(data))
-	s.Buffer(make([]byte, 4096), MaxFile)
-	stages := map[string]bool{}
-	line := 0
-	for s.Scan() {
-		line++
-		if strings.Contains(s.Text(), "<<") || strings.HasSuffix(strings.TrimSpace(s.Text()), "\\") {
-			a.Incomplete = true
-			return
-		}
-		fields := strings.Fields(s.Text())
-		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
-			continue
-		}
-		switch strings.ToUpper(fields[0]) {
-		case "FROM":
-			i := 1
-			for i < len(fields) && strings.HasPrefix(fields[i], "--") {
-				i++
-			}
-			if i >= len(fields) {
-				a.Incomplete = true
-				continue
-			}
-			image := fields[i]
-			if strings.Contains(image, "$") {
-				a.Incomplete = true
-				continue
-			}
-			if image != "scratch" && !stages[strings.ToLower(image)] && !digest.MatchString(image) {
-				a.add("iac-docker-mutable", path, line)
-			}
-			if i+2 < len(fields) && strings.EqualFold(fields[i+1], "as") {
-				stages[strings.ToLower(fields[i+2])] = true
-			}
-		case "USER":
-			user := strings.Split(fields[1], ":")[0]
-			if strings.Contains(user, "$") {
-				a.Incomplete = true
-				continue
-			}
-			if user == "root" || user == "0" {
-				a.add("iac-docker-root", path, line)
-			}
+// entropy estimates Shannon entropy without returning or storing the value.
+func entropy(s string) float64 {
+	if len(s) == 0 {
+		return 0
+	}
+	var counts [256]int
+	for i := 0; i < len(s); i++ {
+		counts[s[i]]++
+	}
+	var h float64
+	for _, n := range counts {
+		if n > 0 {
+			p := float64(n) / float64(len(s))
+			h -= p * math.Log2(p)
 		}
 	}
-	if s.Err() != nil {
-		a.Incomplete = true
-	}
+	return h
 }
 
 func validateNode(n *yaml.Node, depth int, count *int) bool {
@@ -378,8 +397,43 @@ func Assess(path string, databases ...*Database) (Result, error) {
 		return Result{}, ErrInput
 	}
 	defer root.Close()
+	return assessRoot(context.Background(), root, single, databases...)
+}
+
+// AssessInRoot confines all reads to an already opened workspace. The caller
+// owns root. Paths must be local and the selected entry cannot be a symlink.
+func AssessInRoot(root *os.Root, path string, databases ...*Database) (Result, error) {
+	return AssessInRootContext(context.Background(), root, path, databases...)
+}
+
+// AssessInRootContext stops traversal when cancellation is observed.
+func AssessInRootContext(ctx context.Context, root *os.Root, path string, databases ...*Database) (Result, error) {
+	if !supported || root == nil || !filepath.IsLocal(path) {
+		return Result{}, ErrInput
+	}
+	info, err := root.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return Result{}, ErrInput
+	}
+	dir, single := path, ""
+	if !info.IsDir() {
+		dir, single = filepath.Dir(path), filepath.Base(path)
+	}
+	child, err := root.OpenRoot(dir)
+	if err != nil {
+		return Result{}, ErrInput
+	}
+	defer child.Close()
+	return assessRoot(ctx, child, single, databases...)
+}
+
+func assessRoot(ctx context.Context, root *os.Root, single string, databases ...*Database) (Result, error) {
 	a := assessor{Result: Result{Version: "1", Findings: []Finding{}}, seen: map[string]bool{}}
 	visit := func(name string) {
+		if ctx.Err() != nil {
+			a.Incomplete = true
+			return
+		}
 		if a.Files+a.Skipped >= MaxFiles {
 			a.Incomplete = true
 			return
@@ -413,6 +467,8 @@ func Assess(path string, databases ...*Database) (Result, error) {
 		a.Files++
 		a.Coverage.SecretFiles++
 		name = filepath.ToSlash(name)
+		sum := sha256.Sum256(raw)
+		a.Evidence = append(a.Evidence, FileEvidence{Path: safePath(name), SHA256: hex.EncodeToString(sum[:]), Bytes: len(raw)})
 		a.secrets(name, raw)
 		base := strings.ToLower(filepath.Base(name))
 		if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
@@ -420,17 +476,42 @@ func Assess(path string, databases ...*Database) (Result, error) {
 			a.docker(name, raw)
 		}
 		if strings.HasSuffix(base, ".tf") || strings.HasSuffix(base, ".tf.json") {
+			a.Coverage.Terraform++
 			a.terraform(name, raw)
 		}
-		if strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml") {
+		templateYAML := base == "compose.yaml" || base == "compose.yml" || base == "docker-compose.yaml" || base == "docker-compose.yml" ||
+			base == "kustomization.yaml" || base == "kustomization.yml" || strings.Contains(base, ".cfn.") || strings.Contains(base, ".cloudformation.")
+		if !templateYAML && (strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")) {
 			a.kube(name, raw)
+		}
+		switch {
+		case base == "compose.yaml" || base == "compose.yml" || base == "docker-compose.yaml" || base == "docker-compose.yml":
+			a.Coverage.Compose++
+			a.template(name, raw, "compose")
+		case base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization":
+			a.Coverage.Kustomize++
+			a.template(name, raw, "kustomize")
+		case strings.Contains(base, ".cfn.") || strings.Contains(base, ".cloudformation."):
+			a.Coverage.Templates++
+			a.template(name, raw, "cloudformation")
+		case strings.HasSuffix(base, ".arm.json"):
+			a.Coverage.Templates++
+			a.template(name, raw, "arm")
+		case strings.HasSuffix(base, ".oci-config.json"):
+			a.Coverage.OCI++
+			a.oci(name, raw, true)
+		case strings.HasSuffix(base, ".oci-manifest.json"):
+			a.Coverage.OCI++
+			a.oci(name, raw, false)
 		}
 		if strings.HasSuffix(base, ".json") {
 			var db *Database
 			if len(databases) > 0 {
 				db = databases[0]
 			}
+			before := len(a.SBOMs)
 			a.sbom(name, raw, db)
+			a.Coverage.SBOMs += len(a.SBOMs) - before
 		}
 	}
 	if single != "" {
@@ -439,6 +520,10 @@ func Assess(path string, databases ...*Database) (Result, error) {
 		entries := 0
 		var walk func(string, int)
 		walk = func(dir string, depth int) {
+			if ctx.Err() != nil {
+				a.Incomplete = true
+				return
+			}
 			f, err := openRootFile(root, dir)
 			if err != nil {
 				a.Incomplete = true
@@ -453,6 +538,10 @@ func Assess(path string, databases ...*Database) (Result, error) {
 			entries += len(items)
 			slices.SortFunc(items, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 			for _, d := range items {
+				if ctx.Err() != nil {
+					a.Incomplete = true
+					return
+				}
 				name := filepath.Join(dir, d.Name())
 				if d.Type()&os.ModeSymlink != 0 {
 					a.Skipped++

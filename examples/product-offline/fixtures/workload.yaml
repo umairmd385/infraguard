@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: synthetic-app
+spec:
+  selector:
+    matchLabels: {app: synthetic-app}
+  template:
+    metadata:
+      labels: {app: synthetic-app}
+    spec:
+      containers:
+        - name: app
+          image: example.invalid/demo:dev
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          resources:
+            limits: {cpu: "1", memory: 128Mi}

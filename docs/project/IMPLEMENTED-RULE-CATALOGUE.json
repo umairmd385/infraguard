@@ -1,0 +1,2579 @@
+{
+  "version": 1,
+  "basis": "static registered source definitions",
+  "verification": "NOT_RUN",
+  "counts": {
+    "cloudposture": 44,
+    "infra": 61,
+    "offline": 31
+  },
+  "total": 136,
+  "rules": [
+    {
+      "id": "aws-backup-plan-backup-enabled",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "backup-plan",
+      "required_evidence": "backup_enabled",
+      "title": "backup_enabled",
+      "description": "Checks the declared backup_enabled fact.",
+      "severity": "medium",
+      "remediation": "Configure backup coverage.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-config-recorder-recording",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "config-recorder",
+      "required_evidence": "recording",
+      "title": "recording",
+      "description": "Checks the declared recording fact.",
+      "severity": "medium",
+      "remediation": "Enable configuration recording.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-ec2-imdsv1-enabled",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "instance",
+      "title": "EC2 instance allows IMDSv1",
+      "description": "An instance accepts metadata requests without a session token.",
+      "severities": [
+        "critical",
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "ec2_instances.imdsv1_enabled, public_ip",
+      "applicability": "Instances that are not terminated",
+      "remediation": "Require IMDSv2 tokens.",
+      "reference": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html",
+      "limitations": "Critical when the instance has a public address.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "aws-ecr-repository-tag-immutable",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "ecr-repository",
+      "required_evidence": "tag_immutable",
+      "title": "tag_immutable",
+      "description": "Checks the declared tag_immutable fact.",
+      "severity": "medium",
+      "remediation": "Enable image tag immutability.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-ecs-task-privileged",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "ecs-task",
+      "required_evidence": "privileged",
+      "title": "privileged",
+      "description": "Checks the declared privileged fact.",
+      "severity": "high",
+      "remediation": "Disable privileged containers.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-eks-cluster-public-api-unrestricted",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "eks-cluster",
+      "required_evidence": "public_api_unrestricted",
+      "title": "public_api_unrestricted",
+      "description": "Checks the declared public_api_unrestricted fact.",
+      "severity": "high",
+      "remediation": "Restrict public cluster API access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-guardduty-enabled",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "guardduty",
+      "required_evidence": "enabled",
+      "title": "enabled",
+      "description": "Checks the declared enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable threat detection.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-kms-key-rotation-enabled",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "kms-key",
+      "required_evidence": "rotation_enabled",
+      "title": "rotation_enabled",
+      "description": "Checks the declared rotation_enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable supported key rotation.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-lambda-function-public-function-url",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "lambda-function",
+      "required_evidence": "public_function_url",
+      "title": "public_function_url",
+      "description": "Checks the declared public_function_url fact.",
+      "severity": "high",
+      "remediation": "Restrict function URL access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-log-group-retention-configured",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "log-group",
+      "required_evidence": "retention_configured",
+      "title": "retention_configured",
+      "description": "Checks the declared retention_configured fact.",
+      "severity": "medium",
+      "remediation": "Set an appropriate log retention period.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-rds-instance-public-access",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "rds-instance",
+      "required_evidence": "public_access",
+      "title": "public_access",
+      "description": "Checks the declared public_access fact.",
+      "severity": "high",
+      "remediation": "Disable public database access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-rds-instance-storage-encrypted",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "rds-instance",
+      "required_evidence": "storage_encrypted",
+      "title": "storage_encrypted",
+      "description": "Checks the declared storage_encrypted fact.",
+      "severity": "high",
+      "remediation": "Enable database storage encryption.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-secret-metadata-public-access",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "secret-metadata",
+      "required_evidence": "public_access",
+      "title": "public_access",
+      "description": "Checks the declared public_access fact.",
+      "severity": "high",
+      "remediation": "Restrict secret access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "aws-security-hub-enabled",
+      "version": "1",
+      "provider": "aws",
+      "resource_type": "security-hub",
+      "required_evidence": "enabled",
+      "title": "enabled",
+      "description": "Checks the declared enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable the required security service.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-aks-cluster-local-accounts-disabled",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "aks-cluster",
+      "required_evidence": "local_accounts_disabled",
+      "title": "local_accounts_disabled",
+      "description": "Checks the declared local_accounts_disabled fact.",
+      "severity": "medium",
+      "remediation": "Disable local cluster accounts.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-aks-cluster-private-api",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "aks-cluster",
+      "required_evidence": "private_api",
+      "title": "private_api",
+      "description": "Checks the declared private_api fact.",
+      "severity": "high",
+      "remediation": "Restrict API server access.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-defender-plan-protection-enabled",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "defender-plan",
+      "required_evidence": "protection_enabled",
+      "title": "protection_enabled",
+      "description": "Checks the declared protection_enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable the required protection plan.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-key-vault-public-network-access",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "key-vault",
+      "required_evidence": "public_network_access",
+      "title": "public_network_access",
+      "description": "Checks the declared public_network_access fact.",
+      "severity": "high",
+      "remediation": "Restrict public network access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-key-vault-purge-protection",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "key-vault",
+      "required_evidence": "purge_protection",
+      "title": "purge_protection",
+      "description": "Checks the declared purge_protection fact.",
+      "severity": "medium",
+      "remediation": "Enable purge protection.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-network-security-group-internet-admin-ingress",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "network-security-group",
+      "required_evidence": "internet_admin_ingress",
+      "title": "internet_admin_ingress",
+      "description": "Checks the declared internet_admin_ingress fact.",
+      "severity": "high",
+      "remediation": "Restrict administrative ingress.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-public-ip-unrestricted-ingress",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "public-ip",
+      "required_evidence": "unrestricted_ingress",
+      "title": "unrestricted_ingress",
+      "description": "Checks the declared unrestricted_ingress fact.",
+      "severity": "high",
+      "remediation": "Restrict inbound access to public addresses.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-role-assignment-owner-without-justification",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "role-assignment",
+      "required_evidence": "owner_without_justification",
+      "title": "owner_without_justification",
+      "description": "Checks the declared owner_without_justification fact.",
+      "severity": "high",
+      "remediation": "Review broad owner assignments.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-sql-server-auditing-enabled",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "sql-server",
+      "required_evidence": "auditing_enabled",
+      "title": "auditing_enabled",
+      "description": "Checks the declared auditing_enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable SQL auditing.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-sql-server-public-network-access",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "sql-server",
+      "required_evidence": "public_network_access",
+      "title": "public_network_access",
+      "description": "Checks the declared public_network_access fact.",
+      "severity": "high",
+      "remediation": "Restrict SQL network access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-storage-account-encryption-enabled",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "storage-account",
+      "required_evidence": "encryption_enabled",
+      "title": "encryption_enabled",
+      "description": "Checks the declared encryption_enabled fact.",
+      "severity": "high",
+      "remediation": "Enable storage encryption.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-storage-account-public-blob-access",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "storage-account",
+      "required_evidence": "public_blob_access",
+      "title": "public_blob_access",
+      "description": "Checks the declared public_blob_access fact.",
+      "severity": "high",
+      "remediation": "Disable anonymous blob access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-storage-account-secure-transport",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "storage-account",
+      "required_evidence": "secure_transport",
+      "title": "secure_transport",
+      "description": "Checks the declared secure_transport fact.",
+      "severity": "high",
+      "remediation": "Require secure transport.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-subscription-activity-logging",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "subscription",
+      "required_evidence": "activity_logging",
+      "title": "activity_logging",
+      "description": "Checks the declared activity_logging fact.",
+      "severity": "medium",
+      "remediation": "Configure activity log export.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-subscription-backup-configured",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "subscription",
+      "required_evidence": "backup_configured",
+      "title": "backup_configured",
+      "description": "Checks the declared backup_configured fact.",
+      "severity": "medium",
+      "remediation": "Configure and review backups.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "azure-virtual-machine-public-management-access",
+      "version": "1",
+      "provider": "azure",
+      "resource_type": "virtual-machine",
+      "required_evidence": "public_management_access",
+      "title": "public_management_access",
+      "description": "Checks the declared public_management_access fact.",
+      "severity": "high",
+      "remediation": "Remove public management access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "cloudtrail-not-multiregion",
+      "check_id": "aws.cloudtrail",
+      "provider": "aws",
+      "resource_type": "account",
+      "title": "No multi-region CloudTrail is logging",
+      "description": "No trail that was read is both multi-region and logging.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "cloud_trails.multi_region, is_logging",
+      "applicability": "Every AWS account",
+      "remediation": "Configure a logging multi-region trail.",
+      "reference": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html",
+      "limitations": "Event selectors are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "cloudtrail-validation-disabled",
+      "check_id": "aws.cloudtrail",
+      "provider": "aws",
+      "resource_type": "trail",
+      "title": "CloudTrail log validation is disabled",
+      "description": "A trail does not sign its log files.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "cloud_trails.log_file_validation",
+      "applicability": "Trails",
+      "remediation": "Enable log file validation.",
+      "reference": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html",
+      "limitations": "Delivery and retention are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "dependency-known-vulnerability",
+      "version": "1",
+      "provider": "dependencies",
+      "resource_type": "source",
+      "title": "Package matches an offline advisory",
+      "severity": "high",
+      "required_evidence": "package URL, version and pinned advisory range",
+      "remediation": "Review the advisory and upgrade to a fixed version.",
+      "reference": "https://osv.dev/",
+      "limitations": "A version match does not establish exploitability or reachability.",
+      "applicability": "Selected local files",
+      "check_id": "offline.dependencies",
+      "origin": "offline"
+    },
+    {
+      "id": "docker-icc-enabled",
+      "check_id": "host.docker",
+      "provider": "host",
+      "resource_type": "daemon",
+      "title": "Containers can talk to each other freely",
+      "description": "Inter-container communication is enabled.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "docker_daemon.icc_enabled",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Disable icc on the default bridge.",
+      "reference": "https://docs.docker.com/engine/security/",
+      "limitations": "User-defined networks are not judged.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "docker-no-new-privs-missing",
+      "check_id": "host.docker",
+      "provider": "host",
+      "resource_type": "daemon",
+      "title": "Containers may gain new privileges",
+      "description": "no-new-privileges is not the default.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "docker_daemon.no_new_privileges",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Set no-new-privileges in daemon.json.",
+      "reference": "https://docs.docker.com/engine/security/",
+      "limitations": "Per-container options are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "docker-socket-mounted",
+      "check_id": "host.docker",
+      "provider": "host",
+      "resource_type": "container",
+      "title": "Container is privileged or mounts docker.sock",
+      "description": "A container has root-equivalent control of the host.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "containers.privileged, docker_socket_mounted",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Remove the mount and privileged mode.",
+      "reference": "https://docs.docker.com/engine/security/protect-access/",
+      "limitations": "The snapshot lists only what was read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "docker-unencrypted-tcp",
+      "check_id": "host.docker",
+      "provider": "host",
+      "resource_type": "daemon",
+      "title": "Docker listens on unencrypted TCP",
+      "description": "The daemon accepts unauthenticated TCP.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "docker_daemon.unencrypted_tcp",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Disable the TCP listener or require mutual TLS.",
+      "reference": "https://docs.docker.com/engine/security/protect-access/",
+      "limitations": "Network reachability is not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "gcp-cloud-sql-backups-enabled",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "cloud-sql",
+      "required_evidence": "backups_enabled",
+      "title": "backups_enabled",
+      "description": "Checks the declared backups_enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable automated backups.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-cloud-sql-public-ip",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "cloud-sql",
+      "required_evidence": "public_ip",
+      "title": "public_ip",
+      "description": "Checks the declared public_ip fact.",
+      "severity": "high",
+      "remediation": "Restrict public SQL access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-compute-instance-public-management-access",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "compute-instance",
+      "required_evidence": "public_management_access",
+      "title": "public_management_access",
+      "description": "Checks the declared public_management_access fact.",
+      "severity": "high",
+      "remediation": "Restrict management access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-compute-instance-secure-boot",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "compute-instance",
+      "required_evidence": "secure_boot",
+      "title": "secure_boot",
+      "description": "Checks the declared secure_boot fact.",
+      "severity": "medium",
+      "remediation": "Enable secure boot where supported.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-firewall-rule-internet-admin-ingress",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "firewall-rule",
+      "required_evidence": "internet_admin_ingress",
+      "title": "internet_admin_ingress",
+      "description": "Checks the declared internet_admin_ingress fact.",
+      "severity": "high",
+      "remediation": "Restrict administrative ingress.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-gke-cluster-legacy-authorization",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "gke-cluster",
+      "required_evidence": "legacy_authorization",
+      "title": "legacy_authorization",
+      "description": "Checks the declared legacy_authorization fact.",
+      "severity": "high",
+      "remediation": "Disable legacy authorization.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-gke-cluster-private-nodes",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "gke-cluster",
+      "required_evidence": "private_nodes",
+      "title": "private_nodes",
+      "description": "Checks the declared private_nodes fact.",
+      "severity": "medium",
+      "remediation": "Review private node configuration.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-iam-binding-public-principal",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "iam-binding",
+      "required_evidence": "public_principal",
+      "title": "public_principal",
+      "description": "Checks the declared public_principal fact.",
+      "severity": "high",
+      "remediation": "Remove unintended public principals.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-kms-key-rotation-configured",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "kms-key",
+      "required_evidence": "rotation_configured",
+      "title": "rotation_configured",
+      "description": "Checks the declared rotation_configured fact.",
+      "severity": "medium",
+      "remediation": "Configure key rotation.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-project-audit-logging",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "project",
+      "required_evidence": "audit_logging",
+      "title": "audit_logging",
+      "description": "Checks the declared audit_logging fact.",
+      "severity": "medium",
+      "remediation": "Configure required audit logging.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-secret-metadata-public-access",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "secret-metadata",
+      "required_evidence": "public_access",
+      "title": "public_access",
+      "description": "Checks the declared public_access fact.",
+      "severity": "high",
+      "remediation": "Restrict secret access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-security-command-center-enabled",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "security-command-center",
+      "required_evidence": "enabled",
+      "title": "enabled",
+      "description": "Checks the declared enabled fact.",
+      "severity": "medium",
+      "remediation": "Enable the required security service.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-service-account-user-managed-keys",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "service-account",
+      "required_evidence": "user_managed_keys",
+      "title": "user_managed_keys",
+      "description": "Checks the declared user_managed_keys fact.",
+      "severity": "medium",
+      "remediation": "Prefer short-lived workload identity.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-storage-bucket-public-access",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "storage-bucket",
+      "required_evidence": "public_access",
+      "title": "public_access",
+      "description": "Checks the declared public_access fact.",
+      "severity": "high",
+      "remediation": "Remove public bucket access.",
+      "expected": false,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "gcp-storage-bucket-uniform-access",
+      "version": "1",
+      "provider": "gcp",
+      "resource_type": "storage-bucket",
+      "required_evidence": "uniform_access",
+      "title": "uniform_access",
+      "description": "Checks the declared uniform_access fact.",
+      "severity": "medium",
+      "remediation": "Enable uniform bucket-level access.",
+      "expected": true,
+      "applicability": "Normalized offline cloud snapshots",
+      "limitations": "Declared configuration only; missing facts are unknown.",
+      "origin": "cloudposture"
+    },
+    {
+      "id": "host-insecure-sysctl",
+      "check_id": "host.sysctl",
+      "provider": "host",
+      "resource_type": "kernel",
+      "title": "Insecure kernel setting",
+      "description": "A kernel setting weakens local hardening.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "sysctl.kptr_restrict, suid_dumpable",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Set the hardened value.",
+      "reference": "https://docs.kernel.org/admin-guide/sysctl/index.html",
+      "limitations": "Only these two settings are read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "host-ssh-password-auth",
+      "check_id": "host.ssh",
+      "provider": "host",
+      "resource_type": "sshd",
+      "title": "SSH allows password login",
+      "description": "sshd accepts passwords.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "ssh.password_authentication",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Use keys and disable passwords.",
+      "reference": "https://man.openbsd.org/sshd_config",
+      "limitations": "Match blocks may differ.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "host-ssh-root-login",
+      "check_id": "host.ssh",
+      "provider": "host",
+      "resource_type": "sshd",
+      "title": "SSH allows root login",
+      "description": "sshd permits direct root login.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "ssh.permit_root_login",
+      "applicability": "Hosts whose section was read",
+      "remediation": "Set PermitRootLogin no.",
+      "reference": "https://man.openbsd.org/sshd_config",
+      "limitations": "Match blocks may differ.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "iac-arm-https",
+      "version": "1",
+      "provider": "arm",
+      "resource_type": "source",
+      "title": "Storage does not require HTTPS",
+      "severity": "high",
+      "required_evidence": "Microsoft.Storage/storageAccounts.properties.supportsHttpsTrafficOnly",
+      "remediation": "Require HTTPS.",
+      "reference": "https://learn.microsoft.com/azure/templates/microsoft.storage/storageaccounts",
+      "limitations": "Expressions are unknown.",
+      "applicability": "Selected local files",
+      "check_id": "offline.arm",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-arm-public-storage",
+      "version": "1",
+      "provider": "arm",
+      "resource_type": "source",
+      "title": "Storage permits public blobs",
+      "severity": "high",
+      "required_evidence": "Microsoft.Storage/storageAccounts.properties.allowBlobPublicAccess",
+      "remediation": "Disable public blob access.",
+      "reference": "https://learn.microsoft.com/azure/templates/microsoft.storage/storageaccounts",
+      "limitations": "Expressions are unknown.",
+      "applicability": "Selected local files",
+      "check_id": "offline.arm",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-cfn-public-db",
+      "version": "1",
+      "provider": "cloudformation",
+      "resource_type": "source",
+      "title": "Database declares public access",
+      "severity": "high",
+      "required_evidence": "AWS::RDS::DBInstance.PubliclyAccessible",
+      "remediation": "Disable public access.",
+      "reference": "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-rds-dbinstance.html",
+      "limitations": "Intrinsic functions are unknown.",
+      "applicability": "Selected local files",
+      "check_id": "offline.cloudformation",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-cfn-public-s3",
+      "version": "1",
+      "provider": "cloudformation",
+      "resource_type": "source",
+      "title": "Bucket declares public ACL",
+      "severity": "high",
+      "required_evidence": "AWS::S3::Bucket.AccessControl",
+      "remediation": "Remove public ACLs.",
+      "reference": "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-s3-bucket.html",
+      "limitations": "Bucket policies are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.cloudformation",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-compose-docker-socket",
+      "version": "1",
+      "provider": "compose",
+      "resource_type": "source",
+      "title": "Service mounts Docker socket",
+      "severity": "high",
+      "required_evidence": "services.*.volumes",
+      "remediation": "Remove the Docker socket mount.",
+      "reference": "https://docs.docker.com/compose/compose-file/",
+      "limitations": "Short and long volume syntax are supported.",
+      "applicability": "Selected local files",
+      "check_id": "offline.compose",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-compose-host-network",
+      "version": "1",
+      "provider": "compose",
+      "resource_type": "source",
+      "title": "Service uses host networking",
+      "severity": "high",
+      "required_evidence": "services.*.network_mode",
+      "remediation": "Use an isolated network.",
+      "reference": "https://docs.docker.com/compose/compose-file/",
+      "limitations": "Declared configuration only.",
+      "applicability": "Selected local files",
+      "check_id": "offline.compose",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-compose-privileged",
+      "version": "1",
+      "provider": "compose",
+      "resource_type": "source",
+      "title": "Privileged service",
+      "severity": "high",
+      "required_evidence": "services.*.privileged",
+      "remediation": "Disable privileged mode.",
+      "reference": "https://docs.docker.com/compose/compose-file/",
+      "limitations": "Declared configuration only.",
+      "applicability": "Selected local files",
+      "check_id": "offline.compose",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-compose-public-port",
+      "version": "1",
+      "provider": "compose",
+      "resource_type": "source",
+      "title": "Service publishes a wildcard port",
+      "severity": "medium",
+      "required_evidence": "services.*.ports",
+      "remediation": "Bind to a specific interface where possible.",
+      "reference": "https://docs.docker.com/compose/compose-file/",
+      "limitations": "Host firewall and reachability are not assessed.",
+      "applicability": "Selected local files",
+      "check_id": "offline.compose",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-docker-mutable",
+      "version": "1",
+      "provider": "dockerfile",
+      "resource_type": "source",
+      "title": "Base image has no digest pin",
+      "severity": "medium",
+      "required_evidence": "FROM",
+      "remediation": "Pin the base image by digest.",
+      "reference": "https://docs.docker.com/build/building/best-practices/",
+      "limitations": "Local build stages are excluded.",
+      "applicability": "Selected local files",
+      "check_id": "offline.dockerfile",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-docker-root",
+      "version": "1",
+      "provider": "dockerfile",
+      "resource_type": "source",
+      "title": "Dockerfile explicitly selects root",
+      "severity": "high",
+      "required_evidence": "USER",
+      "remediation": "Select a dedicated non-root user.",
+      "reference": "https://docs.docker.com/build/building/best-practices/",
+      "limitations": "Inherited image users are unknown.",
+      "applicability": "Selected local files",
+      "check_id": "offline.dockerfile",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-k8s-capabilities",
+      "version": "1",
+      "provider": "kubernetes",
+      "resource_type": "source",
+      "title": "Container adds a dangerous capability",
+      "severity": "high",
+      "required_evidence": "capabilities.add",
+      "remediation": "Drop unnecessary Linux capabilities.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+      "limitations": "Only explicitly added capabilities are assessed.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kubernetes",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-k8s-host",
+      "version": "1",
+      "provider": "kubernetes",
+      "resource_type": "source",
+      "title": "Workload uses a host namespace or host path",
+      "severity": "high",
+      "required_evidence": "host namespace or hostPath",
+      "remediation": "Remove host access or constrain it to a reviewed exception.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+      "limitations": "Only declared configuration is assessed.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kubernetes",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-k8s-limits",
+      "version": "1",
+      "provider": "kubernetes",
+      "resource_type": "source",
+      "title": "Container lacks CPU or memory limits",
+      "severity": "medium",
+      "required_evidence": "resources.limits",
+      "remediation": "Set appropriate CPU and memory limits.",
+      "reference": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
+      "limitations": "Namespace LimitRanges are not read.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kubernetes",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-k8s-privileged",
+      "version": "1",
+      "provider": "kubernetes",
+      "resource_type": "source",
+      "title": "Privileged container",
+      "severity": "high",
+      "required_evidence": "securityContext.privileged",
+      "remediation": "Disable privileged mode.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+      "limitations": "Admission defaults are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kubernetes",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-k8s-root",
+      "version": "1",
+      "provider": "kubernetes",
+      "resource_type": "source",
+      "title": "Container explicitly runs as root",
+      "severity": "high",
+      "required_evidence": "runAsUser",
+      "remediation": "Set a nonzero runAsUser and require runAsNonRoot.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+      "limitations": "Image user is not inspected.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kubernetes",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-kustomize-remote",
+      "version": "1",
+      "provider": "kustomize",
+      "resource_type": "source",
+      "title": "Remote resource reference",
+      "severity": "medium",
+      "required_evidence": "resources",
+      "remediation": "Vendor and review remote resources before assessment.",
+      "reference": "https://kubectl.docs.kubernetes.io/references/kustomize/",
+      "limitations": "Remote resources are never fetched.",
+      "applicability": "Selected local files",
+      "check_id": "offline.kustomize",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-oci-root",
+      "version": "1",
+      "provider": "oci",
+      "resource_type": "source",
+      "title": "Image explicitly selects root",
+      "severity": "high",
+      "required_evidence": "config.User",
+      "remediation": "Select a dedicated non-root image user.",
+      "reference": "https://github.com/opencontainers/image-spec",
+      "limitations": "Image filesystem and runtime overrides are not assessed.",
+      "applicability": "Selected local files",
+      "check_id": "offline.oci",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-db-encryption",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "Database encryption disabled",
+      "severity": "high",
+      "required_evidence": "literal storage_encrypted",
+      "remediation": "Enable storage encryption.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-db-public",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "Public database configuration",
+      "severity": "high",
+      "required_evidence": "literal publicly_accessible",
+      "remediation": "Disable public access where possible.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-imdsv1",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "EC2 metadata tokens optional",
+      "severity": "high",
+      "required_evidence": "literal http_tokens",
+      "remediation": "Require metadata session tokens.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-ingress-world",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "Internet-wide security group ingress",
+      "severity": "high",
+      "required_evidence": "literal ingress CIDR",
+      "remediation": "Restrict ingress to required sources.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-s3-public-acl",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "Public S3 ACL",
+      "severity": "high",
+      "required_evidence": "literal bucket ACL",
+      "remediation": "Remove public ACLs.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iac-tf-s3-public-block",
+      "version": "1",
+      "provider": "terraform",
+      "resource_type": "source",
+      "title": "Disabled S3 public block setting",
+      "severity": "high",
+      "required_evidence": "literal public access block flag",
+      "remediation": "Enable all four block settings.",
+      "reference": "https://docs.aws.amazon.com/security/",
+      "limitations": "Literal configuration only; expressions and deployed state are not evaluated.",
+      "applicability": "Selected local files",
+      "check_id": "offline.terraform",
+      "origin": "offline"
+    },
+    {
+      "id": "iam-admin-role",
+      "check_id": "aws.iam",
+      "provider": "aws",
+      "resource_type": "role",
+      "title": "Role has administrator access",
+      "description": "A role has administrator access; listed so that it can be linked to what assumes it.",
+      "severities": [
+        "info"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "iam_admin_roles",
+      "applicability": "Roles other than service-linked and Identity Center roles",
+      "remediation": "Confirm every trusted principal needs it.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+      "limitations": "Administrator roles are normally intended.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "iam-escalation-path",
+      "check_id": "aws.iam",
+      "provider": "aws",
+      "resource_type": "principal",
+      "title": "Principal can escalate privileges",
+      "description": "A principal holds an unconditioned permission that leads to more permissions.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "iam_escalation_paths",
+      "applicability": "IAM users and roles that are not already administrators",
+      "remediation": "Constrain the action by resource and condition.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+      "limitations": "Deny statements, SCPs and permission boundaries are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "iam-wildcard-admin",
+      "check_id": "aws.iam",
+      "provider": "aws",
+      "resource_type": "user",
+      "title": "User has wildcard administrator access",
+      "description": "A user is allowed every action on every resource.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "iam_users.wildcard_admin",
+      "applicability": "IAM users",
+      "remediation": "Replace wildcard policies with scoped ones.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+      "limitations": "Deny statements, SCPs and permission boundaries are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-admin-ui-unknown-scheme",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "route",
+      "title": "Admin UI may be routed externally",
+      "description": "An ingress does not declare whether its load balancer is internet-facing.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "ingresses.annotations, class",
+      "applicability": "Collected routes and services",
+      "remediation": "Declare the scheme explicitly.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/ingress/",
+      "limitations": "IngressClassParams is not collected.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-cluster-admin-binding",
+      "check_id": "k8s.rbac",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Subject is bound to cluster-admin",
+      "description": "A subject is bound to cluster-admin.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings",
+      "applicability": "Bindings of non-system subjects",
+      "remediation": "Bind a narrower role.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Built-in system subjects are excluded.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-default-allow-namespace",
+      "check_id": "k8s.network",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "Namespace has no NetworkPolicy",
+      "description": "A namespace has no NetworkPolicy.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "network_policies.policy_count",
+      "applicability": "Collected namespaces",
+      "remediation": "Apply a default-deny policy.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "limitations": "Mesh or cloud network rules are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-escalation-path",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "subject",
+      "title": "Subject can reach control of the cluster",
+      "description": "A chain of permissions and ServiceAccounts leads to control of the cluster.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers, workloads, service_accounts",
+      "applicability": "Subjects that do not already control the cluster",
+      "remediation": "Break a step of the chain.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Admission policies and cloud roles are not judged.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-exposed-admin-ui",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "route",
+      "title": "Admin UI is routed externally",
+      "description": "An administration console has an external route.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "services, ingresses, gateways, http_routes",
+      "applicability": "Collected routes and services",
+      "remediation": "Remove the route or require an authenticating proxy.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/ingress/",
+      "limitations": "Reachability and authentication are not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-exposed-ai-service",
+      "version": "1",
+      "title": "Workload declares an AI service port",
+      "description": "A workload declares a commonly used AI service port.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "high"
+      ],
+      "required_evidence": "exposed_ai_port",
+      "applicability": "Observed workload",
+      "remediation": "Review service exposure and require authentication.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/services-networking/service/"
+      ],
+      "limitations": "A declared port does not establish a listening service or reachability.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Fail",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-host-namespace-shared",
+      "version": "1",
+      "title": "Workload shares host namespaces",
+      "description": "A workload shares host namespaces.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "high"
+      ],
+      "required_evidence": "host_namespace",
+      "applicability": "Observed workload",
+      "remediation": "Disable host network, PID and IPC namespaces.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      ],
+      "limitations": "The snapshot combines the three host namespace settings.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Fail",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-hostpath-mount",
+      "version": "1",
+      "title": "Workload mounts node hostPath volumes",
+      "description": "A workload mounts a host path.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "high"
+      ],
+      "required_evidence": "host_path_mounts",
+      "applicability": "Observed workload",
+      "remediation": "Remove hostPath mounts where possible.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      ],
+      "limitations": "Mount contents and write permissions are not established.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Fail",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-internal-admin",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "service",
+      "title": "Admin tool or data store is offered inside the cluster",
+      "description": "An administration tool or data store is reachable by any pod.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "services.images, ports",
+      "applicability": "Collected routes and services",
+      "remediation": "Require strong authentication and restrict by NetworkPolicy.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "limitations": "Authentication is not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-irsa-role",
+      "check_id": "k8s.identity",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "title": "Workload is annotated with an IAM role",
+      "description": "A workload uses a ServiceAccount annotated with an IAM role.",
+      "severities": [
+        "info"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "service_accounts.role_arn, workloads.service_account_names",
+      "applicability": "Workloads of annotated ServiceAccounts",
+      "remediation": "Confirm the role trust and permissions are intended.",
+      "reference": "https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html",
+      "limitations": "The trust policy is not read by this rule; EKS Pod Identity is not collected.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-namespace-egress-open",
+      "check_id": "k8s.network",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "Namespace does not deny outbound traffic by default",
+      "description": "Its policies leave pods able to reach anything.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "network_policies.default_deny_egress",
+      "applicability": "Collected namespaces",
+      "remediation": "Add a default-deny egress policy.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "limitations": "Policy enforcement is not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-namespace-ingress-open",
+      "check_id": "k8s.network",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "Namespace does not deny inbound traffic by default",
+      "description": "Its policies leave pods reachable from any pod.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "network_policies.default_deny_ingress",
+      "applicability": "Collected namespaces",
+      "remediation": "Add a default-deny ingress policy.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "limitations": "Policy enforcement is not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-netpol-enforcement-unverified",
+      "check_id": "k8s.network",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "NetworkPolicy enforcement is not verified",
+      "description": "Policies exist, but a snapshot cannot show the plugin enforces them.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "network_policies",
+      "applicability": "Collected namespaces",
+      "remediation": "Test that a blocked connection fails.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "limitations": "Raised once whenever any policy exists.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-open-loadbalancer",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "service",
+      "title": "LoadBalancer is open to the internet",
+      "description": "A LoadBalancer service admits 0.0.0.0/0.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "services.type, source_ranges, annotations",
+      "applicability": "Collected routes and services",
+      "remediation": "Restrict source ranges or make it internal.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/service/",
+      "limitations": "Cloud firewalls are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-plain-http-gateway",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "gateway",
+      "title": "Gateway serves plain HTTP",
+      "description": "A gateway listener serves HTTP without a redirecting route.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "gateways.listeners, http_routes",
+      "applicability": "Collected routes and services",
+      "remediation": "Serve HTTPS only or redirect.",
+      "reference": "https://gateway-api.sigs.k8s.io/",
+      "limitations": "Implementation-specific policies are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-plain-http-ingress",
+      "check_id": "k8s.exposure",
+      "provider": "kubernetes",
+      "resource_type": "ingress",
+      "title": "Ingress serves plain HTTP",
+      "description": "An ingress serves HTTP without redirecting.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "ingresses.tls, annotations",
+      "applicability": "Collected routes and services",
+      "remediation": "Serve HTTPS only or redirect.",
+      "reference": "https://kubernetes.io/docs/concepts/services-networking/ingress/",
+      "limitations": "Controller defaults outside the annotations are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-admission",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can change admission control",
+      "description": "Binding can change admission control, which leads to further permissions.",
+      "severities": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-approve-certs",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can approve certificates",
+      "description": "Binding can approve certificates, which leads to further permissions.",
+      "severities": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-exec",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can exec into pods",
+      "description": "Binding can exec into pods, which leads to further permissions.",
+      "severities": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-grant",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can grant itself roles",
+      "description": "Binding can grant itself roles, which leads to further permissions.",
+      "severities": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-impersonate",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can impersonate",
+      "description": "Binding can impersonate, which leads to further permissions.",
+      "severities": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-kubelet",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can reach the kubelet",
+      "description": "Binding can reach the kubelet, which leads to further permissions.",
+      "severities": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-mint-tokens",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can mint ServiceAccount tokens",
+      "description": "Binding can mint ServiceAccount tokens, which leads to further permissions.",
+      "severities": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-power-run-workloads",
+      "check_id": "k8s.escalation",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding can run workloads",
+      "description": "Binding can run workloads, which leads to further permissions.",
+      "severities": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings.powers",
+      "applicability": "Bindings recorded with their powers",
+      "remediation": "Remove the permission, or name the objects it needs.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Severity falls for namespaced or resourceNames-limited grants.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-privileged-pod",
+      "version": "1",
+      "title": "Privileged workload",
+      "description": "A container is privileged.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "critical"
+      ],
+      "required_evidence": "privileged",
+      "applicability": "Observed workload",
+      "remediation": "Disable privileged mode and drop unnecessary capabilities.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      ],
+      "limitations": "Snapshot reflects collected workloads only.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Fail",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-psa-missing",
+      "check_id": "k8s.admission",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "Namespace has no Pod Security enforcement",
+      "description": "A namespace has no enforce label.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "namespaces.pod_security_enforce",
+      "applicability": "Non-system namespaces",
+      "remediation": "Enforce the baseline or restricted level.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-admission/",
+      "limitations": "Cluster-wide admission defaults and policy engines are not visible.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-psa-privileged",
+      "check_id": "k8s.admission",
+      "provider": "kubernetes",
+      "resource_type": "namespace",
+      "title": "Namespace enforces only the privileged level",
+      "description": "A namespace enforces only the privileged level.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "namespaces.pod_security_enforce",
+      "applicability": "Non-system namespaces",
+      "remediation": "Enforce the baseline or restricted level.",
+      "reference": "https://kubernetes.io/docs/concepts/security/pod-security-admission/",
+      "limitations": "Cluster-wide admission defaults and policy engines are not visible.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-rbac-secrets-access",
+      "check_id": "k8s.rbac",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding grants access to Secrets",
+      "description": "A bound role can read Secrets.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings",
+      "applicability": "Bindings of non-system subjects",
+      "remediation": "Remove get, list and watch on secrets.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Which Secrets exist is not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-rbac-wildcard",
+      "check_id": "k8s.rbac",
+      "provider": "kubernetes",
+      "resource_type": "rbac_binding",
+      "title": "Binding grants wildcard rules",
+      "description": "A bound role allows every verb or resource.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "rbac_bindings",
+      "applicability": "Bindings of non-system subjects",
+      "remediation": "Name the verbs and resources needed.",
+      "reference": "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+      "limitations": "Which wildcard applies is in the role.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-root-container",
+      "version": "1",
+      "title": "Workload may run as root",
+      "description": "A workload may run as root.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "medium"
+      ],
+      "required_evidence": "run_as_non_root",
+      "applicability": "Observed workload",
+      "remediation": "Enforce runAsNonRoot and a non-zero runAsUser.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      ],
+      "limitations": "A false value does not prove the image runs as root.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": false,
+      "finding_state": "Warning",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-sa-token-mounted",
+      "version": "1",
+      "title": "Workload mounts a ServiceAccount token",
+      "description": "A workload enables token automount.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "medium"
+      ],
+      "required_evidence": "automount_sa_token",
+      "applicability": "Observed workload",
+      "remediation": "Disable automount where API access is unnecessary.",
+      "references": [
+        "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"
+      ],
+      "limitations": "Projected tokens and effective service account defaults may be unobserved.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Warning",
+      "origin": "infra"
+    },
+    {
+      "id": "k8s-writable-rootfs",
+      "version": "1",
+      "title": "Workload has a writable root filesystem",
+      "description": "A workload allows writes to its root filesystem.",
+      "provider": "kubernetes",
+      "resource_type": "workload",
+      "severities": [
+        "low"
+      ],
+      "required_evidence": "writable_rootfs",
+      "applicability": "Observed workload",
+      "remediation": "Enable readOnlyRootFilesystem and use explicit writable mounts.",
+      "references": [
+        "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+      ],
+      "limitations": "Runtime filesystem behavior is not tested.",
+      "check_id": "k8s.workloads",
+      "unsafe_value": true,
+      "finding_state": "Warning",
+      "origin": "infra"
+    },
+    {
+      "id": "root-access-keys-present",
+      "check_id": "aws.iam",
+      "provider": "aws",
+      "resource_type": "account",
+      "title": "Root user has access keys",
+      "description": "The account summary reports access keys on the root user.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "root_access_keys_active",
+      "applicability": "Every AWS account",
+      "remediation": "Delete root access keys and use roles.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html",
+      "limitations": "Key age and last use are not read.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "root-mfa-disabled",
+      "check_id": "aws.iam",
+      "provider": "aws",
+      "resource_type": "account",
+      "title": "Root user has no MFA",
+      "description": "The account summary reports no MFA on the root user.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "root_mfa_enabled",
+      "applicability": "Every AWS account",
+      "remediation": "Enable MFA on the root user and avoid routine root use.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html",
+      "limitations": "Says nothing about MFA of other principals.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-account-public-block-incomplete",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "account",
+      "title": "Account public access block is incomplete",
+      "description": "The account does not enable all four public access block settings.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_account_public_access_block",
+      "applicability": "Accounts whose settings were read",
+      "remediation": "Enable the four account public access block settings.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html",
+      "limitations": "Bucket settings may provide additional protection.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-encryption-config-missing",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Explicit encryption configuration is missing",
+      "description": "S3 may apply default encryption without an explicit bucket configuration.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_buckets.encryption_configured",
+      "applicability": "Buckets with the setting read",
+      "remediation": "Configure the required default encryption.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html",
+      "limitations": "Configuration only. Effective access and organizational controls are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-logging-disabled",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket access logging is disabled",
+      "description": "Server access logs are unavailable.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_buckets.logging_enabled",
+      "applicability": "Buckets with the setting read",
+      "remediation": "Configure logging or verify equivalent monitoring.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html",
+      "limitations": "Configuration only. Effective access and organizational controls are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-owner-enforcement-disabled",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket ACLs are enabled",
+      "description": "Object ownership can depend on ACLs.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_buckets.bucket_owner_enforced",
+      "applicability": "Buckets with the setting read",
+      "remediation": "Review compatibility and enable bucket owner enforced ownership.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html",
+      "limitations": "Configuration only. Effective access and organizational controls are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-public-access-block-missing",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket lacks Public Access Block",
+      "description": "The bucket does not enable all four public access block settings.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "s3_buckets.public_access_block",
+      "applicability": "Buckets whose settings were read",
+      "remediation": "Enable all four Public Access Block settings.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html",
+      "limitations": "Does not show that any object is public.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-public-acl-grant",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket ACL grants public access",
+      "description": "A global group has an ACL grant.",
+      "severities": [
+        "high"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_buckets.acl_public_grants",
+      "applicability": "Buckets with the setting read",
+      "remediation": "Remove public ACL grants and review public access settings.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html",
+      "limitations": "Configuration only. Effective access and organizational controls are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-public-policy",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket policy allows public access",
+      "description": "S3 reports the bucket policy as public.",
+      "severities": [
+        "critical"
+      ],
+      "states": [
+        "Fail"
+      ],
+      "required_evidence": "s3_buckets.public_policy",
+      "applicability": "Buckets whose policy status was read",
+      "remediation": "Restrict the policy principals.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html",
+      "limitations": "ACL grants are not judged by this rule.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "s3-versioning-disabled",
+      "check_id": "aws.s3",
+      "provider": "aws",
+      "resource_type": "bucket",
+      "title": "Bucket versioning is disabled",
+      "description": "Object recovery may be limited.",
+      "severities": [
+        "medium"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "s3_buckets.versioning_enabled",
+      "applicability": "Buckets with the setting read",
+      "remediation": "Enable versioning where required.",
+      "reference": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html",
+      "limitations": "Configuration only. Effective access and organizational controls are not evaluated.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "secret-assignment",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "Possible hardcoded credential",
+      "severity": "medium",
+      "required_evidence": "credential assignment",
+      "remediation": "Move the value to a secret manager and rotate it if exposed.",
+      "reference": "https://owasp.org/www-project-secrets-management-cheat-sheet/",
+      "limitations": "Heuristic matching can produce false positives.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-aws-key-id",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "AWS access key identifier",
+      "severity": "low",
+      "required_evidence": "access key identifier",
+      "remediation": "Check whether the identifier is intentional and rotate associated credentials if exposed.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+      "limitations": "An identifier alone is not a secret access key.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-aws-secret",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "Possible AWS secret access key",
+      "severity": "high",
+      "required_evidence": "contextual secret_access_key assignment and entropy",
+      "remediation": "Rotate the associated key and remove the value.",
+      "reference": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+      "limitations": "No credential validation is performed.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-github-token",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "GitHub token shape",
+      "severity": "high",
+      "required_evidence": "token format",
+      "remediation": "Revoke the token and remove it from the source.",
+      "reference": "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure",
+      "limitations": "Token validity is not checked.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-gitlab-token",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "GitLab token shape",
+      "severity": "high",
+      "required_evidence": "token format",
+      "remediation": "Revoke the token and remove it from source.",
+      "reference": "https://docs.gitlab.com/security/tokens/",
+      "limitations": "Token validity is not checked.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-private-key",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "Private key marker",
+      "severity": "critical",
+      "required_evidence": "private key marker",
+      "remediation": "Remove the key and rotate it if exposed.",
+      "reference": "https://owasp.org/www-community/controls/Password_Plaintext_Storage",
+      "limitations": "A marker alone does not establish a usable key.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "secret-slack-token",
+      "version": "1",
+      "provider": "secrets",
+      "resource_type": "source",
+      "title": "Slack token shape",
+      "severity": "high",
+      "required_evidence": "token format",
+      "remediation": "Revoke the token and remove it from source.",
+      "reference": "https://api.slack.com/authentication/token-types",
+      "limitations": "Token validity is not checked.",
+      "applicability": "Selected local files",
+      "check_id": "offline.secrets",
+      "origin": "offline"
+    },
+    {
+      "id": "vpc-default-open",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "Default security group is open to the internet",
+      "description": "A group of the default VPC admits the internet.",
+      "severities": [
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "security_groups.default_vpc, ingress_world",
+      "applicability": "Groups of default VPCs",
+      "remediation": "Retire default VPC ingress and use custom subnets.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "Workload placement is not judged.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "vpc-open-admin-port",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "Admin port is open to the internet",
+      "description": "An administration or database port is open to the internet.",
+      "severities": [
+        "high",
+        "low"
+      ],
+      "states": [
+        "Fail",
+        "Warning"
+      ],
+      "required_evidence": "security_groups.ports, port_ranges, interfaces",
+      "applicability": "Groups with an internet source",
+      "remediation": "Restrict sources to trusted ranges or use a session manager.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "A listening service is not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "vpc-open-ai-port",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "AI or vector port is open to the internet",
+      "description": "A common model, notebook or vector service port is open to the internet.",
+      "severities": [
+        "high",
+        "low"
+      ],
+      "states": [
+        "Fail",
+        "Warning"
+      ],
+      "required_evidence": "security_groups.ports, port_ranges, interfaces",
+      "applicability": "Groups with an internet source",
+      "remediation": "Keep these services private behind authenticated gateways.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "The port number does not prove the service.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "vpc-open-all-ports",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "Every port is open to the internet",
+      "description": "A security group admits the internet on every port.",
+      "severities": [
+        "critical",
+        "low"
+      ],
+      "states": [
+        "Fail",
+        "Warning"
+      ],
+      "required_evidence": "security_groups.all_ports, interfaces",
+      "applicability": "Groups with an internet source",
+      "remediation": "Allow only the ports and sources required.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "Reachability is not verified. Unattached groups are rated low.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "vpc-open-data-port",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "Data store port is open to the internet",
+      "description": "A database, cache or broker port is open to the internet.",
+      "severities": [
+        "high",
+        "low"
+      ],
+      "states": [
+        "Fail",
+        "Warning"
+      ],
+      "required_evidence": "security_groups.ports, port_ranges, interfaces",
+      "applicability": "Groups with an internet source",
+      "remediation": "Allow data ports only from application security groups.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "A listening service is not verified.",
+      "version": "1",
+      "origin": "infra"
+    },
+    {
+      "id": "vpc-open-port",
+      "check_id": "aws.vpc",
+      "provider": "aws",
+      "resource_type": "security_group",
+      "title": "Other ports are open to the internet",
+      "description": "Ports other than the sensitive ones, 80 and 443 are open to the internet.",
+      "severities": [
+        "medium",
+        "low"
+      ],
+      "states": [
+        "Warning"
+      ],
+      "required_evidence": "security_groups.ports, port_ranges, interfaces",
+      "applicability": "Groups with an internet source",
+      "remediation": "Confirm the internet needs this access.",
+      "reference": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+      "limitations": "The access may be intended.",
+      "version": "1",
+      "origin": "infra"
+    }
+  ],
+  "protocol_check_descriptors": [
+    {
+      "id": "dns.resolution",
+      "provider": "dns",
+      "title": "Address resolution",
+      "required_evidence": "A and AAAA responses and alias chain",
+      "remediation": "Review intended DNS records and remove stale aliases.",
+      "reference": "RFC 1034, RFC 1035",
+      "limitations": "An unresolved alias does not establish takeover.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "dns.zone",
+      "provider": "dns",
+      "title": "Zone configuration",
+      "required_evidence": "NS and SOA responses",
+      "remediation": "Review authoritative delegation and zone configuration.",
+      "reference": "RFC 1034",
+      "limitations": "Only the queried name is observed.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "dns.caa",
+      "provider": "dns",
+      "title": "Certificate authority authorization",
+      "required_evidence": "CAA responses along the permitted name chain",
+      "remediation": "Publish appropriate CAA records for authorized issuers.",
+      "reference": "RFC 8659",
+      "limitations": "Issuance policy can depend on inherited records.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "dns.dnssec",
+      "provider": "dns",
+      "title": "DNSSEC configuration",
+      "required_evidence": "DS and DNSKEY responses",
+      "remediation": "Review delegation and DNSSEC signing with the DNS operator.",
+      "reference": "RFC 4033",
+      "limitations": "Observed records alone do not prove a validating chain.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "email.mx",
+      "provider": "email",
+      "title": "Mail exchange records",
+      "required_evidence": "MX response",
+      "remediation": "Review intended inbound mail routing.",
+      "reference": "RFC 5321",
+      "limitations": "No mail delivery is attempted.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "email.spf",
+      "provider": "email",
+      "title": "Sender policy framework",
+      "required_evidence": "TXT response at the domain",
+      "remediation": "Review authorized senders and SPF policy.",
+      "reference": "RFC 7208",
+      "limitations": "No messages are sent; dependencies may be incomplete.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "email.dmarc",
+      "provider": "email",
+      "title": "Domain message authentication policy",
+      "required_evidence": "DMARC TXT responses",
+      "remediation": "Review the intended DMARC policy and alignment.",
+      "reference": "RFC 7489",
+      "limitations": "Actual message alignment and delivery are not measured.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "email.dkim",
+      "provider": "email",
+      "title": "DKIM selector configuration",
+      "required_evidence": "TXT responses for explicitly declared selectors",
+      "remediation": "Review selector publication and key rotation.",
+      "reference": "RFC 6376",
+      "limitations": "Undeclared selectors and message signatures are not assessed.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "tls.certificate",
+      "provider": "tls",
+      "title": "TLS certificate",
+      "required_evidence": "Guarded TLS handshake and certificate chain",
+      "remediation": "Review certificate validity, names and trust configuration.",
+      "reference": "RFC 5280",
+      "limitations": "Results reflect the observed endpoint and configured trust store.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "tls.protocols",
+      "provider": "tls",
+      "title": "TLS protocol support",
+      "required_evidence": "Guarded version-specific TLS handshakes",
+      "remediation": "Disable obsolete protocols and review modern TLS support.",
+      "reference": "RFC 8446",
+      "limitations": "Only the permitted endpoint and supported probes are observed.",
+      "version": "1",
+      "kind": "check_descriptor"
+    },
+    {
+      "id": "http.response",
+      "provider": "http",
+      "title": "HTTP response security headers",
+      "required_evidence": "Guarded HTTPS response headers and cookies",
+      "remediation": "Review security headers and cookie attributes for the application.",
+      "reference": "RFC 9110",
+      "limitations": "One response cannot establish application-wide behavior.",
+      "version": "1",
+      "kind": "check_descriptor"
+    }
+  ]
+}

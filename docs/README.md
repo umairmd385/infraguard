@@ -29,3 +29,5 @@ Start with [Getting started](guide/getting-started.md).
 - [Pinned Kubernetes collection](guide/pinned-kubernetes.md), [Protected exports](guide/protected-exports.md)
 - [Security traceability](design/SECURITY-TRACEABILITY.md), [Independent review](project/SECURITY-REVIEW.md), [Durability protocol](project/DURABILITY-QUALIFICATION.md), [SARIF qualification](project/SARIF-QUALIFICATION.md)
 - [Kubernetes workload rules](design/WORKLOAD-RULES.md)
+- [Unified assessment](guide/unified-assessment.md), [authorized plans and vault](guide/unified-live-and-vault.md), [CI exports](guide/ci-exports.md)
+- [Deployment and rollback](guide/release-deployment.md), [candidate acceptance](project/PHASE-18A-ACCEPTANCE.md), [verification runner](project/PHASE-18-VERIFICATION-RUNNER.md)

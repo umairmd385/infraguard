@@ -1,0 +1,733 @@
+{
+  "version": 1,
+  "starting_commit": "394a5ed5d08f55e4086c91c2d4ebaee20ddfb6a3",
+  "starting_fingerprint": "f86d074a3a7cf094ce96b1d50abdc7134d2706245633ed7dfacef5656a86953c",
+  "prior_frozen_fingerprint": "b5cf11fe53885ad4444cacf07bb90cc42de025e43f195ac06237bac896b49b20",
+  "phase18a_starting_fingerprint": "18edb5d73b2b2352cd971e4ad0e1c26682221d861904f2613ff26c5254c1750b",
+  "branch": "phase-10-product-completion",
+  "ending_identity": "See TRANSFORMATION-TRACKER.md",
+  "verification": "NOT_RUN",
+  "changed_files": [
+    "CHANGELOG.md",
+    "README.md",
+    "SECURITY.md",
+    "docs/README.md",
+    "docs/design/THREAT-MODEL.md",
+    "docs/guide/ci-exports.md",
+    "docs/guide/confidential-reporting.md",
+    "docs/guide/offline-assessment.md",
+    "docs/guide/product-operations.md",
+    "docs/guide/release-deployment.md",
+    "docs/guide/unified-assessment.md",
+    "docs/guide/unified-live-and-vault.md",
+    "docs/project/FINAL-IMPLEMENTATION-REVIEW.md",
+    "docs/project/IMPLEMENTED-RULE-CATALOGUE.json",
+    "docs/project/PHASE-17-RELEASE-PREPARATION.md",
+    "docs/project/PHASE-18-VERIFICATION-PLAN.md",
+    "docs/project/PHASE-18-VERIFICATION-RUNNER.md",
+    "docs/project/PHASE-18A-ACCEPTANCE.md",
+    "docs/project/PHASE-18A-CANDIDATE.md",
+    "docs/project/PHASE-18A-PACKAGE-INVENTORY.md",
+    "docs/project/PHASE-18A-PILOT.md",
+    "docs/project/PHASE-18A-RELEASE-NOTES.md",
+    "docs/project/PHASE-18A-SECURITY-REVIEW.md",
+    "docs/project/POST-RELEASE-BACKLOG.md",
+    "docs/project/PRODUCT-CAPABILITY-MATRIX.md",
+    "docs/project/PRODUCT-IMPLEMENTATION-INVENTORY.json",
+    "docs/project/RELEASE-FEATURE-FREEZE.md",
+    "docs/project/TRANSFORMATION-TRACKER.md",
+    "docs/reference/CLI-REFERENCE.md",
+    "docs/reference/CONFIG-SPECIFICATION.md",
+    "docs/reference/PLATFORM-SUPPORT.md",
+    "examples/product-offline/README.md",
+    "examples/product-offline/fixtures/Dockerfile",
+    "examples/product-offline/fixtures/bom.json",
+    "examples/product-offline/fixtures/compose.yaml",
+    "examples/product-offline/fixtures/main.tf",
+    "examples/product-offline/fixtures/policy.json",
+    "examples/product-offline/fixtures/workload.yaml",
+    "examples/product-offline/prepare.py",
+    "go.mod",
+    "internal/assessment/assessment.go",
+    "internal/assessment/assessment_test.go",
+    "internal/assessment/bench_test.go",
+    "internal/assessment/compare.go",
+    "internal/assessment/lifecycle.go",
+    "internal/assessment/live.go",
+    "internal/assessment/live_test.go",
+    "internal/assessment/policy.go",
+    "internal/assessment/policy_summary.go",
+    "internal/assessment/render.go",
+    "internal/assessment/testdata/incomplete.csv.golden",
+    "internal/assessment/testdata/incomplete.jsonl.golden",
+    "internal/assessment/testdata/incomplete.md.golden",
+    "internal/audit/confidential_test.go",
+    "internal/audit/export.go",
+    "internal/authz/authorize.go",
+    "internal/cli/audit.go",
+    "internal/cli/cli.go",
+    "internal/cli/completion.go",
+    "internal/cli/decrypt_key.go",
+    "internal/cli/docs.go",
+    "internal/cli/manifest_flags_test.go",
+    "internal/cli/offline_cmd.go",
+    "internal/cli/policy_cmd.go",
+    "internal/cli/protect_cmd.go",
+    "internal/cli/protect_flags_test.go",
+    "internal/cli/protocol_rules.go",
+    "internal/cli/protocol_rules_test.go",
+    "internal/cli/report_cmd.go",
+    "internal/cli/rules_cmd.go",
+    "internal/cli/unified_live.go",
+    "internal/cli/unified_live_linux_test.go",
+    "internal/cli/unified_live_test.go",
+    "internal/cli/vault_cmd.go",
+    "internal/cloudposture/posture.go",
+    "internal/cloudposture/posture_test.go",
+    "internal/config/config.go",
+    "internal/history/list.go",
+    "internal/intelligence/intelligence.go",
+    "internal/intelligence/intelligence_test.go",
+    "internal/kubecollect/collect.go",
+    "internal/kubecollect/ephemeral_test.go",
+    "internal/netguard/guard.go",
+    "internal/offline/docker_static.go",
+    "internal/offline/docker_static_test.go",
+    "internal/offline/ecosystem_test.go",
+    "internal/offline/offline.go",
+    "internal/offline/sbom.go",
+    "internal/offline/templates.go",
+    "internal/offline/templates_test.go",
+    "internal/offline/terraform.go",
+    "internal/offline/terraform_static.go",
+    "internal/offline/versions.go",
+    "internal/offline/versions_test.go",
+    "internal/output/output.go",
+    "internal/output/secret_shapes_test.go",
+    "internal/protection/keyring.go",
+    "internal/protection/keyring_test.go",
+    "internal/protection/stored.go",
+    "internal/protection/vault.go",
+    "internal/protection/vault_linux.go",
+    "internal/protection/vault_linux_test.go",
+    "internal/protection/vault_other.go",
+    "internal/safefile/safefile_linux.go",
+    "internal/safefile/safefile_other.go",
+    "internal/store/store_linux.go",
+    "internal/store/store_other.go",
+    "internal/strictjson/strictjson.go",
+    "internal/strictjson/strictjson_test.go",
+    "internal/supplychain/anchor.go",
+    "scripts/development/implementation-inventory.py",
+    "scripts/development/rule-catalogue.py",
+    "scripts/qualification/fuzz.sh",
+    "scripts/qualification/mutations/manifest.json",
+    "scripts/qualification/phase18-verify.py"
+  ],
+  "tasks": [
+    {
+      "id": "P10-01",
+      "phase": 10,
+      "priority": "high",
+      "description": "Bounded local manifest assessment and deterministic aggregation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/assessment.go",
+        "internal/strictjson/strictjson.go"
+      ],
+      "security_implications": "Local scope, target binding, bounded inputs, incomplete sources remain visible",
+      "prepared_tests": [
+        "TestManifestAndBaseline",
+        "TestCancellationBeforeRead",
+        "TestBoundaries"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Manifest does not authorize or initiate live collection",
+      "next_action": "Verify source isolation and aggregation in Phase 18"
+    },
+    {
+      "id": "P10-02",
+      "phase": 10,
+      "priority": "high",
+      "description": "Import existing infrastructure reports and snapshots",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/assessment.go"
+      ],
+      "security_implications": "Imported evidence is not independently authenticated",
+      "prepared_tests": [
+        "TestManifestAndBaseline"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Single-target passive and baseline report import only",
+      "next_action": "Prepare native report fixtures and verify evaluator compatibility"
+    },
+    {
+      "id": "P10-03",
+      "phase": 10,
+      "priority": "high",
+      "description": "Authorized unified assessment orchestration",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/cli/unified_live.go",
+        "internal/assessment/live.go",
+        "internal/cli/audit.go"
+      ],
+      "security_implications": "Independent grants, guarded audit publication, cancellation and encrypted output",
+      "prepared_tests": [
+        "TestUnifiedFlagsRequireExplicitAuthorizationAndSealing",
+        "TestLivePlanRefusesUnauthorizedSourceBeforeExport",
+        "TestLiveScopeRejectsExpiredAndChangedGrants",
+        "TestMergePublishedRequiresVerifiedScope",
+        "TestUnifiedPolicyCoversPublishedSources"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Private domains, bound AWS and Kubernetes, local host snapshots only; other live paths excluded",
+      "next_action": "Qualify authorization, revocation and mixed-source publication in Phase 18"
+    },
+    {
+      "id": "P11-01",
+      "phase": 11,
+      "priority": "high",
+      "description": "Normalized AWS Azure GCP offline posture",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/cloudposture/posture.go",
+        "internal/cli/rules_cmd.go"
+      ],
+      "security_implications": "Target and freshness binding; missing facts remain unknown; no cloud calls",
+      "prepared_tests": [
+        "TestDeclaredFactsAndBinding",
+        "TestUnsupportedResourcesRemainIncomplete",
+        "TestRuleIDsUnique",
+        "FuzzSnapshot"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Selected boolean facts only; no live Azure or GCP collector",
+      "next_action": "Validate normalized facts against reviewed provider exports"
+    },
+    {
+      "id": "P11-02",
+      "phase": 11,
+      "priority": "high",
+      "description": "Expand read-only cloud collection",
+      "implementation_status": "IN_PROGRESS",
+      "files": [
+        "internal/cloudposture/posture.go"
+      ],
+      "security_implications": "Credentials and endpoints must remain explicitly bound",
+      "prepared_tests": [],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Additional live APIs, pagination and full effective IAM evaluation excluded from release scope",
+      "next_action": "Qualify existing bounded AWS collection; track expanded APIs after release"
+    },
+    {
+      "id": "P11-03",
+      "phase": 11,
+      "priority": "high",
+      "description": "Reuse Kubernetes workload and RBAC snapshot evaluation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/assessment.go"
+      ],
+      "security_implications": "No workload execution or Secret value reads",
+      "prepared_tests": [
+        "TestManifestAndBaseline"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Runtime admission, Gateway and complete identity coverage remain unverified",
+      "next_action": "Add representative Kubernetes snapshot and admission fixtures"
+    },
+    {
+      "id": "P12-01",
+      "phase": 12,
+      "priority": "high",
+      "description": "Static Compose CloudFormation ARM and Kustomize checks",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/offline/templates.go",
+        "internal/offline/offline.go",
+        "internal/offline/terraform.go",
+        "internal/offline/terraform_static.go"
+      ],
+      "security_implications": "No template execution, expansion or remote fetching",
+      "prepared_tests": [
+        "TestStaticTemplateChecks",
+        "FuzzStaticTemplates",
+        "TestTerraformStaticLocalsAndDefaults"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Same-file HCL locals and defaults are bounded; Helm Bicep Ansible and module resolution remain open",
+      "next_action": "Add bounded static resolution and parser fixtures"
+    },
+    {
+      "id": "P12-02",
+      "phase": 12,
+      "priority": "high",
+      "description": "OCI configuration and descriptor checks",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/offline/templates.go"
+      ],
+      "security_implications": "No image execution or layer access",
+      "prepared_tests": [
+        "TestOCIConfigDoesNotInspectLayers"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Descriptor checks do not verify layer content or provenance",
+      "next_action": "Add independently verified local descriptor and provenance support"
+    },
+    {
+      "id": "P12-03",
+      "phase": 12,
+      "priority": "high",
+      "description": "Versioned contextual secret detection",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/offline/offline.go",
+        "internal/output/output.go"
+      ],
+      "security_implications": "No matched credential values in findings; no online validation",
+      "prepared_tests": [
+        "TestSecretEvidenceDoesNotContainValue"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Heuristics can miss secrets or produce false positives; detector policy remains open",
+      "next_action": "Add reviewed detector configuration and negative corpora"
+    },
+    {
+      "id": "P12-04",
+      "phase": 12,
+      "priority": "high",
+      "description": "Pinned SBOM advisory matching and license metadata",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/offline/sbom.go"
+      ],
+      "security_implications": "Digest pin, age and optional rollback watermark; matches do not establish exploitability",
+      "prepared_tests": [
+        "TestPinnedMultiEcosystemAdvisories",
+        "TestEcosystemVersionOrdering"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Canonical Go/npm/Cargo/Python/NuGet subsets; no persistent feed watermark",
+      "next_action": "Qualify independent version vectors and review offline feed provenance"
+    },
+    {
+      "id": "P13-01",
+      "phase": 13,
+      "priority": "high",
+      "description": "Evidence graph and transparent prioritization",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/intelligence/intelligence.go",
+        "internal/assessment/assessment.go"
+      ],
+      "security_implications": "Declared relationships only; no confirmed exploitation claims",
+      "prepared_tests": [
+        "TestGraphDeterminismAndRisk"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "No cloud identity, permission or network relationship inference",
+      "next_action": "Add evidence-backed relationship types with negative fixtures"
+    },
+    {
+      "id": "P13-02",
+      "phase": 13,
+      "priority": "medium",
+      "description": "Partial technical control mappings",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/intelligence/intelligence.go",
+        "internal/cli/policy_cmd.go"
+      ],
+      "security_implications": "Mappings cannot establish certification or compliance",
+      "prepared_tests": [
+        "TestGraphDeterminismAndRisk"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Small NIST SP 800-53 subset only",
+      "next_action": "Review licensing and evidence for other requested frameworks"
+    },
+    {
+      "id": "P14-01",
+      "phase": 14,
+      "priority": "high",
+      "description": "Versioned policy inheritance exceptions and thresholds",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/policy.go",
+        "internal/assessment/policy_summary.go"
+      ],
+      "security_implications": "Bounded inheritance, exact IDs, expiry, revocation and explicit coverage",
+      "prepared_tests": [
+        "TestPolicyExceptionsAndCoverage",
+        "TestPolicyInheritanceAndCycles"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Approval references are operator supplied and unauthenticated",
+      "next_action": "Add authenticated approval workflow if required"
+    },
+    {
+      "id": "P14-02",
+      "phase": 14,
+      "priority": "medium",
+      "description": "Coverage-aware historical comparison and derived lifecycle",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/compare.go",
+        "internal/assessment/lifecycle.go",
+        "internal/cli/unified_live.go"
+      ],
+      "security_implications": "Unsigned baselines cannot affect policy; locally verified publications require matching scope and conclusive reassessment",
+      "prepared_tests": [
+        "TestManifestAndBaseline",
+        "TestHistoryRejectsUnverifiedPublication",
+        "TestLifecycleRequiresConclusiveReassessment"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Lifecycle derives from at most four retained publications; no independent approval authority",
+      "next_action": "Qualify scope changes, retention and historical integrity"
+    },
+    {
+      "id": "P14-03",
+      "phase": 14,
+      "priority": "medium",
+      "description": "Local CI and SIEM export contracts",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/render.go",
+        "docs/guide/ci-exports.md"
+      ],
+      "security_implications": "No automatic outbound delivery",
+      "prepared_tests": [
+        "TestRenderEscapesAndLimits"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "External delivery and ticketing are consumer responsibilities",
+      "next_action": "Qualify SARIF ingestion and CI consumers in approved environments"
+    },
+    {
+      "id": "P15-01",
+      "phase": 15,
+      "priority": "high",
+      "description": "Bounded source worker pool and cancellation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/assessment.go",
+        "internal/offline/offline.go"
+      ],
+      "security_implications": "One to four workers, fixed source and file budgets, cancellation at traversal boundaries",
+      "prepared_tests": [
+        "TestCancellationBeforeRead",
+        "TestManifestAndBaseline"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Individual bounded parsers finish before cancellation is observed",
+      "next_action": "Measure worker scaling and cancellation latency in Phase 18"
+    },
+    {
+      "id": "P15-02",
+      "phase": 15,
+      "priority": "medium",
+      "description": "Prepare staged performance benchmarks",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/assessment/bench_test.go"
+      ],
+      "security_implications": "No detection limits weakened for benchmarks",
+      "prepared_tests": [
+        "BenchmarkReportStages",
+        "BenchmarkLocalPipeline"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "No performance results or CPU RSS measurements collected; large workloads are batched",
+      "next_action": "Collect native timing, CPU, RSS, allocation, GC and stage evidence"
+    },
+    {
+      "id": "P16-01",
+      "phase": 16,
+      "priority": "high",
+      "description": "CLI and multi-format reports",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/cli/offline_cmd.go",
+        "internal/cli/policy_cmd.go",
+        "internal/assessment/render.go"
+      ],
+      "security_implications": "Contextual HTML escaping, CSV formula neutralization and report size cap",
+      "prepared_tests": [
+        "TestRenderEscapesAndLimits",
+        "TestManifestFlags"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Cloud SARIF has no repository location",
+      "next_action": "Prepare golden reports and controlled ingestion"
+    },
+    {
+      "id": "P16-02",
+      "phase": 16,
+      "priority": "medium",
+      "description": "Synthetic onboarding and integration documentation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "examples/product-offline",
+        "docs/guide/unified-assessment.md",
+        "docs/guide/ci-exports.md"
+      ],
+      "security_implications": "Synthetic data only; no live collection",
+      "prepared_tests": [],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Examples have not been executed",
+      "next_action": "Run examples in the approved Phase 18 environment"
+    },
+    {
+      "id": "P17-01",
+      "phase": 17,
+      "priority": "high",
+      "description": "Persistent confidential key vault",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/protection/vault_linux.go",
+        "internal/protection/stored.go",
+        "internal/cli/vault_cmd.go",
+        "internal/netguard/guard.go"
+      ],
+      "security_implications": "Private owner-checked files, locked atomic publication, historical selection and explicit retirement",
+      "prepared_tests": [
+        "TestVaultRotationRecoveryAndBinding",
+        "TestVaultRejectsUnsafeFilesAndConcurrentWriter",
+        "TestKeyringRotationAndRetirement",
+        "TestConfidentialLedger"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Linux only; no escrow, external rollback protection or automatic re-encryption",
+      "next_action": "Qualify crash recovery, filesystem exhaustion and cross-binding"
+    },
+    {
+      "id": "P17-02",
+      "phase": 17,
+      "priority": "high",
+      "description": "Release and deployment preparation",
+      "implementation_status": "IN_PROGRESS",
+      "files": [
+        "docs/project/PHASE-17-RELEASE-PREPARATION.md",
+        "deploy/confinement"
+      ],
+      "security_implications": "Existing gates and independent confinement requirements remain mandatory",
+      "prepared_tests": [],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "No release, native qualification, independent deployment or comprehensive review completed",
+      "next_action": "Complete static security review and approved Phase 18 acceptance"
+    },
+    {
+      "id": "P11-04",
+      "phase": 11,
+      "priority": "high",
+      "description": "Kubernetes effective user and ephemeral container snapshot handling",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/kubecollect/collect.go"
+      ],
+      "security_implications": "Read-only declared security context; no workload execution",
+      "prepared_tests": [
+        "TestEphemeralContainersAndEffectiveUser"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Native collection does not cover all admission or Gateway resources",
+      "next_action": "Qualify synthetic and independently reviewed cluster response fixtures"
+    },
+    {
+      "id": "P12-05",
+      "phase": 12,
+      "priority": "high",
+      "description": "Bounded Dockerfile stage and variable evaluation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/offline/docker_static.go"
+      ],
+      "security_implications": "No build, command execution or remote resolution",
+      "prepared_tests": [
+        "TestDockerStaticStagesAndHeredocs"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Unsupported syntax remains incomplete",
+      "next_action": "Qualify parser regressions and fuzz corpus"
+    },
+    {
+      "id": "P16-03",
+      "phase": 16,
+      "priority": "medium",
+      "description": "Protocol check discovery and report goldens",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/cli/protocol_rules.go",
+        "internal/cli/rules_cmd.go",
+        "internal/assessment/testdata"
+      ],
+      "security_implications": "Descriptors identify executable checks and may emit multiple finding keys",
+      "prepared_tests": [
+        "TestIncompleteReportGoldens",
+        "TestRenderEscapesAndLimits",
+        "TestProtectVaultSelectors",
+        "TestProtocolDescriptorsMatchPlanner"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Descriptors are excluded from registered finding-rule count",
+      "next_action": "Verify catalogue agreement and output contracts"
+    },
+    {
+      "id": "P18-00",
+      "phase": 18,
+      "priority": "high",
+      "description": "Final source review and candidate preparation",
+      "implementation_status": "IMPLEMENTED_UNVERIFIED",
+      "files": [
+        "internal/cli/unified_live.go",
+        "internal/cli/cli.go",
+        "scripts/qualification/phase18-verify.py",
+        "docs/project/PHASE-18A-CANDIDATE.md"
+      ],
+      "security_implications": "Confidential history requires sealed publications; vault refuses unsupported platforms",
+      "prepared_tests": [
+        "TestHistoryRequiresSealedPublication",
+        "TestVaultRefusesUnsupportedPlatform"
+      ],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "Candidate commit and all runtime qualification remain pending",
+      "next_action": "Obtain owner approval for one local candidate commit"
+    },
+    {
+      "id": "P18-01",
+      "phase": 18,
+      "priority": "high",
+      "description": "Consolidated verification and acceptance",
+      "implementation_status": "NOT_STARTED",
+      "files": [
+        "docs/project/PHASE-18-VERIFICATION-PLAN.md"
+      ],
+      "security_implications": "No acceptance claims before evidence",
+      "prepared_tests": [],
+      "verification_status": "NOT_RUN",
+      "dependencies": [
+        "Phase 18 consolidated verification"
+      ],
+      "remaining_limitations": "All verification deferred",
+      "next_action": "Freeze a candidate and execute the approved verification plan"
+    }
+  ],
+  "static_target_counts": {
+    "go_fuzz_declarations": 30,
+    "registered_mutations": 380,
+    "protocol_check_descriptors": 11
+  },
+  "fuzz_declarations": [
+    "internal/active/fuzz_test.go:FuzzParseScannerOutput",
+    "internal/active/nuclei_test.go:FuzzNucleiOutput",
+    "internal/audit/audit_test.go:FuzzVerify",
+    "internal/authz/authz_test.go:FuzzAllowsName",
+    "internal/awscollect/collect_test.go:FuzzCollect",
+    "internal/checks/dns/fuzz_test.go:FuzzParseCAA",
+    "internal/checks/email/fuzz_test.go:FuzzParseSPF",
+    "internal/checks/email/fuzz_test.go:FuzzParseDMARC",
+    "internal/checks/email/fuzz_test.go:FuzzParseDKIM",
+    "internal/checks/http/fuzz_test.go:FuzzParseHTTPHeaders",
+    "internal/checks/tls/fuzz_test.go:FuzzInspectCertificate",
+    "internal/cloudposture/posture_test.go:FuzzSnapshot",
+    "internal/config/config_test.go:FuzzParse",
+    "internal/config/grants_test.go:FuzzParseGrants",
+    "internal/findings/findings_test.go:FuzzDecode",
+    "internal/findings/truncation_test.go:FuzzNewEvidenceVerifies",
+    "internal/hostname/hostname_test.go:FuzzCanonical",
+    "internal/kubecollect/collect_test.go:FuzzCollect",
+    "internal/netaddr/prefix_policy_test.go:FuzzSpecialUseAgreesWithTheAddressPolicy",
+    "internal/netaddr/prefix_policy_test.go:FuzzSpecialUseISATAPIdentifier",
+    "internal/netguard/fuzz_test.go:FuzzJudge",
+    "internal/netguard/fuzz_test.go:FuzzReadHead",
+    "internal/netguard/sigv4_test.go:FuzzSignAWS",
+    "internal/offline/offline_test.go:FuzzManifest",
+    "internal/offline/offline_test.go:FuzzTerraform",
+    "internal/offline/sbom_test.go:FuzzSBOM",
+    "internal/offline/templates_test.go:FuzzStaticTemplates",
+    "internal/passive/fuzz_test.go:FuzzParseProviderPages",
+    "internal/repo/fuzz_test.go:FuzzParseGitleaks",
+    "internal/strictjson/strictjson_test.go:FuzzValid"
+  ],
+  "rule_catalogue": "IMPLEMENTED-RULE-CATALOGUE.json",
+  "next_action": "Obtain approval for a local candidate commit; authorize Phase 18B separately"
+}

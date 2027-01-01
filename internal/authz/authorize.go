@@ -170,6 +170,30 @@ func authorize(c *config.Config, now time.Time) (*snapshot, error) {
 // loadEncryptionKey reads the key a run encrypts its raw files with. A
 // configured key that cannot be used refuses the run.
 func (s *snapshot) loadEncryptionKey(c *config.Config) error {
+	if c.Reporting.KeyVault != "" {
+		selected, err := protection.SelectVault(c.Reporting.KeyVault)
+		if err != nil {
+			return refuse("key vault", "cannot select the active key")
+		}
+		raw, err := safefile.ReadSecret(selected.KeyFile, 256)
+		if err != nil {
+			clear(selected.Key)
+			return refuse("key vault", "cannot read the selected private key")
+		}
+		key, err := protection.ParseKey(raw)
+		if err != nil || !slices.Equal(key, selected.Key) {
+			clear(raw)
+			clear(key)
+			clear(selected.Key)
+			return refuse("key vault", "selected key changed")
+		}
+		s.encryptionKey = key
+		s.files = append(s.files, watched{path: selected.KeyFile, max: 256, digest: digest(raw), secret: true},
+			watched{path: selected.StateFile, max: 8192, digest: selected.StateSHA256, secret: true})
+		clear(raw)
+		clear(selected.Key)
+		return nil
+	}
 	path := c.Reporting.EncryptionKeyFile
 	if path == "" {
 		return nil

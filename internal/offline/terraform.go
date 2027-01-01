@@ -1,15 +1,18 @@
 package offline
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/umairmd385/infraguard/internal/strictjson"
 	"github.com/zclconf/go-cty/cty"
 )
 
-// terraform evaluates a small set of literal declarations. It never loads
-// providers, modules, variables, functions or state.
+// terraform evaluates a bounded subset of declarations and same-file values.
+// It never loads providers, modules, external variables or state.
 func (a *assessor) terraform(path string, raw []byte) {
 	// Bound nesting before handing input to the recursive parser. Counting
 	// delimiters in strings as well deliberately rejects some valid inputs.
@@ -37,6 +40,10 @@ func (a *assessor) terraform(path string, raw []byte) {
 	var file *hcl.File
 	var diags hcl.Diagnostics
 	if strings.HasSuffix(strings.ToLower(path), ".json") {
+		if !strictjson.Valid(raw) {
+			a.Incomplete = true
+			return
+		}
 		file, diags = parser.ParseJSON(raw, path)
 	} else {
 		file, diags = parser.ParseHCL(raw, path)
@@ -56,6 +63,10 @@ func (a *assessor) terraform(path string, raw []byte) {
 	if len(content.Blocks) > 4096 {
 		a.Incomplete = true
 		return
+	}
+	var static *hcl.EvalContext
+	if !strings.HasSuffix(strings.ToLower(path), ".json") {
+		static = a.staticContext(file)
 	}
 	for _, block := range content.Blocks {
 		if block.Type == "module" {
@@ -100,6 +111,20 @@ func (a *assessor) terraform(path string, raw []byte) {
 		}
 		value := func(attr *hcl.Attribute) (cty.Value, bool) {
 			if attr == nil {
+				return cty.NilVal, false
+			}
+			if static != nil {
+				v, ok := staticValue(attr.Expr, static, 0)
+				if !ok {
+					a.Incomplete = true
+					return cty.NilVal, false
+				}
+				return v, true
+			}
+			// JSON expressions may contain HCL templates, including escaped
+			// interpolation markers. Only evaluate literal JSON values here.
+			if !literalJSON(attr.Expr.Range().SliceBytes(raw)) {
+				a.Incomplete = true
 				return cty.NilVal, false
 			}
 			v, ds := attr.Expr.Value(nil)
@@ -177,6 +202,48 @@ func (a *assessor) terraform(path string, raw []byte) {
 			}
 		}
 	}
+}
+
+func literalJSON(raw []byte) bool {
+	if len(raw) > 256<<10 || !json.Valid(raw) {
+		return false
+	}
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&value) != nil {
+		return false
+	}
+	var literal func(any, int) bool
+	literal = func(v any, depth int) bool {
+		if depth > 48 {
+			return false
+		}
+		switch x := v.(type) {
+		case string:
+			return !strings.Contains(x, "${") && !strings.Contains(x, "%{")
+		case []any:
+			if len(x) > 256 {
+				return false
+			}
+			for _, item := range x {
+				if !literal(item, depth+1) {
+					return false
+				}
+			}
+		case map[string]any:
+			if len(x) > 256 {
+				return false
+			}
+			for k, item := range x {
+				if !literal(k, depth+1) || !literal(item, depth+1) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return literal(value, 0)
 }
 
 func worldCIDR(v cty.Value) bool {
