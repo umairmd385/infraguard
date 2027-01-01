@@ -16,6 +16,10 @@ type VaultState struct {
 
 var ErrVault = errors.New("key vault unavailable, invalid, or busy")
 
+// ErrVaultPublicationUncertain means a rename succeeded but directory sync
+// failed. Inspect the vault before retrying a change.
+var ErrVaultPublicationUncertain = errors.New("vault publication durability uncertain")
+
 // VaultSelection binds an active key to the exact metadata read under lock.
 // Callers must clear Key after use.
 type VaultSelection struct {

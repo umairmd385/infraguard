@@ -36,6 +36,10 @@ var patterns = []struct {
 	{regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}\b`), mask},
 }
 
+// Provider token bodies may end in punctuation. Redact the complete body
+// even when the surrounding filename has no word boundary.
+var providerSecrets = regexp.MustCompile(`(?:glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})`)
+
 var additionalSecrets = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b`)
 
 // Redact masks recognisable secret shapes in exact pattern order.
@@ -70,6 +74,7 @@ func Redact(s string) string {
 		s = patterns[8].re.ReplaceAllString(s, patterns[8].with)
 	}
 	if strings.Contains(s, "gh") || strings.Contains(s, "github_") || strings.Contains(s, "glpat-") || strings.Contains(s, "xox") || strings.Contains(s, "eyJ") {
+		s = providerSecrets.ReplaceAllString(s, mask)
 		s = additionalSecrets.ReplaceAllString(s, mask)
 	}
 	return s

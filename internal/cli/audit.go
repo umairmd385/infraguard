@@ -102,9 +102,8 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 			got, discovered, dropped = runPassiveChecks(ctx, run, guard, plan, env, settings, exceptions)
 			say("passive discovery completed: %d discovered, %d out-of-scope dropped", len(discovered), dropped)
 			if len(discovered) > 0 {
-				if _, _, ierr := inventory.Append(root, discovered); ierr != nil {
+				if ierr := persistInventory(root, discovered, &got, inventory.Append); ierr != nil {
 					say("inventory persistence failed: %s", ierr)
-					got.Internal = true
 				}
 			}
 			var merr error
@@ -201,6 +200,17 @@ func audit(run *authz.Run, exceptions findings.ExceptionSet, env Env, out, diag 
 	code = maybeWriteAuditHTML(settings.Reporting.Formats, root, run.RunID(), published.Report, out, say, code)
 	out.Line("Exit status reflects the configured policy. It does not mean the target is secure.")
 	return code
+}
+
+// persistInventory marks an unsuccessful or uncertain publication as an
+// internal failure so the assessment cannot be reported as complete.
+func persistInventory(root string, discovered []findings.DiscoveredAsset, got *engine.Results,
+	appendInventory func(string, []findings.DiscoveredAsset) (inventory.File, bool, error)) error {
+	_, _, err := appendInventory(root, discovered)
+	if err != nil {
+		got.Internal = true
+	}
+	return err
 }
 
 // warnRoot says so when built-in checks run as root. External scanners are

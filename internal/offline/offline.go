@@ -168,8 +168,8 @@ func (a *assessor) add(id, path string, line int) {
 }
 
 var (
-	gitlabToken = regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)
-	slackToken  = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}`)
+	gitlabToken = regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)
+	slackToken  = regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}`)
 	awsSecret   = regexp.MustCompile(`(?i)aws[_-]?secret[_-]?access[_-]?key\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})`)
 	githubToken = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
 	awsID       = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
@@ -177,15 +177,31 @@ var (
 	digest      = regexp.MustCompile(`@sha256:[a-fA-F0-9]{64}$`)
 )
 
+// Provider tokens may end in punctuation, so a trailing word boundary
+// would reject valid endings. Require a non-word character after the
+// maximal token instead, including for Slack's disallowed underscore.
+func matchesProviderToken(pattern *regexp.Regexp, line string) bool {
+	for _, match := range pattern.FindAllStringIndex(line, -1) {
+		if match[1] == len(line) {
+			return true
+		}
+		c := line[match[1]]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *assessor) secrets(path string, data []byte) {
 	for i, line := range strings.Split(string(data), "\n") {
 		if strings.Contains(line, "-----BEGIN ") && strings.Contains(line, "PRIVATE KEY-----") {
 			a.add("secret-private-key", path, i+1)
 		}
-		if gitlabToken.MatchString(line) {
+		if matchesProviderToken(gitlabToken, line) {
 			a.add("secret-gitlab-token", path, i+1)
 		}
-		if slackToken.MatchString(line) {
+		if matchesProviderToken(slackToken, line) {
 			a.add("secret-slack-token", path, i+1)
 		}
 		for _, m := range awsSecret.FindAllStringSubmatch(line, -1) {

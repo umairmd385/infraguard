@@ -18,3 +18,11 @@ Version labels are planning suggestions without release commitments.
 
 Defer autonomous remediation and hosted dashboards until a separate product
 and threat-model decision. No item is implemented as part of Phase 18A.
+
+## Publication recovery follow-up
+
+Qualification manifest creation can leave an incomplete local file if the
+writer is interrupted. Verification rejects malformed or mismatched
+manifests. Preserve the interrupted evidence and use a fresh evidence
+directory for a new run. Consider atomic local manifest creation in a
+separately reviewed maintenance change.

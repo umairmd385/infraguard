@@ -20,12 +20,14 @@ const (
 	// maxFileBytes bounds serialized inventory.json reads/writes.
 	maxFileBytes = 8 << 20
 	fileName     = "inventory.json"
-	tempName     = ".inventory.json.tmp"
 )
 
 var (
 	// ErrInvalid reports malformed inventory input or file contents.
 	ErrInvalid = errors.New("invalid inventory record")
+	// ErrPublicationUncertain means the rename succeeded but directory sync failed.
+	// The published file remains available for inspection and retry.
+	ErrPublicationUncertain = errors.New("inventory publication durability uncertain")
 )
 
 // File is the JSON document persisted in inventory.json.

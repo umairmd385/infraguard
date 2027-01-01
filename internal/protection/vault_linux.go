@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,14 +25,37 @@ var vaultID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 const vaultStateFile = "state.json"
 
+// readableVaultDir opens the held directory itself for flock and fsync.
+// OpenDir deliberately returns O_PATH, which supports neither operation.
+func readableVaultDir(pathfd int) (int, error) {
+	var before, after unix.Stat_t
+	if unix.Fstat(pathfd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFDIR ||
+		before.Uid != uint32(os.Geteuid()) || before.Mode&0777 != 0700 {
+		return -1, ErrVault
+	}
+	fd, err := unix.Openat(pathfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, ErrVault
+	}
+	if unix.Fstat(fd, &after) != nil || before.Dev != after.Dev || before.Ino != after.Ino ||
+		after.Uid != uint32(os.Geteuid()) || after.Mode&0777 != 0700 {
+		_ = unix.Close(fd)
+		return -1, ErrVault
+	}
+	return fd, nil
+}
+
 func lockVault(path string) (int, func(), error) {
-	fd, err := safefile.OpenDir(path)
+	pathfd, err := safefile.OpenDir(path)
 	if err != nil {
 		return -1, nil, ErrVault
 	}
-	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0777 != 0700 ||
-		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+	fd, err := readableVaultDir(pathfd)
+	_ = unix.Close(pathfd)
+	if err != nil {
+		return -1, nil, err
+	}
+	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
 		_ = unix.Close(fd)
 		return -1, nil, ErrVault
 	}
@@ -81,6 +105,8 @@ func readVault(fd int) (VaultState, string, error) {
 	return s, hex.EncodeToString(sum[:]), nil
 }
 
+var syncVaultDir = unix.Fsync
+
 // publishVaultFile syncs a private temporary file before atomic publication.
 // Keys are never replaced. Metadata replacement is serialized by the lock.
 func publishVaultFile(fd int, name string, data []byte, replace bool) error {
@@ -118,8 +144,12 @@ func publishVaultFile(fd int, name string, data []byte, replace bool) error {
 	} else {
 		err = unix.Renameat2(fd, tmp, fd, name, unix.RENAME_NOREPLACE)
 	}
-	if err != nil || unix.Fsync(fd) != nil {
+	if err != nil {
 		return ErrVault
+	}
+	if syncVaultDir(fd) != nil {
+		// The new name may already be visible. Retain it for recovery.
+		return errors.Join(ErrVault, ErrVaultPublicationUncertain)
 	}
 	return nil
 }

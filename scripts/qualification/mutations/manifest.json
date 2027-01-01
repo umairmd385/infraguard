@@ -4181,6 +4181,61 @@
       "detecting_test": "TestEphemeralContainersAndEffectiveUser",
       "detecting_package": "./internal/kubecollect",
       "expected_failure_mode": "Inherited root UID is treated as non-root"
+    },
+    {
+      "id": "P18BR-GITLAB-ESCAPE",
+      "milestone": "P18B-R",
+      "invariant": "GitLab token matching preserves the regex word boundary",
+      "file": "internal/offline/offline.go",
+      "original": "gitlabToken = regexp.MustCompile(`\\bglpat-[A-Za-z0-9_-]{20,}`)",
+      "mutated": "gitlabToken = regexp.MustCompile(`\\x08glpat-[A-Za-z0-9_-]{20,}`)",
+      "detecting_test": "TestProviderTokenBoundaries",
+      "detecting_package": "./internal/offline",
+      "expected_failure_mode": "Valid synthetic GitLab tokens are missed"
+    },
+    {
+      "id": "P18BR-VAULT-DIRSYNC",
+      "milestone": "P18B-R",
+      "invariant": "Vault publication must sync its held directory and propagate uncertainty",
+      "file": "internal/protection/vault_linux.go",
+      "original": "if syncVaultDir(fd) != nil {",
+      "mutated": "if false && syncVaultDir(fd) != nil {",
+      "detecting_test": "TestVaultDirectorySyncFailure",
+      "detecting_package": "./internal/protection",
+      "expected_failure_mode": "A metadata publication reports success after directory synchronization fails"
+    },
+    {
+      "id": "P18BR-VAULT-DIRIDENTITY",
+      "milestone": "P18B-R",
+      "invariant": "Readable vault handle must refer to the already verified directory",
+      "file": "internal/protection/vault_linux.go",
+      "original": "fd, err := unix.Openat(pathfd, \".\", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)\n\tif err != nil {\n\t\treturn -1, ErrVault\n\t}\n\tif unix.Fstat(fd, &after) != nil || before.Dev != after.Dev || before.Ino != after.Ino ||\n\t\tafter.Uid != uint32(os.Geteuid()) || after.Mode&0777 != 0700 {",
+      "mutated": "fd, err := unix.Openat(pathfd, \"..\", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)\n\tif err != nil {\n\t\treturn -1, ErrVault\n\t}\n\tif unix.Fstat(fd, &after) != nil || \n\t\tafter.Uid != uint32(os.Geteuid()) || after.Mode&0777 != 0700 {",
+      "detecting_test": "TestVaultReadableDirectoryRemainsBound",
+      "detecting_package": "./internal/protection",
+      "expected_failure_mode": "A substituted directory is accepted when its identity is not checked"
+    },
+    {
+      "id": "P18BR-SLACK-ESCAPE",
+      "milestone": "P18B-R",
+      "invariant": "Slack token matching preserves the regex word boundary",
+      "file": "internal/offline/offline.go",
+      "original": "slackToken  = regexp.MustCompile(`\\bxox[baprs]-[A-Za-z0-9-]{20,}`)",
+      "mutated": "slackToken  = regexp.MustCompile(`\\x08xox[baprs]-[A-Za-z0-9-]{20,}`)",
+      "detecting_test": "TestProviderTokenBoundaries",
+      "detecting_package": "./internal/offline",
+      "expected_failure_mode": "Valid synthetic Slack tokens are missed"
+    },
+    {
+      "id": "P18BR2-INVENTORY-DIRSYNC",
+      "milestone": "P18B-R2",
+      "invariant": "Inventory publication must propagate directory synchronization failure after rename",
+      "file": "internal/inventory/inventory_linux.go",
+      "original": "if err := syncInventoryDir(dirfd); err != nil {",
+      "mutated": "if err := syncInventoryDir(dirfd); false && err != nil {",
+      "detecting_test": "TestInventoryPublicationFailures",
+      "detecting_package": "./internal/inventory",
+      "expected_failure_mode": "A visible but unsynchronized inventory is reported as successfully published"
     }
   ]
 }
