@@ -274,6 +274,16 @@ if len(sys.argv) >= 5 and sys.argv[1] == "test" and "-o" in sys.argv:
             _write_executable(os.path.join(bindir, "findmnt"), "#!/bin/sh\necho ext4\n")
             _write_executable(os.path.join(bindir, "mount"), "#!/bin/sh\nexit 0\n")
             _write_executable(os.path.join(bindir, "ip"), "#!/bin/sh\nexit 0\n")
+            # This fixture checks environment isolation, so provide a synthetic
+            # certificate even on hosts without Ubuntu's system bundle path.
+            _write_executable(os.path.join(bindir, "install"), """#!/usr/bin/env python3
+import os, sys
+assert sys.argv[1:4] == ["-m", "644", "/etc/ssl/certs/ca-certificates.crt"]
+path = os.path.join(sys.argv[4], "ca-certificates.crt")
+with open(path, "w") as f:
+    f.write("synthetic certificate fixture\\n")
+os.chmod(path, 0o644)
+""")
             _write_executable(
                 os.path.join(bindir, "unshare"),
                 """#!/usr/bin/env python3
@@ -318,10 +328,6 @@ for p in cmd:
 os.execvp(mapped[0], mapped)
 """,
             )
-            # Ensure /etc/ssl/certs/ca-certificates.crt exists or skip? Check on host first.
-            if not os.path.exists("/etc/ssl/certs/ca-certificates.crt"):
-                self.fail("expected /etc/ssl/certs/ca-certificates.crt on host")
-
             env = os.environ.copy()
             env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
             env["HOME"] = tmp

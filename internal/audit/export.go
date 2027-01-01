@@ -16,6 +16,16 @@ import (
 // ExportConfidential verifies a ledger and returns a non-authoritative
 // plaintext presentation. It never changes the source ledger.
 func ExportConfidential(raw, key []byte, runID string) ([]byte, error) {
+	return confidentialEvents(raw, key, runID, true)
+}
+
+// VerifyConfidential checks the chain and authenticates each encrypted event.
+func VerifyConfidential(raw, key []byte, runID string) error {
+	_, err := confidentialEvents(raw, key, runID, false)
+	return err
+}
+
+func confidentialEvents(raw, key []byte, runID string, export bool) ([]byte, error) {
 	s, err := Verify(bytes.NewReader(raw))
 	if err != nil || s.RunID != runID || len(key) != 32 {
 		return nil, ErrTampered
@@ -26,7 +36,9 @@ func ExportConfidential(raw, key []byte, runID string) ([]byte, error) {
 	defer clear(derived)
 	sum := sha256.Sum256(raw)
 	var out bytes.Buffer
-	fmt.Fprintf(&out, `{"format":"infraguard-audit-export-v1","source_sha256":"%s","events":[`, hex.EncodeToString(sum[:]))
+	if export {
+		fmt.Fprintf(&out, `{"format":"infraguard-audit-export-v1","source_sha256":"%s","events":[`, hex.EncodeToString(sum[:]))
+	}
 	count := 0
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 4096), MaxLine+1)
@@ -58,6 +70,10 @@ func ExportConfidential(raw, key []byte, runID string) ([]byte, error) {
 			}
 			data = decoded
 		}
+		if !export {
+			count++
+			continue
+		}
 		event, err := json.Marshal(struct {
 			Seq  int               `json:"seq"`
 			Time string            `json:"time"`
@@ -79,6 +95,8 @@ func ExportConfidential(raw, key []byte, runID string) ([]byte, error) {
 		clear(out.Bytes())
 		return nil, ErrTampered
 	}
-	out.WriteString("]}")
+	if export {
+		out.WriteString("]}")
+	}
 	return out.Bytes(), nil
 }

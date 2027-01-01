@@ -21,7 +21,8 @@ printf '#!/bin/sh\necho "$@" >> "%s"\n' "$tmp/go.log" >"$tmp/bin/go"
 chmod +x "$tmp/bin/go"
 fuzz() { PATH="$tmp/bin:$PATH" FUZZTIME="$1" bash ./fuzz.sh; }
 for good in 3m 5m 10m; do expect "fuzz $good" 0 fuzz "$good"; done
-[ "$(grep -c -- '-fuzz ' "$tmp/go.log")" -eq 78 ] || { echo "FAIL fuzz: not twenty-six targets each time"; failed=1; }
+targets="$(python3 -I -c 'from pathlib import Path; s = Path("fuzz.sh").read_text(); print(len(s.split("<<\x27TARGETS\x27\n")[1].split("\nTARGETS")[0].splitlines()))')"
+[ "$(grep -c -- '-fuzz ' "$tmp/go.log")" -eq "$((targets * 3))" ] || { echo "FAIL fuzz: target count mismatch"; failed=1; }
 rm -f "$tmp/go.log"
 for bad in '' 1h '3m;touch x' '$(touch '"$tmp"'/pwned)' '3m"; touch '"$tmp"'/pwned; "'; do
   expect "fuzz [$bad]" 1 fuzz "$bad"

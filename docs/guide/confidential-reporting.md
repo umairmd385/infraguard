@@ -63,3 +63,7 @@ secure deletion or automatic key escrow is provided.
 Rotate by selecting a new key for new runs and retaining old keys in the
 approved key store for the retention period. Read runs encrypted with different
 keys separately. Replacing a key file does not re-encrypt historical runs.
+Historical re-encryption and automatic key selection are unsupported. Keep
+publisher signing keys and independently retained evidence-anchor keys separate
+from storage keys. Retain historical public verification keys with their identities
+and validity records. A key ID is a lookup hint and does not authenticate data.

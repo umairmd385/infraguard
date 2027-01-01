@@ -43,6 +43,13 @@ under a new key. Anyone who only holds the old public key will still accept old 
 
 ## What the release workflow refuses
 
-A tag without a successful manual qualification of that exact commit on both architectures,
-a missing or failed listed step, and a signature that does not match the public key or the
-artifact. It does not re-read the contents of the qualification evidence.
+The workflow refuses a tag without successful manual qualification of that exact commit
+on both architectures. It checks mandatory step outcomes and downloads the evidence
+for the selected run attempt. The manifest must match the commit, architecture, run ID,
+attempt, file hashes, mandatory results, mutation campaign and fuzz schedule. Missing
+or altered evidence fails the gate. The workflow also verifies each artifact signature
+against the enrolled publisher key.
+
+The manifest detects corruption and mix-ups. Its authenticity depends on trusted
+workflow code, runner execution, repository permissions and GitHub artifact delivery.
+Use an independently retained attestation when independent build provenance is required.

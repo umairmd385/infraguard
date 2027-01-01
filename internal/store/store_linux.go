@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/umairmd385/infraguard/internal/protection"
 	"io"
 	"math"
 	"os"
@@ -26,6 +25,7 @@ import (
 	"github.com/umairmd385/infraguard/internal/audit"
 	"github.com/umairmd385/infraguard/internal/findings"
 	"github.com/umairmd385/infraguard/internal/output"
+	"github.com/umairmd385/infraguard/internal/protection"
 	"github.com/umairmd385/infraguard/internal/safefile"
 )
 
@@ -403,14 +403,18 @@ func (r *Run) Seal(key []byte) error {
 
 // SealConfidential also protects the report and the contents of audit events.
 func (r *Run) SealConfidential(key []byte) error {
-	if err := r.Seal(key); err != nil {
-		return err
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ledger.Confidential(key); err != nil {
-		return ErrSeal
+	if err := r.accepting(); err != nil {
+		return err
 	}
+	if len(key) != 32 || r.key != nil || r.hasInput || r.count != 0 {
+		return r.fail(ErrSeal)
+	}
+	if err := r.ledger.Confidential(key); err != nil {
+		return r.fail(ErrSeal)
+	}
+	r.key = slices.Clone(key)
 	r.confidential = true
 	return nil
 }
@@ -764,6 +768,19 @@ func InspectWithKey(root, runID string, key []byte) (Result, error) {
 	if err != nil {
 		return no("audit ledger fails verification")
 	}
+	// A confidential ledger cannot authenticate a plaintext report. Refuse
+	// conflicting report names even if the plaintext file otherwise verifies.
+	var other unix.Stat_t
+	otherName := sealedReportName
+	if sealed {
+		otherName = reportName
+	}
+	if err := unix.Fstatat(dirfd, otherName, &other, unix.AT_SYMLINK_NOFOLLOW); err == nil || !errors.Is(err, unix.ENOENT) {
+		return no("conflicting or unreadable report files")
+	}
+	if log.SealedEvents && !sealed {
+		return no("confidential audit requires an encrypted report")
+	}
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	if !log.Ended || log.Published != digest || log.RunID != runID {
@@ -776,6 +793,9 @@ func InspectWithKey(root, runID string, key []byte) (Result, error) {
 			return no("confidential report requires the correct key")
 		}
 		defer clear(plain)
+		if audit.VerifyConfidential(ledger, key, runID) != nil {
+			return no("confidential audit events do not authenticate")
+		}
 	}
 	rep, err := findings.Decode(plain)
 	if err != nil {

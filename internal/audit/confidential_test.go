@@ -70,4 +70,59 @@ func TestConfidentialLedger(t *testing.T) {
 	if _, err := ExportConfidential(f.Bytes(), bytes.Repeat([]byte{0x43}, 32), id); err == nil {
 		t.Fatal("accepted incorrect key")
 	}
+	if err := VerifyConfidential(f.Bytes(), key, id); err != nil {
+		t.Fatal(err)
+	}
+	if VerifyConfidential(f.Bytes(), bytes.Repeat([]byte{0x43}, 32), id) == nil {
+		t.Fatal("verified with incorrect key")
+	}
+
+}
+
+func TestConfidentialAuditRejectsRehashedForgery(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	key := bytes.Repeat([]byte{0x42}, 32)
+	f := new(memoryFile)
+	l, err := New(f, id, 42, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.Confidential(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append("query", map[string]string{"target": "private-resource-name"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An attacker can recompute the unkeyed chain. The encrypted event must
+	// still authenticate even when the public chain is internally consistent.
+	lines := bytes.Split(bytes.TrimSpace(f.Bytes()), []byte("\n"))
+	var forged bytes.Buffer
+	prev := genesis
+	for i, line := range lines {
+		var r record
+		if json.Unmarshal(line, &r) != nil {
+			t.Fatal("bad fixture")
+		}
+		if i == 1 {
+			ciphertext, err := base64.StdEncoding.DecodeString(r.Data["sealed"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			ciphertext[len(ciphertext)-1] ^= 1
+			r.Data["sealed"] = base64.StdEncoding.EncodeToString(ciphertext)
+		}
+		r.Prev = prev
+		r.Hash = hashOf(r)
+		prev = r.Hash
+		forged.Write(encode(r))
+		forged.WriteByte('\n')
+	}
+	if _, err := Verify(bytes.NewReader(forged.Bytes())); err != nil {
+		t.Fatal("fixture chain invalid", err)
+	}
+	if VerifyConfidential(forged.Bytes(), key, id) == nil {
+		t.Fatal("accepted unauthenticated event")
+	}
 }

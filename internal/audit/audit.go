@@ -252,14 +252,15 @@ func (l *Ledger) Head() (int, string) {
 
 // Summary is what a verified ledger says.
 type Summary struct {
-	RunID       string
-	Records     int
-	Head        string
-	Hashes      []string // by sequence number, from 1
-	Published   string   // report digest announced before publication
-	PublishedAt int      // seq of the report-publishing record itself
-	Ended       bool     // run-end follows, with the same digest
-	Execution   string   // the run-end's own recorded execution state
+	RunID        string
+	Records      int
+	Head         string
+	Hashes       []string // by sequence number, from 1
+	Published    string   // report digest announced before publication
+	PublishedAt  int      // seq of the report-publishing record itself
+	Ended        bool     // run-end follows, with the same digest
+	Execution    string   // the run-end's own recorded execution state
+	SealedEvents bool     // at least one event contains a sealed payload
 }
 
 // Verify reads a whole ledger and checks its form, order and chain.
@@ -286,6 +287,9 @@ func Verify(in io.Reader) (Summary, error) {
 		}
 		if (r.Seq == 1) != (r.Type == "run-start") {
 			return Summary{}, ErrTampered
+		}
+		if r.Seq > 1 && r.Data["sealed"] != "" {
+			s.SealedEvents = true
 		}
 		switch r.Type {
 		case "run-start":

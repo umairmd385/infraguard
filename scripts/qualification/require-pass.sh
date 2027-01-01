@@ -14,7 +14,7 @@ if grep -qE -- '^ *--- FAIL:|^FAIL' "$log"; then
   exit 1
 fi
 rc=0
-skipped="$(grep -E -- '^ *--- SKIP:' "$log" | grep -vE -- '--- SKIP: (TestCrashHelper|TestCrossProcessHelper) ')"
+skipped="$(grep -E -- '^ *--- SKIP:' "$log" | grep -vE -- '--- SKIP: (TestCrashHelper|TestCrossProcessHelper|TestEncryptedCrashHelper|TestEncryptedWriterHelper) ')"
 if [ -n "$skipped" ]; then
   echo "INCOMPLETE: skipped:" >&2
   echo "$skipped" >&2

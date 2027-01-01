@@ -91,7 +91,7 @@ jobs:
       - name: Gating script tests
         id: gating
         if: ${{ !cancelled() }}
-        run: bash scripts/qualification/test-gating.sh
+        run: bash scripts/qualification/mandatory.sh evidence/gating.log "" -- bash scripts/qualification/test-gating.sh
 
       - name: Full build, vet, race suite
         id: race
@@ -105,7 +105,7 @@ jobs:
       - name: Repeated storage and authorization tests (flake/race surfacing)
         id: repeat_store
         if: ${{ !cancelled() }}
-        run: go test -race -count=20 ./internal/store/... ./internal/authz/...
+        run: bash scripts/qualification/mandatory.sh evidence/repeat-store.log "" -- go test -race -count=20 ./internal/store/... ./internal/authz/...
 
       - name: Native collection and protected export regressions
         id: collection
@@ -158,7 +158,7 @@ jobs:
         run: |
           INFRAGUARD_REAL_FS=1 INFRAGUARD_QUALIFY=1 INFRAGUARD_CROSS_PROCESS=1 \
             bash scripts/qualification/mandatory.sh evidence/store-opt-in.log \
-            "TestQualifyFullReportLifecycle TestQualifyResourceLimits TestConcurrentOSProcessesDoNotCorruptEachOthersRun" -- \
+            "TestQualifyFullReportLifecycle TestQualifyResourceLimits TestConcurrentOSProcessesDoNotCorruptEachOthersRun TestEncryptedRotationAndHistoricalReads TestConfidentialSealFailureCannotFallBack TestConfidentialReportCannotFallBackToPlaintext TestEncryptedProcessCrashRecovery TestEncryptedConcurrentProcesses TestEncryptedDiskWriteFailures" -- \
             go test -race ./internal/store/... -v -timeout 90m
 
       - name: Network guard repeated cancellation
@@ -212,19 +212,24 @@ jobs:
       - name: govulncheck (pinned, matching ci.yml)
         id: vulnerability
         if: ${{ !cancelled() }}
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: bash scripts/qualification/mandatory.sh evidence/vulnerability.log "" -- go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Dependency verification and candidate SBOM
+        id: dependencies
+        if: ${{ !cancelled() }}
+        run: bash scripts/qualification/mandatory.sh evidence/dependencies.log "" -- bash scripts/qualification/dependencies.sh
 
       - name: Mutation qualification
         id: mutations
         if: ${{ !cancelled() }}
-        run: bash scripts/qualification/run-mutations.sh
+        run: bash scripts/qualification/mandatory.sh evidence/mutations.log "" -- bash scripts/qualification/run-mutations.sh
 
       - name: Full fuzz campaigns (all targets)
         id: fuzz
         if: ${{ !cancelled() }}
         env:
           FUZZTIME: ${{ inputs.fuzztime || '3m' }}
-        run: bash scripts/qualification/fuzz.sh
+        run: bash scripts/qualification/mandatory.sh evidence/fuzz.log "" -- bash scripts/qualification/fuzz.sh
 
       - name: Qualification status
         if: always()
@@ -248,6 +253,7 @@ jobs:
             notraffic:${{ steps.notraffic.outcome }}:${{ steps.notraffic.outputs.code }}
             shutdown:${{ steps.shutdown.outcome }}:${{ steps.shutdown.outputs.code }}
             vulnerability:${{ steps.vulnerability.outcome }}:
+            dependencies:${{ steps.dependencies.outcome }}:${{ steps.dependencies.outputs.code }}
             mutations:${{ steps.mutations.outcome }}:
             fuzz:${{ steps.fuzz.outcome }}:
         run: |
@@ -257,11 +263,24 @@ jobs:
           cat evidence/STATUS.txt >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
+      - name: Seal qualification evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64) arch=arm64 ;;
+            *) exit 1 ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I scripts/qualification/evidence_manifest.py create evidence \
+            "$GITHUB_SHA" "$arch" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
       - name: Preserve qualification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2, verified via `git ls-remote --tags` against actions/upload-artifact
         with:
-          name: qualification-evidence-${{ matrix.runner }}
+          name: qualification-evidence-${{ matrix.runner }}-${{ github.run_attempt }}
           path: evidence/
           if-no-files-found: error
           retention-days: 90

@@ -19,3 +19,21 @@ Software crash tests say nothing about physical power loss.
 | Output channels | `TestSecretsAreAbsentFromEveryStoredFile` | stdout, stderr, HTML and SARIF are not swept with one synthetic corpus |
 
 The gaps keep P7-06 and P7-02 open.
+
+## Phase 9C candidate
+
+The Linux tests below are implemented and cross-built. Native execution remains
+BLOCKED. Historical results in the table above apply only to the older commit.
+
+| Scenario | Candidate coverage |
+|---|---|
+| Encrypted process termination | `TestEncryptedProcessCrashRecovery` kills subprocesses at publication boundaries |
+| Independent writers and readers | `TestEncryptedConcurrentProcesses` includes conflicting IDs and incorrect keys |
+| Rotation and historical reads | `TestEncryptedRotationAndHistoricalReads` uses separate synthetic keys |
+| Confidential downgrade | `TestConfidentialSealFailureCannotFallBack` and `TestConfidentialReportCannotFallBackToPlaintext` |
+| Storage failure | `TestEncryptedDiskWriteFailures` injects write, sync and rename failures |
+
+Injected ENOSPC and I/O errors do not establish real filesystem exhaustion
+behavior. A disposable bounded Linux filesystem and physical power-loss testing
+remain separate acceptance gates. Existing historical files are never migrated
+automatically. See [Phase 9C](PHASE-9C-QUALIFICATION.md).

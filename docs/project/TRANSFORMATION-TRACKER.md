@@ -474,3 +474,14 @@ review and hardware power-loss acceptance remain separate release blockers.
 Phase 1 established explicit target selection, signed audit anchors, release
 signatures, pinned checksums and targeted correctness fixes. Its local test
 results are historical and do not qualify the current working tree.
+
+## Phase 9C status
+
+See [the candidate record](PHASE-9C-QUALIFICATION.md) for evidence and blockers.
+The proposed candidate requires owner approval before a canonical commit.
+Native Linux qualification, real bounded filesystem exhaustion, deployed
+confinement, independent review and hardware durability remain BLOCKED.
+
+Proposed source fingerprint (tracker excluded)
+
+`b5cf11fe53885ad4444cacf07bb90cc42de025e43f195ac06237bac896b49b20`

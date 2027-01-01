@@ -11,6 +11,7 @@ case "${FUZZTIME:-}" in
 esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 while read -r package target; do
+  echo "FUZZ $package $target"
   go test "./internal/$package" -run '^$' -fuzz "^$target\$" -fuzztime "$FUZZTIME"
 done <<'TARGETS'
 audit FuzzVerify

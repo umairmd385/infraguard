@@ -10,9 +10,11 @@ These units cover an audit. Active scanning needs user namespaces, which the uni
 
 1. Create the non-login user `infraguard`. Install the verified binary in `/usr/local/bin`.
 2. Put `config.yaml`, grants, bindings, credentials, `resolv.conf` and `infraguard.nft` in
-   `/etc/infraguard`, owned by root. The service user needs read access and nothing more;
-   credential and key files must be mode 0600 as InfraGuard requires. The report directory
-   is `/var/lib/infraguard` on ext4.
+   `/etc/infraguard`, with root-owned, non-writable configuration directories. Grant the
+   service read access to configuration. Credential and key files must be owned by the
+   service identity and mode 0600 as InfraGuard requires. Configure the report directory
+   as `/var/lib/infraguard` on ext4. Validate ownership and permissions against the
+   installed version before starting the unit.
 3. Add the site's veth pair and routing to `infraguard-netns.service`, then install both units.
 4. After the namespace starts, add only the approved addresses:
 

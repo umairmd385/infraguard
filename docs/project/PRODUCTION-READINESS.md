@@ -102,3 +102,11 @@ All mandatory production gates remain open. See the
 [Phase 7 tracker](TRANSFORMATION-TRACKER.md#phase-7-status) and
 [qualification record](PHASE-7-QUALIFICATION.md) for the current working-tree
 scope, local results and required native Linux and independent review work.
+
+## Phase 9C acceptance
+
+The [Phase 9C record](PHASE-9C-QUALIFICATION.md) distinguishes local checks
+from native qualification. Encrypted Linux storage tests are implemented and
+await execution. Both native architecture gates, independent confinement,
+external review, publisher enrollment and hardware durability remain open.
+InfraGuard remains pre-release.

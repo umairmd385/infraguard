@@ -25,11 +25,24 @@ say() { # status name detail [remediation, required with FAIL]
   [ "$1" != FAIL ] || printf '%-8s %-26s fix: %s\n' "" "" "$4"
 }
 
+finish() {
+if [ -n "$json" ]; then
+  printf '%s\n' "${rows[@]}" | python3 -I -c '
+import json, sys
+rows = [dict(zip(("status", "name", "detail", "fix"), line.rstrip("\n").split("\t"))) for line in sys.stdin]
+json.dump({"ready": sys.argv[1] == "0", "note": sys.argv[2], "results": rows}, sys.stdout, indent=1)
+print()' "$fail" "$note"
+else
+  echo "$note"
+fi
+exit "$fail"
+}
+
 work="${TMPDIR:-$HOME/.cache}"
 os="$(uname -s)" arch="$(uname -m)"
 case "$os:$arch" in
 Linux:x86_64 | Linux:aarch64) say PASS platform "Linux $arch $(uname -r)" ;;
-*) say FAIL platform "$os $arch" "use a native Linux amd64 or arm64 host" ;;
+*) say FAIL platform "$os $arch" "use a native Linux amd64 or arm64 host"; finish ;;
 esac
 virt="$(systemd-detect-virt 2>/dev/null)"
 if [ "$virt" = qemu ]; then
@@ -71,10 +84,15 @@ for tool in git python3 tcpdump jq findmnt unshare ip; do
   if found="$(command -v "$tool")"; then say PASS "tool:$tool" "$found"; else
     say FAIL "tool:$tool" "not found" "install $tool"; fi
 done
-cpus="$(nproc)"
+cpus="$(nproc 2>/dev/null || echo 0)"
+[[ "$cpus" =~ ^[0-9]+$ ]] || cpus=0
 if [ "$cpus" -ge 4 ]; then say PASS cpu "$cpus"; else say FAIL cpu "$cpus" "use 4 or more CPUs"; fi
 # 8 GiB machines report a little under 8 GiB, hence 7.
-mem=$(($(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) / 1073741824))
+pages="$(getconf _PHYS_PAGES 2>/dev/null || echo 0)"
+page_size="$(getconf PAGE_SIZE 2>/dev/null || echo 0)"
+[[ "$pages" =~ ^[0-9]+$ ]] || pages=0
+[[ "$page_size" =~ ^[0-9]+$ ]] || page_size=0
+mem=$((pages * page_size / 1073741824))
 if [ "$mem" -ge 7 ]; then say PASS memory "${mem} GiB"; else say FAIL memory "${mem} GiB" "use 8 GiB or more"; fi
 disk="$(df -BG --output=avail "$work" | tail -1 | tr -dc 0-9)"
 if [ "${disk:-0}" -ge 15 ]; then say PASS disk "${disk} GiB free"; else
@@ -82,13 +100,4 @@ if [ "${disk:-0}" -ge 15 ]; then say PASS disk "${disk} GiB free"; else
 if sudo -n true 2>/dev/null; then say INFO admin "passwordless sudo"; else
   say INFO admin "no passwordless sudo: administrator-owned egress enforcement needs the owner"; fi
 
-if [ -n "$json" ]; then
-  printf '%s\n' "${rows[@]}" | python3 -I -c '
-import json, sys
-rows = [dict(zip(("status", "name", "detail", "fix"), line.rstrip("\n").split("\t"))) for line in sys.stdin]
-json.dump({"ready": sys.argv[1] == "0", "note": sys.argv[2], "results": rows}, sys.stdout, indent=1)
-print()' "$fail" "$note"
-else
-  echo "$note"
-fi
-exit "$fail"
+finish

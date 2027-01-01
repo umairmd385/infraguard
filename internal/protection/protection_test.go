@@ -42,3 +42,19 @@ func TestProtectedExport(t *testing.T) {
 		t.Fatal("accepted unknown kind")
 	}
 }
+
+func TestStoredNoncesDistinctForRepeatedSeals(t *testing.T) {
+	key := bytes.Repeat([]byte{0x41}, 32)
+	seen := make(map[string]bool)
+	for i := 0; i < 256; i++ {
+		sealed, err := SealStored(key, "synthetic-run", "evidence", []byte("synthetic"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonce := string(sealed[len(storedHeader)+keyIDLen : len(storedHeader)+keyIDLen+12])
+		if seen[nonce] {
+			t.Fatal("repeated GCM nonce")
+		}
+		seen[nonce] = true
+	}
+}

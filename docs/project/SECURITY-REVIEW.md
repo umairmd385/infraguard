@@ -122,3 +122,19 @@ Review the [confidentiality matrix](../guide/confidential-reporting.md), key
 ownership at the network guard boundary and every plaintext output channel.
 Current local tests are not independent acceptance. Native Linux qualification,
 administrator-owned network enforcement and hardware durability remain open.
+
+## Phase 9C candidate review
+
+Status BLOCKED pending independent review. Review the candidate fingerprint in
+the [tracker](TRANSFORMATION-TRACKER.md) and the [qualification record](PHASE-9C-QUALIFICATION.md).
+Prioritize confidential ledger authentication, downgrade resistance, storage
+failure paths and the release evidence manifest. Verify the workflow trust
+boundary and artifact retention independently. Reproduce the named tests and
+run the complete native qualification on the approved commit.
+
+Open high-risk assumptions include administrator control of the network
+namespace, credential and CA enrollment, protection of historical storage keys,
+independent retention of anchors, and trusted workflow and runner operation.
+The confinement fixture does not establish deployed enforcement. Real disk
+exhaustion and physical power loss remain unverified. Record reviewer identity,
+findings, remediation and verification in a separately signed review record.

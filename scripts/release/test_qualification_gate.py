@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 SCRIPT = pathlib.Path(__file__).with_name("require-qualification.sh")
 WORKFLOW = SCRIPT.parents[2] / ".github" / "workflows" / "qualify.yml"
 SHA = "a" * 40
+FIXTURE = runpy.run_path(str(SCRIPT.parents[1] / "qualification/test_evidence_manifest.py"))["make_evidence"]
 ARCHITECTURES = ("qualify (ubuntu-24.04)", "qualify (ubuntu-24.04-arm)")
 
 
@@ -24,21 +26,32 @@ def job(name, **changes):
 
 
 def run(**changes):
-    return {"id": 7, "conclusion": "success", "event": "workflow_dispatch", "head_sha": SHA, **changes}
+    return {"id": 7, "run_attempt": 1, "conclusion": "success", "event": "workflow_dispatch", "head_sha": SHA, **changes}
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "bash and jq required")
 class QualificationGate(unittest.TestCase):
-    def gate(self, runs=None, jobs=None, sha=SHA, repo="owner/repo", gh_exit=0):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixture_dir = tempfile.TemporaryDirectory()
+        for arch in ("amd64", "arm64"):
+            FIXTURE(pathlib.Path(cls.fixture_dir.name) / arch, arch)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fixture_dir.cleanup()
+
+    def gate(self, runs=None, jobs=None, sha=SHA, repo="owner/repo", gh_exit=0, bad_download=False):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             (tmp / "runs").write_text(json.dumps({"workflow_runs": [run()] if runs is None else runs}))
             (tmp / "jobs").write_text(json.dumps({"jobs": [job(n) for n in ARCHITECTURES] if jobs is None else jobs}))
             gh = tmp / "gh"
-            gh.write_text('#!/bin/sh\necho "$2" >>"$D/args"\ncase "$2" in */jobs*) cat "$D/jobs" ;; *) cat "$D/runs" ;; esac\nexit "$GH_EXIT"\n')
+            gh.write_text('#!/bin/sh\necho "$2" >>"$D/args"\nif [ "$1" = run ]; then\n  [ "$BAD_DOWNLOAD" = 0 ] || exit 1\n  case "$*" in *ubuntu-24.04-arm*) arch=arm64 ;; *) arch=amd64 ;; esac\n  while [ "$1" != --dir ] && [ "$#" -gt 0 ]; do shift; done\n  cp -R "$FIXTURES/$arch/." "$2/"\n  exit $?\nfi\ncase "$2" in */jobs*) cat "$D/jobs" ;; *) cat "$D/runs" ;; esac\nexit "$GH_EXIT"\n')
             gh.chmod(0o755)
             env = {**os.environ, "PATH": str(tmp) + os.pathsep + os.environ["PATH"],
-                   "GITHUB_REPOSITORY": repo, "D": str(tmp), "GH_EXIT": str(gh_exit)}
+                   "GITHUB_REPOSITORY": repo, "D": str(tmp), "GH_EXIT": str(gh_exit), "FIXTURES": self.fixture_dir.name,
+                   "BAD_DOWNLOAD": str(int(bad_download))}
             result = subprocess.run(["bash", str(SCRIPT), sha], env=env, capture_output=True, text=True)
             args = tmp / "args"
             return result, args.read_text() if args.exists() else ""
@@ -52,6 +65,9 @@ class QualificationGate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("head_sha=" + SHA, args)
         self.assertIn("runs/7/jobs", args)
+
+    def test_failed_artifact_download_does_not_qualify(self):
+        self.refused(bad_download=True)
 
     def test_runs_that_do_not_count(self):
         for name, changes in {"other commit": {"head_sha": "b" * 40}, "failed": {"conclusion": "failure"},
