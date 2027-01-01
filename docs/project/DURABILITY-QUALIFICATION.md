@@ -30,3 +30,26 @@ copy of expected inputs, hashes and signed anchors on separate storage.
 Process termination tests cover a different failure mode. They cannot establish
 power-loss durability. Leave the gate open until the hardware owner and
 independent reviewer accept the evidence.
+
+## Workload
+
+Per boundary, at least 100 interruptions with a loop that creates, seals and publishes runs
+using synthetic data, both with encryption off and with `confidential: true`.
+
+## Acceptance
+
+- A run reported complete before the interruption is complete and verifies after recovery.
+- A partial run is reported incomplete, never complete.
+- No plaintext file appears in an encrypted run.
+- No previously published run changes.
+
+Any single violation fails the gate. Losing a run that was never reported complete is allowed
+and must be counted.
+
+## Evidence and safety
+
+Keep the hardware description, the interruption log, per-run verifier output and digests,
+outside the test volume, for as long as the release is supported. Use only hardware whose
+loss is acceptable. Nothing of value may share the volume or power domain. Have the approved
+binary and an image of the volume ready to restore. This needs its own written authorization;
+approving a qualification run does not grant it.

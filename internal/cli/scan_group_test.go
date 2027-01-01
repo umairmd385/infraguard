@@ -182,7 +182,9 @@ func TestEveryRuleHasATitle(t *testing.T) {
 	list := everyRuleFindings(t)
 	want := []string{
 		"root-mfa-disabled", "root-access-keys-present", "iam-wildcard-admin", "iam-escalation-path",
-		"iam-admin-role", "s3-public-access-block-missing", "s3-public-policy", "vpc-open-all-ports",
+		"iam-admin-role", "s3-public-access-block-missing", "s3-public-policy",
+		"s3-account-public-block-incomplete", "s3-encryption-config-missing", "s3-versioning-disabled",
+		"s3-logging-disabled", "s3-owner-enforcement-disabled", "s3-public-acl-grant", "vpc-open-all-ports",
 		"vpc-open-admin-port", "vpc-open-ai-port", "vpc-open-data-port", "vpc-open-port", "vpc-default-open",
 		"aws-ec2-imdsv1-enabled", "cloudtrail-validation-disabled", "cloudtrail-not-multiregion",
 

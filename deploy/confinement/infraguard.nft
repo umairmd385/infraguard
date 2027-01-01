@@ -1,0 +1,32 @@
+# Egress policy for the network namespace the InfraGuard service runs in.
+# Administrator-owned: the service has no CAP_NET_ADMIN and cannot change it.
+# The sets start empty, which denies all traffic. Every packet is matched on its
+# destination, so removing an address also cuts connections already open.
+table inet infraguard {
+	set resolver4 { type ipv4_addr; }
+	set resolver6 { type ipv6_addr; }
+	set endpoint4 { type ipv4_addr; }
+	set endpoint6 { type ipv6_addr; }
+
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip daddr 169.254.0.0/16 counter reject with icmpx admin-prohibited
+		ip6 daddr fe80::/10 counter reject with icmpx admin-prohibited
+		ip daddr @resolver4 meta l4proto { tcp, udp } th dport 53 accept
+		ip6 daddr @resolver6 meta l4proto { tcp, udp } th dport 53 accept
+		ip daddr @endpoint4 tcp dport 443 accept
+		ip6 daddr @endpoint6 tcp dport 443 accept
+		counter reject with icmpx admin-prohibited
+	}
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+		ct state established,related accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+}

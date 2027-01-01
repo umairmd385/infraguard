@@ -79,7 +79,7 @@ func capabilities() capability {
 		ContractUsers:     []string{"internal/cli", "internal/engine"},
 		CheckLinkAllowed:  []string{"internal/cli/wire.go"},
 		CheckGuardMethods: []string{"Query", "Addresses", "Resolve", "Handshake", "HandshakeAt", "Get"},
-		PrivilegedMethods: []string{"OpenAWS", "OpenCluster", "AddEvidence", "AddInput", "Close", "Ended", "Issue", "Population", "ProviderGet", "Publish", "RecordExceptions", "RecordSubprocess", "Release", "Resolver", "StartActiveEgress",
+		PrivilegedMethods: []string{"OpenAWS", "OpenCluster", "InspectPublished", "AddEvidence", "AddInput", "Close", "Ended", "Issue", "Population", "ProviderGet", "Publish", "RecordExceptions", "RecordSubprocess", "Release", "Resolver", "StartActiveEgress",
 			"StartProviderEgress", "VerifyControl"},
 	}
 }

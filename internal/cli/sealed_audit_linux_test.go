@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/umairmd385/infraguard/internal/engine"
 )
 
 // An audit with an encryption key leaves no plaintext inventory behind, its
@@ -133,7 +135,8 @@ reporting: {output_directory: reports, encryption_key_file: keys/reports.hex, co
 		t.Fatal("read confidential report without key")
 	}
 	code, out, errs := run(env(nil), "report", "--input", reportPath, "--format", "sarif", "--decrypt-key", keyPath)
-	if code != ExitOK || !strings.Contains(out, `"2.1.0"`) {
+	// The snapshot is partial, so the keyed export reports it as incomplete.
+	if code != engine.ExitIncomplete || !strings.Contains(out, `"2.1.0"`) {
 		t.Fatalf("%d %s %s", code, out, errs)
 	}
 }

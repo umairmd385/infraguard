@@ -1,6 +1,6 @@
 # Production readiness
 
-InfraGuard remains a pre-release. Phase 7 expands scoped S3 collection and bounded offline assessment. The current working tree has no native Linux release qualification.  A passing test or a clean assessment alone
+InfraGuard remains a pre-release. Phase 7 expands scoped S3 collection and bounded offline assessment. No approved candidate has passed a complete native qualification (see [Phase 9](PHASE-9-QUALIFICATION.md)). A passing test or a clean assessment alone
 does not establish production readiness. Use the gates below before promoting a
 release for shared or production environments.
 

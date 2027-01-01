@@ -1,5 +1,20 @@
 # Production transformation tracker
 
+## Phase 9 status
+
+InfraGuard remains **pre-release**. The approved Phase 8 candidate `202cacd` **failed** its amd64
+gate. A corrected scratch commit, `e43db14`, passed it but is not approved. See
+[Phase 9](PHASE-9-QUALIFICATION.md). Changes from Phase 8:
+
+| Original task | Status | Evidence and remaining acceptance |
+|---|---|---|
+| P7-03 | IN_PROGRESS | amd64 passed on `e43db14`; approved candidate and arm64 open |
+| P7-04 | BLOCKED | Deployment package and unprivileged rule test added; administrator install and independent verification open |
+| P7-06 | IN_PROGRESS | [Storage matrix](STORAGE-ACCEPTANCE.md) records the remaining gaps |
+| P7-22 | IN_PROGRESS | Local scan, SBOM and release gating pass; key guide added; enrollment and hosted signing open |
+| P7-23 | BLOCKED | Review and durability records updated; reviewer and hardware needed |
+| P7-24 | LOCALLY_VERIFIED | Full mutation and fuzz on `e43db14`; repeat on the approved candidate |
+
 ## Phase 8 status
 
 InfraGuard remains **pre-release**. The owner-approved Phase 7 baseline is

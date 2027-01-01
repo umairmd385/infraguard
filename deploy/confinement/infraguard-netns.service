@@ -1,0 +1,12 @@
+# Creates the namespace and loads the policy before the assessment can start.
+# The veth pair and routing to the site network are site-specific: add them here.
+[Unit]
+Description=InfraGuard confined network namespace
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip netns add infraguard
+ExecStart=/usr/sbin/ip netns exec infraguard /usr/sbin/nft -f /etc/infraguard/infraguard.nft
+ExecStart=/usr/sbin/ip -n infraguard link set lo up
+ExecStop=/usr/sbin/ip netns delete infraguard

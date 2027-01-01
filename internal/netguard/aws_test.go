@@ -52,7 +52,8 @@ func newAWSFixture(t *testing.T, handler http.HandlerFunc) *awsFixture {
 			t.Fatal(err)
 		}
 	}
-	hosts := []string{"sts.ap-south-1.amazonaws.com", "iam.amazonaws.com", "ec2.ap-south-1.amazonaws.com", "cloudtrail.ap-south-1.amazonaws.com"}
+	hosts := []string{"sts.ap-south-1.amazonaws.com", "iam.amazonaws.com", "ec2.ap-south-1.amazonaws.com", "cloudtrail.ap-south-1.amazonaws.com",
+		"s3.ap-south-1.amazonaws.com", "123456789012.s3-control.ap-south-1.amazonaws.com"}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	check(err)
 	now := time.Now().UTC()

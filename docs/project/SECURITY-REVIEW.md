@@ -16,6 +16,30 @@ The Go dependency inventory is [go.mod](../../go.mod) and [go.sum](../../go.sum)
 Generate the release SBOM with `infraguard sbom` from the exact release binary.
 Review the embedded scanner manifest and its licenses separately.
 
+## Changes since the Phase 4 review base
+
+Review first what changed since commit `d9c2ded`: the in-process collectors
+([ADR-0020](../design/ADR/0020-remove-collector-worker.md)), AWS collection and signing,
+S3 and IAM posture reads, Kubernetes RBAC and network reads, confidential reporting,
+offline Terraform, Dockerfile and SBOM parsing, and `Guard.InspectPublished`.
+
+Supporting records: [gate results and test changes](PHASE-9-QUALIFICATION.md),
+[storage matrix](STORAGE-ACCEPTANCE.md), [confinement package](../../deploy/confinement/README.md),
+[release keys](RELEASE-KEY-GUIDE.md).
+
+To reproduce: run `scripts/qualification/preflight.sh`, then the
+[qualification workflow](../../.github/workflows/qualify.yml) for the commit under review.
+
+## Findings
+
+| ID | Severity | Component | Finding | State |
+|---|---|---|---|---|
+| P9-1 | Medium | boundary checker | `Guard.InspectPublished`, which uses the run's key, was unclassified, so a check interface could declare it | Fixed; negative check confirms rejection |
+| P9-2 | Low | qualification | A run with no evidence files could still satisfy the release check | Fixed; regression test |
+| P9-3 | Low | tests | Linux-only tests and one skip list lagged the Phase 8 changes | Fixed |
+
+Severities are internal estimates.
+
 ## Reviewer checklist
 
 - Record the commit, binary digest, host, kernel, filesystem and tool versions.

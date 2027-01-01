@@ -135,7 +135,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/sarif-venv"
           "$RUNNER_TEMP/sarif-venv/bin/python" -m pip install --only-binary=:all: -r scripts/qualification/requirements-sarif.txt
           INFRAGUARD_SCHEMA_PYTHON="$RUNNER_TEMP/sarif-venv/bin/python" \
-            bash scripts/qualification/mandatory.sh evidence/sarif.log TestExportSARIFSchemaFixtures -- bash scripts/qualification/sarif.sh
+            bash scripts/qualification/mandatory.sh evidence/sarif.log "TestExportSARIFSchemaFixtures TestExportOfflineSARIF" -- bash scripts/qualification/sarif.sh
 
       - name: Repeated network guard race tests
         id: repeat_netguard
@@ -263,5 +263,5 @@ jobs:
         with:
           name: qualification-evidence-${{ matrix.runner }}
           path: evidence/
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 90
